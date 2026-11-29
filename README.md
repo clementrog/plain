@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/icon-dark.png">
+  <img src=".github/icon.png" width="112" alt="">
+</picture>
+
 # Plain
 
 A very lightweight native Mac app to read and edit Markdown. Free. By [Clément Rog](https://clementrog.com).
