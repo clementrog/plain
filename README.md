@@ -25,7 +25,7 @@ Website: **[plainmac.com](https://plainmac.com)**, where you can try the editor 
 - ⌘K for every command. Its footer says what Return will do.
 - System Mono or System Sans, in View > Font.
 - Opens YAML too.
-- Never uses the network.
+- Makes no network requests of its own. The optional link to a second Mac (below) uses SSH, and is off by default.
 
 No settings, no themes, no autosave. On purpose.
 
@@ -62,4 +62,32 @@ In Finder, select a `.md` file, File > Get Info, pick Plain under "Open with", t
 
 [Open an issue](https://github.com/clementrog/plain/issues/new), or use Help > Send Feedback… in Plain. Issues are public, so leave out anything private.
 
-Plain is free to use. The source is not public.
+## Rex and a second Mac (optional)
+
+Rex is a terminal app. With it, Send to Agent can type into a Claude session, and open or resume a session in a new tab. Without it, an open Codex session still takes messages through `codex queue`.
+
+Sending to another Mac is off by default. It needs the `OtherMac` setting, SSH between the two Macs, and Plain on both. The [manual](docs/manual.md) has the setup.
+
+## Build from source
+
+```sh
+./build.sh
+```
+
+Building needs Xcode 26 and fetches Swift package dependencies. The app is built into `dist/Plain.app`. `./build.sh --dev` makes a separate development build, Plain Dev.
+
+```sh
+./check.sh --no-wait
+```
+
+This builds Plain Dev and checks it with the included samples. Reports and pictures go into `logs/`. With `--no-wait` it skips the self-test and the speed run, and exits 3 if everything else passes. A full run can use a virtual machine. Pass `--here` only if you want the window checks to use your screen.
+
+The [manual](docs/manual.md) has every shortcut, the setup steps, and how to embed PlainKit, Plain's editor as a view for your own Mac app. PlainKit's API may change before 1.0.
+
+## Contributing
+
+Contributions are welcome. Open an [issue](https://github.com/clementrog/plain/issues) for a bug or an idea. For anything bigger than a small fix, open an issue first, so we agree on the approach before you write code. A pull request should make one change and pass `./check.sh --no-wait`.
+
+## License
+
+Plain is free and open source, under the [MIT License](LICENSE).

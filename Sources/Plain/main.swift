@@ -1,0 +1,74 @@
+import AppKit
+import PlainKit
+
+setvbuf(stdout, nil, _IOLBF, 0)
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+
+// `Plain --wait file…` runs in the terminal and waits for the tabs it opened in the app. Before
+// NSApplication: this process must never become a second Plain.
+if arguments.first == "--wait" {
+    exit(Wait.run(Array(arguments.dropFirst())))
+}
+
+// `Plain --record-write`, the hook an agent runs after each write (see Handoff.swift): no app, fast.
+if arguments.first == "--record-write" { exit(Writers.runHook(Array(arguments.dropFirst()))) }
+// `Plain --record-stop`, the hook an agent runs at the end of each turn (see AgentTurns.swift).
+if arguments.first == "--record-stop" { exit(Turns.runHook(Array(arguments.dropFirst()))) }
+// `Plain --wait-turn`, which the other Mac's Plain runs over ssh after a send from there.
+if arguments.first == "--wait-turn" { exit(Turns.runWait(Array(arguments.dropFirst()))) }
+
+// `Plain --deliver` and `Plain --open-session`, which the other Mac's Plain runs over ssh for a copy of
+// a file of this Mac (see HandoffRemote.swift): no app.
+if arguments.first == "--deliver" { exit(Remote.runDeliver(Array(arguments.dropFirst()))) }
+if arguments.first == "--open-session" { exit(Remote.runOpenSession(Array(arguments.dropFirst()))) }
+
+if arguments.first == "--selftest" {
+    let unknown = MainActor.assumeIsolated { SelfTest.unknownGroups(in: Array(arguments.dropFirst())) }
+    if !unknown.isEmpty {
+        print("SELFTEST: unknown group(s): \(unknown.joined(separator: ", "))")
+        exit(2)
+    }
+}
+
+let application = NSApplication.shared
+
+// Check commands that need no window: they print and exit.
+if let status = Checks.runHeadless(arguments) {
+    exit(status)
+}
+
+// A check command that is not known must not open the app in its place.
+if let first = arguments.first, first.hasPrefix("--"), !["--selftest", "--bench", "--tour"].contains(first) {
+    print("Plain: unknown command \(first). Known: --roundtrip --render --render-shortcuts --dump --check-files --check-styles --check-changes --check-seen --check-merge --check-handoff --changes --wait --deliver --open-session --record-write --record-stop --wait-turn --bench --selftest --tour --feedback")
+    exit(2)
+}
+
+// The words after a check command are for the check. AppKit would take the ones that look like
+// paths for files to open in tabs: not in this run. Nothing is stored, it holds for this process.
+if let first = arguments.first, ["--selftest", "--bench", "--tour"].contains(first) {
+    UserDefaults.standard.setVolatileDomain(["NSTreatUnknownArgumentsAsOpen": "NO"], forName: UserDefaults.argumentDomain)
+}
+
+// Must exist before the app finishes launching, so it is the shared document controller.
+let documentController = DocumentController()
+let appDelegate = AppDelegate()
+if arguments.first == "--selftest" {
+    Checks.running = true
+    appDelegate.selfTestGroups = Array(arguments.dropFirst())
+}
+if arguments.first == "--bench" {
+    Checks.running = true
+    appDelegate.benchFiles = Array(arguments.dropFirst())
+}
+if arguments.first == "--tour" {
+    // Only in a test Mac, on the dev build, into an empty folder: see Tour.swift.
+    if let refusal = Tour.refusal(Array(arguments.dropFirst())) {
+        print(refusal)
+        exit(2)
+    }
+    Checks.running = true
+    appDelegate.tourArguments = Array(arguments.dropFirst())
+}
+application.delegate = appDelegate
+application.run()
