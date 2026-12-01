@@ -5,76 +5,112 @@
 
 # Plain
 
-A very lightweight native Mac app to read and edit Markdown. Free. By [Clément Rog](https://clementrog.com).
+A light, native Markdown editor for Mac. Read, write, and review what your agents change.
 
-Website: **[plainmac.com](https://plainmac.com)**, where you can try the editor in your browser.
+Free and open source. By [Clément Rog](https://clementrog.com).
 
-**[Download Plain](https://github.com/clementrog/plain/releases/latest/download/Plain.zip)** for macOS 26 on Apple Silicon. Signed and notarized. Unzip it and drag it to Applications.
+**[Download Plain](https://github.com/clementrog/plain/releases/latest/download/Plain.zip)** for macOS 26 on Apple Silicon, or try it in your browser at **[plainmac.com](https://plainmac.com)**.
 
-![Plain showing what Claude changed in plan.md: +4 −3 next to the file name, a green bar in the margin beside each changed line, the new words underlined in green, the change in focus with its old word struck in red and the Keep and Put back bar under it, and a note on the last task](plain.png)
+Signed and notarized. Unzip it and drag it to Applications.
 
-## What it does
+![Plain with plan.md open after Claude changed it: the new words on green in the text, and the Review Edits panel beside it listing each change, with Put Back and Keep](plain.png)
 
-- Shows Markdown without its markers. The file stays exactly what you typed, byte for byte.
-- Shows the markers under the caret once it rests there, and never moves your text to do it: a heading's `##` hangs in the margin, a task keeps its box, a code block keeps its height.
-- Return goes on with a quote, a list or a task, and an empty line ends it. After ```` ``` ```` it closes the code block for you. ⇧Return is a plain line break.
-- Puts the text in a column about 80 characters wide. A wide table can use the whole window.
-- Saves only when you press ⌘S.
-- One window, one tab per file. ⌘← and ⌘→ switch tabs. Double-click a tab to rename its file.
-- Draws tables. Type `/table` then Return to make one.
-- ⌘K for every command. Its footer says what Return will do.
-- System Mono or System Sans, in View > Font.
-- Opens YAML too.
-- Makes no network requests of its own. The optional link to a second Mac (below) uses SSH, and is off by default.
+## Writing
+
+- Hides Markdown markers until your caret is on them
+- Leaves the file exactly as you typed it
+- Continues lists, tasks and quotes when you press <kbd>Return</kbd>
+- Draws tables. Type `/table`, then <kbd>Return</kbd>, to add one
+- Links to another doc when you type `@`
+- Opens links like `plan.md:42` at that line
+- Opens YAML too
+- Saves only when you press <kbd>⌘S</kbd>
+- Makes no network requests of its own
 
 No settings, no themes, no autosave. On purpose.
 
-## With agents
+## Working with agents
 
-- **See what the agent changed.** When an agent rewrites a file, Plain shows what changed since you last read it: new words in green, a small red mark where text was removed (click it to put the text back). A bar under the tabs counts the changes, with arrows to go through them (⌥⌘G) and Mark as Seen (⌥⌘Y). What you last read stays on your Mac.
-- **Keep your unsaved edits.** When the agent changed other words than yours, its changes merge into your text. When you both changed the same words, the agent's lines show in a box under yours, with Keep mine and Take theirs.
-- **Leave notes for the agent.** Select a passage, ⌥⌘M, type. The note goes in the file as `<!-- note: … -->`. In a code block or a table, the note goes on its own line above it, so the code stays untouched. In code it names the lines you selected. Then tell your agent "do my notes".
-- **Let the agent see what you changed** since its last write:
+### Review changes
 
-  ```
-  /Applications/Plain.app/Contents/MacOS/Plain --changes plan.md
-  ```
+When an agent rewrites a file, Plain marks what changed since you last read it. New words are underlined in green. A red dash in the margin shows where lines were removed. Click it to put them back.
 
-- **Files that move stay open.** A file an agent renames or moves keeps its tab.
-- **Links like `plan.md:42`** open at that line. ⇧⌘O jumps to a heading. Type `@` to link another doc.
-- **Use Plain as your editor** for git commit messages, and for Ctrl-G in Claude Code and Codex:
+Press <kbd>⌥⌘R</kbd> to see every change beside your text, or <kbd>⌥⌘G</kbd> to go through them one at a time. Keep each one or put it back.
 
-  ```
-  export EDITOR="/Applications/Plain.app/Contents/MacOS/Plain --wait"
-  ```
+What you last read stays on your Mac.
 
-An agent can file a bug for you:
+### Merge edits
 
+Your unsaved edits are safe when an agent writes to the same file. If you changed different words, Plain merges both. If you changed the same words, it shows you both versions and you pick one.
+
+### Leave notes
+
+Select some text, press <kbd>⌥⌘M</kbd> and type. The note is saved in the file as `<!-- note: … -->`. Then tell your agent "do my notes".
+
+### Show your edits
+
+Agents can see what you changed since they last wrote the file:
+
+```sh
+/Applications/Plain.app/Contents/MacOS/Plain --changes plan.md
 ```
+
+### Use Plain as your editor
+
+For git commit messages, and for <kbd>Ctrl-G</kbd> in Claude Code and Codex:
+
+```sh
+export EDITOR="/Applications/Plain.app/Contents/MacOS/Plain --wait"
+```
+
+### Report a bug
+
+An agent can file one for you:
+
+```sh
 /Applications/Plain.app/Contents/MacOS/Plain --feedback
 ```
 
+## Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| <kbd>⌘K</kbd> | All commands |
+| <kbd>⌘S</kbd> | Save |
+| <kbd>⌘←</kbd> <kbd>⌘→</kbd> | Switch tabs |
+| <kbd>⇧⌘O</kbd> | Go to a section |
+| <kbd>⇧Return</kbd> | Plain line break |
+| <kbd>⌥⌘M</kbd> | Add a note |
+| <kbd>⇧⌘D</kbd> | Send to Agent |
+| <kbd>⌥⌘R</kbd> | Review all changes |
+| <kbd>⌥⌘G</kbd> | Next change |
+| <kbd>⌥⌘Y</kbd> | Keep all changes |
+
+The [manual](docs/manual.md) has the rest.
+
 ## Make it your Markdown app
 
-In Finder, select a `.md` file, File > Get Info, pick Plain under "Open with", then "Change All…".
+1. In Finder, select a `.md` file
+2. Choose File > Get Info
+3. Pick Plain under "Open with", then click "Change All…"
 
-## Problems
+## Rex and a second Mac
 
-[Open an issue](https://github.com/clementrog/plain/issues/new), or use Help > Send Feedback… in Plain. Issues are public, so leave out anything private.
+Both are optional. Rex is a terminal app. With it, Send to Agent can type into a Claude session, and open or resume one in a new tab. Without it, an open Codex session still takes messages through `codex queue`.
 
-## Rex and a second Mac (optional)
-
-Rex is a terminal app. With it, Send to Agent can type into a Claude session, and open or resume a session in a new tab. Without it, an open Codex session still takes messages through `codex queue`.
-
-Sending to another Mac is off by default. It needs the `OtherMac` setting, SSH between the two Macs, and Plain on both. The [manual](docs/manual.md) has the setup.
+Sending to another Mac uses SSH and is off by default. The [manual](docs/manual.md) has the setup.
 
 ## Build from source
+
+You need Xcode 26.
 
 ```sh
 ./build.sh
 ```
 
-Building needs Xcode 26 and fetches Swift package dependencies. The app is built into `dist/Plain.app`. `./build.sh --dev` makes a separate development build, Plain Dev.
+The app is built into `dist/Plain.app`. To make a separate development build, Plain Dev, run `./build.sh --dev`.
+
+To check your changes:
 
 ```sh
 ./check.sh --no-wait
@@ -82,12 +118,16 @@ Building needs Xcode 26 and fetches Swift package dependencies. The app is built
 
 This builds Plain Dev and checks it with the included samples. Reports and pictures go into `logs/`. With `--no-wait` it skips the self-test and the speed run, and exits 3 if everything else passes. A full run can use a virtual machine. Pass `--here` only if you want the window checks to use your screen.
 
-The [manual](docs/manual.md) has every shortcut, the setup steps, and how to embed PlainKit, Plain's editor as a view for your own Mac app. PlainKit's API may change before 1.0.
+You can also embed the editor, PlainKit, in your own Mac app. The [manual](docs/manual.md) shows how. Its API may change before 1.0.
+
+## Problems
+
+[Open an issue](https://github.com/clementrog/plain/issues/new), or use Help > Send Feedback… in Plain. Issues are public, so leave out anything private.
 
 ## Contributing
 
-Contributions are welcome. Open an [issue](https://github.com/clementrog/plain/issues) for a bug or an idea. For anything bigger than a small fix, open an issue first, so we agree on the approach before you write code. A pull request should make one change and pass `./check.sh --no-wait`.
+Contributions are welcome. For anything bigger than a small fix, open an [issue](https://github.com/clementrog/plain/issues) first so we can agree on the approach. A pull request should make one change and pass `./check.sh --no-wait`.
 
 ## License
 
-Plain is free and open source, under the [MIT License](LICENSE).
+[MIT](LICENSE)
