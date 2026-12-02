@@ -873,8 +873,8 @@ footer { padding-block: 0 34px; font-size: 14px; color: rgb(255 255 255 / .5); }
 (() => {
   const ROWS = [
     ['Hides the Markdown markers', 'Shows them under the caret', 'Saves byte for byte', 'Saves on <kbd>⌘S</kbd>', 'One window, a tab per file', 'Never goes online', '1.2 ms of work per key', 'Open source, MIT License', 'An 80-character column'],
-    ['<kbd>⌘K</kbd> for every command', 'Type <code>/</code> for blocks', 'Tables with <code>/table</code>', 'Contents with <code>/toc</code>', 'Go to Section <kbd>⇧⌘O</kbd>', 'Contents card <kbd>⌃⌘S</kbd>', 'Return carries lists on'],
-    ['Review Edits <kbd>⌥⌘R</kbd>', 'Keep or Put Back each change', 'Notes with <kbd>⌥⌘M</kbd>', 'Send to Agent <kbd>⇧⌘D</kbd>', 'Your edits merge with the agent’s', '<code>--changes</code> for agents', '<code>--feedback</code> files a bug'],
+    ['<kbd>⌘K</kbd> for every command', 'Type <code>/</code> for blocks', 'Tables with <code>/table</code>', 'Contents with <code>/toc</code>', 'Go to Section <kbd>⇧⌘O</kbd>', 'Contents card <kbd>⌃⌘S</kbd>', 'Pictures with captions', 'Return carries lists on'],
+    ['Review Edits <kbd>⌥⌘R</kbd>', 'Keep or Put Back each change', 'Notes with <kbd>⌥⌘M</kbd>', 'Send to Agent <kbd>⇧⌘D</kbd>', 'Your edits merge with the agent’s', '<code>--changes</code> for agents', 'Agents draw in Excalidraw', '<code>--diagram</code> shows them the drawing', '<code>--feedback</code> files a bug'],
     ['Links like <code>plan.md:42</code>', 'Type <code>@</code> to link a doc', 'Moved files keep their tab', 'Rename a file from its tab', 'System Sans or Mono', 'Opens YAML too', 'git’s editor with <code>--wait</code>', '<kbd>Ctrl-G</kbd> in Claude Code and Codex']
   ];
   document.getElementById('rows').innerHTML = ROWS.map(r => '<div class="mrow">' + r.map(t => '<span class="feat">' + t + '</span>').join('') + r.map(t => '<span class="feat" aria-hidden="true">' + t + '</span>').join('') + '</div>').join('');
