@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Set by `--tour`: the folder for the pictures and the sample file.
     var tourArguments: [String]?
     private var tour: Tour?
+    /// The recorder started by `--film` once the app can take keys.
+    var film: Film?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Tabs of the last session are not reopened.
@@ -54,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             tour = Tour(arguments: arguments)
             tour?.start()
         }
+        film?.start()
     }
 
     /// Quitting counts as seen, as closing the tab does: the text on disk at that moment.

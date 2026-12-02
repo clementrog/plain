@@ -1,17 +1,18 @@
 #!/bin/sh
 # Runs Plain Dev in a test Mac: a macOS virtual machine made by Tart from Cirrus Labs' macOS 26 image.
-# The window checks (--selftest, --bench) take the keyboard and the front of the screen, so they run
+# The window checks (--selftest, --bench, --tour, --film) take the keyboard and the front of the screen, so they run
 # there and never on this Mac's screen.
 #
 #   scripts/testmac.sh <log file> <Plain arguments...>
 #   e.g. scripts/testmac.sh logs/selftest.log --selftest
 #        scripts/testmac.sh logs/tour.log --tour logs/tour samples/elements.md
+#        scripts/testmac.sh logs/film.log --film logs/film
 #
 # Every run uses a fresh copy of the image (a clone takes seconds and almost no disk) and deletes it at
 # the end, so no state carries over between runs. An argument that names a file on this Mac is copied
 # into the test Mac and replaced by the copy's path. Plain's output lands in <log file>.
-# Exit: 0 when Plain ran (its own summary line says whether the checks passed), 1 when a tour did not
-# reach every state, 2 when there is no test Mac to use (no tart, or no image), 4 when the test Mac did
+# Exit: 0 when Plain ran (its own summary line says whether the checks passed), 1 when a tour or film
+# did not finish, 2 when there is no test Mac to use (no tart, or no image), 4 when the test Mac did
 # not start or Plain could not be run there.
 set -u
 cd "$(dirname "$0")/.."
@@ -22,10 +23,14 @@ shift
 # No output from an earlier run may pass for this one's.
 : > "$log"
 rm -f "$log.err"
-# The tour's pictures go in a new folder, so none from an earlier run passes for this one's.
+# Captures go in a new folder, so none from an earlier run passes for this one's.
 previous=""
 for arg in "$@"; do
-    [ "$previous" = "--tour" ] && [ -n "$(ls -A "$arg" 2>/dev/null)" ] && { echo "TESTMAC: $arg is not empty, give the tour a new folder"; exit 4; }
+    case "$previous" in
+        --tour|--film)
+            [ -n "$(ls -A "$arg" 2>/dev/null)" ] && { echo "TESTMAC: $arg is not empty, give ${previous#--} a new folder"; exit 4; }
+            ;;
+    esac
     previous=$arg
 done
 
@@ -55,8 +60,12 @@ trap cleanup EXIT
 trap 'exit 4' INT TERM HUP
 
 tart clone "$IMAGE" "$vm" || { echo "TESTMAC: could not copy the image"; exit 4; }
-# The same screen size as this Mac's display, so windows open at the same size.
+# Set up the VM's display. The film selects its HiDPI mode from inside Plain.
 tart set "$vm" --display 1920x1080 > /dev/null
+if [ "${1:-}" = "--film" ]; then
+    tart set "$vm" --cpu 8 --memory 16384 > /dev/null \
+        || { echo "TESTMAC: could not set the film VM's CPU and memory"; exit 4; }
+fi
 tart run --no-graphics --no-clipboard "$vm" > "$tmp/run.log" 2>&1 &
 
 # Cirrus Labs' image has one user, admin, password admin, logged in on its screen. The machine is only
@@ -83,15 +92,18 @@ tar -C "$(dirname "$APP")" -czf - "$(basename "$APP")" | remote 'mkdir -p plain/
     || { echo "TESTMAC: could not copy $APP"; exit 4; }
 
 # Files named on the command line go in too, under a number so two with the same name do not collide.
-# `--tour <folder>`: the tour writes its pictures in a folder of the test Mac, copied back to <folder> at the end.
+# `--tour <folder>` and `--film <folder>` write in the test Mac and copy the output back at the end.
 n=0
 args=""
-tour=""
+capture=""
+folder=""
 previous=""
 for arg in "$@"; do
-    if [ "$previous" = "--tour" ]; then
-        tour=$arg
-        arg=/Users/admin/plain/tour
+    if [ "$previous" = "--tour" ] || [ "$previous" = "--film" ]; then
+        capture=${previous#--}
+        folder=$arg
+        arg="/Users/admin/plain/$capture"
+        remote "mkdir -p plain/$capture" || { echo "TESTMAC: could not make the $capture folder"; exit 4; }
     elif [ -f "$arg" ]; then
         n=$((n + 1))
         # Only safe characters in the name: it goes into a command run in the test Mac.
@@ -108,14 +120,18 @@ remote "open -W -n --stdout /Users/admin/plain/out.log --stderr /Users/admin/pla
     || { echo "TESTMAC: Plain could not be run"; exit 4; }
 remote 'cat plain/out.log' > "$log" && remote 'cat plain/err.log' > "$log.err" \
     || { echo "TESTMAC: could not read Plain's output"; exit 4; }
-if [ -n "$tour" ]; then
-    mkdir -p "$tour" && remote 'tar -C plain/tour -cf - .' | tar -C "$tour" -xf - \
-        || { echo "TESTMAC: could not copy the tour's pictures back"; exit 4; }
+if [ -n "$capture" ]; then
+    mkdir -p "$folder" && remote "tar -C plain/$capture -cf - ." | tar -C "$folder" -xf - \
+        || { echo "TESTMAC: could not copy the $capture's pictures back"; exit 4; }
 fi
 echo "TESTMAC: ran $* in a test Mac, $(remote 'sw_vers -productVersion')"
-# `open` does not pass on Plain's exit status: the tour's last line says whether it reached every state.
-if [ -n "$tour" ] && ! tail -1 "$log" | grep -Eq '^TOUR: [0-9]+ pictures in [^,]*$'; then
-    echo "TESTMAC: the tour did not reach every state: $(tail -1 "$log")"
+# `open` does not pass on Plain's exit status. The capture's last line says whether it finished.
+case "$capture" in
+    tour) summary='^TOUR: [0-9]+ pictures in [^,]*$' ;;
+    film) summary='^FILM: [1-9][0-9]* frames in .+$' ;;
+esac
+if [ -n "$capture" ] && ! tail -1 "$log" | grep -Eq "$summary"; then
+    echo "TESTMAC: the $capture did not finish: $(tail -1 "$log")"
     exit 1
 fi
 exit 0

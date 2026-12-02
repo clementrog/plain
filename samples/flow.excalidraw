@@ -1,0 +1,378 @@
+{
+ "type": "excalidraw",
+ "version": 2,
+ "source": "https://plainmac.com",
+ "elements": [
+  {
+   "type": "rectangle",
+   "id": "you",
+   "x": 40,
+   "y": 60,
+   "width": 180,
+   "height": 80,
+   "angle": 0,
+   "strokeColor": "#1e1e1e",
+   "backgroundColor": "#a5d8ff",
+   "fillStyle": "solid",
+   "strokeWidth": 2,
+   "strokeStyle": "solid",
+   "roughness": 1,
+   "opacity": 100,
+   "roundness": {
+    "type": 3
+   },
+   "seed": 2763731,
+   "isDeleted": false,
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "you-text"
+    },
+    {
+     "type": "arrow",
+     "id": "a1"
+    },
+    {
+     "type": "arrow",
+     "id": "a3"
+    }
+   ],
+   "groupIds": [],
+   "frameId": null
+  },
+  {
+   "type": "text",
+   "id": "you-text",
+   "x": 86.80000000000001,
+   "y": 87.5,
+   "width": 86.39999999999999,
+   "height": 25,
+   "angle": 0,
+   "strokeColor": "#1e1e1e",
+   "backgroundColor": "transparent",
+   "fillStyle": "solid",
+   "strokeWidth": 2,
+   "strokeStyle": "solid",
+   "roughness": 1,
+   "opacity": 100,
+   "roundness": null,
+   "seed": 6707393,
+   "isDeleted": false,
+   "boundElements": [],
+   "groupIds": [],
+   "frameId": null,
+   "text": "You write",
+   "originalText": "You write",
+   "fontSize": 20,
+   "fontFamily": 5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "containerId": "you",
+   "lineHeight": 1.25
+  },
+  {
+   "type": "diamond",
+   "id": "ask",
+   "x": 300,
+   "y": 40,
+   "width": 220,
+   "height": 120,
+   "angle": 0,
+   "strokeColor": "#1e1e1e",
+   "backgroundColor": "#ffec99",
+   "fillStyle": "hachure",
+   "strokeWidth": 2,
+   "strokeStyle": "solid",
+   "roughness": 1,
+   "opacity": 100,
+   "roundness": {
+    "type": 2
+   },
+   "seed": 2526161,
+   "isDeleted": false,
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "ask-text"
+    },
+    {
+     "type": "arrow",
+     "id": "a1"
+    },
+    {
+     "type": "arrow",
+     "id": "a2"
+    },
+    {
+     "type": "arrow",
+     "id": "a3"
+    }
+   ],
+   "groupIds": [],
+   "frameId": null
+  },
+  {
+   "type": "text",
+   "id": "ask-text",
+   "x": 381.2,
+   "y": 87.5,
+   "width": 57.599999999999994,
+   "height": 25,
+   "angle": 0,
+   "strokeColor": "#1e1e1e",
+   "backgroundColor": "transparent",
+   "fillStyle": "solid",
+   "strokeWidth": 2,
+   "strokeStyle": "solid",
+   "roughness": 1,
+   "opacity": 100,
+   "roundness": null,
+   "seed": 6469823,
+   "isDeleted": false,
+   "boundElements": [],
+   "groupIds": [],
+   "frameId": null,
+   "text": "Clear?",
+   "originalText": "Clear?",
+   "fontSize": 20,
+   "fontFamily": 5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "containerId": "ask",
+   "lineHeight": 1.25
+  },
+  {
+   "type": "ellipse",
+   "id": "agent",
+   "x": 620,
+   "y": 50,
+   "width": 200,
+   "height": 100,
+   "angle": 0,
+   "strokeColor": "#1e1e1e",
+   "backgroundColor": "#b2f2bb",
+   "fillStyle": "cross-hatch",
+   "strokeWidth": 2,
+   "strokeStyle": "solid",
+   "roughness": 1,
+   "opacity": 100,
+   "roundness": null,
+   "seed": 4173313,
+   "isDeleted": false,
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "agent-text"
+    },
+    {
+     "type": "arrow",
+     "id": "a2"
+    }
+   ],
+   "groupIds": [],
+   "frameId": null
+  },
+  {
+   "type": "text",
+   "id": "agent-text",
+   "x": 667.2,
+   "y": 87.5,
+   "width": 105.6,
+   "height": 25,
+   "angle": 0,
+   "strokeColor": "#1e1e1e",
+   "backgroundColor": "transparent",
+   "fillStyle": "solid",
+   "strokeWidth": 2,
+   "strokeStyle": "solid",
+   "roughness": 1,
+   "opacity": 100,
+   "roundness": null,
+   "seed": 8116975,
+   "isDeleted": false,
+   "boundElements": [],
+   "groupIds": [],
+   "frameId": null,
+   "text": "Agent draws",
+   "originalText": "Agent draws",
+   "fontSize": 20,
+   "fontFamily": 5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "containerId": "agent",
+   "lineHeight": 1.25
+  },
+  {
+   "type": "arrow",
+   "id": "a1",
+   "x": 224,
+   "y": 100,
+   "width": 72,
+   "height": 0,
+   "angle": 0,
+   "strokeColor": "#1e1e1e",
+   "backgroundColor": "transparent",
+   "fillStyle": "solid",
+   "strokeWidth": 2,
+   "strokeStyle": "solid",
+   "roughness": 1,
+   "opacity": 100,
+   "roundness": null,
+   "seed": 1156174,
+   "isDeleted": false,
+   "boundElements": [],
+   "groupIds": [],
+   "frameId": null,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     72,
+     0
+    ]
+   ],
+   "startArrowhead": null,
+   "endArrowhead": "arrow",
+   "startBinding": {
+    "elementId": "you",
+    "focus": 0,
+    "gap": 4
+   },
+   "endBinding": {
+    "elementId": "ask",
+    "focus": 0,
+    "gap": 4
+   }
+  },
+  {
+   "type": "arrow",
+   "id": "a2",
+   "x": 524,
+   "y": 100,
+   "width": 92,
+   "height": 0,
+   "angle": 0,
+   "strokeColor": "#2f9e44",
+   "backgroundColor": "transparent",
+   "fillStyle": "solid",
+   "strokeWidth": 2,
+   "strokeStyle": "solid",
+   "roughness": 1,
+   "opacity": 100,
+   "roundness": null,
+   "seed": 1164093,
+   "isDeleted": false,
+   "boundElements": [],
+   "groupIds": [],
+   "frameId": null,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     92,
+     0
+    ]
+   ],
+   "startArrowhead": null,
+   "endArrowhead": "arrow",
+   "startBinding": {
+    "elementId": "ask",
+    "focus": 0,
+    "gap": 4
+   },
+   "endBinding": {
+    "elementId": "agent",
+    "focus": 0,
+    "gap": 4
+   }
+  },
+  {
+   "type": "arrow",
+   "id": "a3",
+   "x": 410,
+   "y": 164,
+   "width": 280,
+   "height": 86,
+   "angle": 0,
+   "strokeColor": "#e03131",
+   "backgroundColor": "transparent",
+   "fillStyle": "solid",
+   "strokeWidth": 2,
+   "strokeStyle": "dashed",
+   "roughness": 1,
+   "opacity": 100,
+   "roundness": {
+    "type": 2
+   },
+   "seed": 1172012,
+   "isDeleted": false,
+   "boundElements": [],
+   "groupIds": [],
+   "frameId": null,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     -80,
+     66
+    ],
+    [
+     -280,
+     -20
+    ]
+   ],
+   "startArrowhead": null,
+   "endArrowhead": "arrow",
+   "startBinding": {
+    "elementId": "ask",
+    "focus": 0,
+    "gap": 4
+   },
+   "endBinding": {
+    "elementId": "you",
+    "focus": 0,
+    "gap": 4
+   }
+  },
+  {
+   "type": "text",
+   "id": "no",
+   "x": 300,
+   "y": 222,
+   "width": 200,
+   "height": 20,
+   "angle": 0,
+   "strokeColor": "#1e1e1e",
+   "backgroundColor": "transparent",
+   "fillStyle": "solid",
+   "strokeWidth": 2,
+   "strokeStyle": "solid",
+   "roughness": 1,
+   "opacity": 100,
+   "roundness": null,
+   "seed": 1750099,
+   "isDeleted": false,
+   "boundElements": [],
+   "groupIds": [],
+   "frameId": null,
+   "text": "No: leave a note",
+   "originalText": "No: leave a note",
+   "fontSize": 16,
+   "fontFamily": 5,
+   "textAlign": "left",
+   "verticalAlign": "top",
+   "containerId": null,
+   "lineHeight": 1.25
+  }
+ ],
+ "appState": {
+  "viewBackgroundColor": "#ffffff"
+ },
+ "files": {}
+}

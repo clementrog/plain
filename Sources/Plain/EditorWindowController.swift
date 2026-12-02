@@ -36,6 +36,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         editor.onLinkClick = { [weak self] destination in
             LinkOpener.open(destination, from: (self?.document as? NSDocument)?.fileURL)
         }
+        // The Excalidraw drawings of the text, from the folder of this tab's file.
+        editor.onDiagram = { [weak self] destination in
+            self?.diagramFiles.data(destination, from: (self?.document as? NSDocument)?.fileURL)
+        }
         window.contentView = EditorContent(editor: editor)
         // The title is drawn by Plain, left of the title bar, on the line of the window's buttons: the
         // file's name, then what changed. No toolbar: the title bar keeps the system's height for a
@@ -72,6 +76,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             self?.showChanges()
         }
     }
+
+    /// The Excalidraw files the text shows. See DiagramFiles.swift.
+    private lazy var diagramFiles = DiagramFiles { [weak self] in self?.editor.diagramsChanged() }
 
     /// The title: the file's name, then the writer's logo with the lines added and removed
     /// since the user last saw it, the conflicts, or that the file changed on disk and could not be
@@ -197,7 +204,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     /// rename): `@` then lists the files near the new place and links from its folder.
     override func synchronizeWindowTitleWithDocumentName() {
         super.synchronizeWindowTitleWithDocumentName()
-        editor.documentURL = (document as? NSDocument)?.fileURL
+        let url = (document as? NSDocument)?.fileURL
+        if url != editor.documentURL { diagramFiles.forget() }
+        editor.documentURL = url
         titleView.name = window?.title ?? ""
         Tabs.group(of: window)?.changed()
     }

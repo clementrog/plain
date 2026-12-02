@@ -70,6 +70,9 @@ package struct Style: OptionSet, Hashable {
     /// off the revealed line its line takes no room, as the marker of a table of contents, and its
     /// mark is drawn in the right margin beside the block (see Notes.swift).
     package static let blockNote = Style(rawValue: 1 << 35)
+    /// Every character of the line of an image of an Excalidraw file: one line, as a fence's, so that
+    /// showing its source never moves the drawing.
+    static let diagram = Style(rawValue: 1 << 36)
 
     /// Bits 16 to 21 hold a number, not a flag: how many character cells the wrapped lines of
     /// this source line are indented by.
@@ -101,11 +104,11 @@ package struct Style: OptionSet, Hashable {
         // A line of a code block starts its text a little in from its band, which starts at the
         // left edge of the text. Not in a quote: its bar stays in line with the bars around it.
         let codeInset = contains(.codeBlock) && !contains(.quoteMark) ? Theme.codeInset : 0
-        if indent > 0 || space > 0 || codeInset > 0 || contains(.itemGap) || contains(.fence) {
+        if indent > 0 || space > 0 || codeInset > 0 || contains(.itemGap) || contains(.fence) || contains(.diagram) {
             // A fence line never wraps, shown as typed or not: one line, cut at the right edge.
             attributes[.paragraphStyle] = Theme.paragraph(headIndent: CGFloat(indent) * Theme.advance + codeInset,
                                                           firstLineHeadIndent: codeInset, spaceBefore: spaceBefore,
-                                                          lineBreakMode: contains(.fence) ? .byClipping : .byWordWrapping)
+                                                          lineBreakMode: contains(.fence) || contains(.diagram) ? .byClipping : .byWordWrapping)
         }
         let hidden = contains(.marker)
         // Code, and what is marked mono, is in the mono font. A hidden marker is drawn neither

@@ -18,6 +18,17 @@ package struct StyleMap {
     package var notes: [NoteShape] = []
     /// Every inline element with hidden markers, sorted by where it starts.
     package var inlines: [InlineShape] = []
+    /// Every Excalidraw drawing, sorted by position. Empty in YAML.
+    package var diagrams: [DiagramShape] = []
+}
+
+/// A local picture or drawing alone on its line in a paragraph of the text itself.
+package struct DiagramShape: Equatable {
+    /// The image as typed, from its `!` to its `)`.
+    package var range: NSRange
+    /// Where the file is, as written.
+    package var destination: String
+    package var caption: String?
 }
 
 /// An inline element whose markers are hidden: bold, italic, struck, code, a link, an image, a note.
@@ -163,7 +174,8 @@ package enum Styler {
         walker.links.sort { $0.range.location < $1.range.location }
         return StyleMap(styles: walker.styles, links: walker.links, tables: walker.tables, codeBlocks: walker.codeBlocks,
                         body: body.start, headings: walker.outline(), notes: walker.notes,
-                        inlines: walker.inlines.sorted { $0.range.location < $1.range.location })
+                        inlines: walker.inlines.sorted { $0.range.location < $1.range.location },
+                        diagrams: walker.diagrams)
     }
 
     /// A YAML file: as typed, in the mono font, nothing in it read as Markdown. Its indent is its
@@ -315,6 +327,7 @@ private struct Walker: MarkupVisitor {
     var codeBlocks: [CodeShape] = []
     var notes: [NoteShape] = []
     var inlines: [InlineShape] = []
+    var diagrams: [DiagramShape] = []
     /// Lines taken by the front matter, which the parser never sees.
     var lineOffset = 0
     private var quoteDepth = 0
@@ -461,8 +474,30 @@ private struct Walker: MarkupVisitor {
     mutating func visitImage(_ image: Image) -> Range<Int>? {
         let range = range(image)
         let content = contentEnd(of: image)
-        if let range { style(link: range, textEndsAt: content, destination: image.source, bracketAt: 1) }
+        if let range {
+            style(link: range, textEndsAt: content, destination: image.source, bracketAt: 1)
+            diagram(image, range)
+        }
         return range
+    }
+
+    private mutating func diagram(_ image: Image, _ range: Range<Int>) {
+        guard let destination = image.source, Diagrams.fileExtension(destination) != nil,
+              image.parent is Paragraph, image.parent?.parent is Markdown.Document,
+              at(range.lowerBound) == Unit.bang, at(range.lowerBound + 1) == Unit.openBracket else { return }
+        let line = source.line(of: range.lowerBound)
+        func isBlank(_ part: Range<Int>) -> Bool {
+            source.units[part].allSatisfy { $0 == Unit.space || $0 == Unit.tab }
+        }
+        guard range.upperBound <= source.lineEnds[line], isBlank(source.lineStarts[line]..<range.lowerBound),
+              isBlank(range.upperBound..<source.lineEnds[line]) else { return }
+        let title = image.title?.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        diagrams.append(DiagramShape(range: NSRange(range), destination: destination, caption: title?.isEmpty == false ? title : nil))
+        paint(.diagram, source.lineStarts[line]..<source.lineLimit(line))
+        // The alt text is dimmed like its markers when the source shows.
+        for index in range where styles[index] & Style.link.rawValue != 0 {
+            styles[index] = styles[index] & ~Style.link.rawValue | Style.dim.rawValue
+        }
     }
 
     /// Visits the children and tells where the last of them ends.

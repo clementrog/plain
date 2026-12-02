@@ -35,9 +35,15 @@ enum Handoff {
         SHA256.hash(data: Data(text.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
+    static func fingerprint(ofFile path: String) -> String? {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), data.count <= SeenStore.largest else { return nil }
+        return FileCodec.decode(data).map { fingerprint($0.text) }
+    }
+
     /// The one line the session gets. No backtick, no line break: it is typed into a terminal.
-    static func line(file: String, handoff: String) -> String {
-        "I edited \(file) in Plain. My changes and open notes are in \(handoff). "
+    /// `on`: the other Mac, when the file is there and not on the session's Mac.
+    static func line(file: String, handoff: String, on mac: String? = nil) -> String {
+        "I edited \(file)\(mac.map { " on the \($0)" } ?? "") in Plain. My changes and open notes are in \(handoff). "
             + "Keep my edits, apply my notes, then delete each note you did."
     }
 
@@ -136,6 +142,15 @@ enum Handoff {
         return out
     }
 
+    /// The handoff of a file on the other Mac, for a session of this one, which may have its own file at that path.
+    static func elsewhere(_ text: String, host: String, mac: String) -> String {
+        var text = text
+        let place = text.range(of: "\nEverything quoted below")?.lowerBound ?? text.startIndex
+        text.insert(contentsOf: "- On: the \(mac). Read and edit the file there, through `ssh \(host)`. "
+            + "A file at that path on this Mac is another copy: leave it as it is.\n", at: place)
+        return text
+    }
+
     /// Writes a handoff file and returns its path. The last 50 are kept.
     static func save(_ text: String, for path: String, date: Date) throws -> String {
         let folder = folder.appendingPathComponent("Sent")
@@ -181,7 +196,12 @@ struct WriterRecord: Codable, Equatable {
     var time: Double
     /// The text of the file right after the write. See `Handoff.fingerprint`.
     var fingerprint: String?
+    /// Nil for a write. "sent", "opened", "named": a link of another kind. See `Links`.
+    var kind: String?
+    /// The ssh name of the other Mac the session runs on, for a file of this Mac sent there. Nil: this Mac.
+    var mac: String?
 
+    var isSend: Bool { kind == "sent" || kind == "opened" }
     var agentName: String { agent == "codex" ? "Codex" : "Claude" }
 }
 
@@ -226,20 +246,8 @@ enum Writers {
             let path = SeenStore.path(of: URL(fileURLWithPath: absolute))
             guard seen.insert(path).inserted else { return nil }
             var record = WriterRecord(path: path, agent: agent, session: session, cwd: cwd, time: now.timeIntervalSince1970)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: path)), data.count <= SeenStore.largest,
-               let text = FileCodec.decode(data)?.text {
-                record.fingerprint = Handoff.fingerprint(text)
-            }
-            if agent == "claude" {
-                record.home = environment["CLAUDE_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : $0 }
-                // Only Claude runs in its pane: Codex hooks run in its shared daemon, whose Rex
-                // variables, if any, are those of wherever the daemon was started.
-                record.rexSession = environment["REX_SESSION"].flatMap { $0.isEmpty ? nil : $0 }
-                record.rexBlock = environment["REX_BLOCK"].flatMap { $0.isEmpty ? nil : $0 }
-                record.pid = environment["CLAUDE_PID"].flatMap { Int32($0) }
-            } else {
-                record.home = environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : $0 }
-            }
+            record.fingerprint = Handoff.fingerprint(ofFile: path)
+            record.place(environment)
             return record
         }
     }
@@ -305,13 +313,35 @@ enum Writers {
         }
     }
 
-    /// Pick the session that wrote the version the user started editing from (the last version
-    /// someone else wrote, stored as `other`). Otherwise pick the last session to write the file.
+    /// The sessions the file belongs to, oldest first: those that wrote it, those a send of it went to,
+    /// and those that named it. `here`: only sessions of this Mac.
+    static func candidates(of path: String, here: Bool = false) -> [WriterRecord] {
+        candidates(writes: records(of: path), links: Links.all().filter { $0.path == path && !(here && $0.mac != nil) })
+    }
+
+    static func candidates(writes: [WriterRecord], links: [WriterRecord]) -> [WriterRecord] {
+        (writes + links).sorted { $0.time < $1.time }
+    }
+
+    /// Pick the session that made the version the user started editing from (the last version
+    /// someone else wrote, stored as `other`): by a write, else at the end of a turn that links to the
+    /// file; or the one a later send of the file went to. Otherwise pick the last session that wrote
+    /// the file or a send of it went to, else the last that named it.
     static func choose(_ records: [WriterRecord], other: String?) -> WriterRecord? {
-        if let other {
-            let print = Handoff.fingerprint(other)
-            if let match = records.last(where: { $0.fingerprint == print }) { return match }
-        }
-        return records.last
+        choose(records, base: other.map(Handoff.fingerprint))
+    }
+
+    static func choose(_ records: [WriterRecord], base: String?) -> WriterRecord? {
+        let known = records.filter { $0.kind != "named" }
+        guard let base, let match = known.last(where: { $0.fingerprint == base }) ?? records.last(where: { $0.fingerprint == base })
+        else { return known.last ?? records.last }
+        return known.last { $0.time > match.time && $0.isSend } ?? match
+    }
+
+    /// What `choose` picks, when a session of this Mac is known to have made this very text of the file.
+    /// Nil when none did: another file may have had that path, or another Mac's session made this text.
+    static func matched(_ path: String, base: String) -> WriterRecord? {
+        let records = candidates(of: path, here: true)
+        return records.contains { $0.fingerprint == base } ? choose(records, base: base) : nil
     }
 }

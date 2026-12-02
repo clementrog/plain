@@ -26,6 +26,8 @@ package final class EditorTextView: NSTextView {
     package var conflictBoxes: ConflictBoxes?
     /// The marks of the notes in the text, and the card that shows one. See Notes.swift.
     package lazy var noteMarks = NoteMarks(view: self)
+    /// The pictures and drawings under their lines. See Diagrams.swift.
+    package lazy var diagrams = Diagrams(view: self)
     /// The list of files to mention that `@` opened, while it is shown. See Mention.swift.
     package var mention: Mention?
     /// The blocks to insert that `/` opened, while it is shown. See Commands.swift.
@@ -645,6 +647,7 @@ package final class EditorTextView: NSTextView {
                     stop.pointee = true
                 }
             }
+            if content?.diagrams.contains(where: { NSIntersectionRange($0.range, clamped).length > 0 }) == true { hasMarkers = true }
             guard hasMarkers else { continue }
             layoutManager.invalidateGlyphs(forCharacterRange: clamped, changeInLength: 0, actualCharacterRange: nil)
             layoutManager.invalidateLayout(forCharacterRange: clamped, actualCharacterRange: nil)
@@ -767,6 +770,11 @@ package final class EditorTextView: NSTextView {
         // A review bar the click closed goes once the click is done, wherever it lands (a note, a
         // link, the text): the text then moves, but not under the pointer.
         defer { changeMarks?.clickDone() }
+        if event.modifierFlags.contains(.command) || event.clickCount == 2, let openLink,
+           let shape = diagrams.shape(at: convert(event.locationInWindow, from: nil)) {
+            openLink(shape.destination)
+            return
+        }
         if noteMarks.click(at: convert(event.locationInWindow, from: nil)) { return }
         if event.modifierFlags.contains(.command), event.clickCount == 1,
            let destination = link(at: convert(event.locationInWindow, from: nil)) {
@@ -926,6 +934,8 @@ package final class EditorTextView: NSTextView {
             NSCursor.pointingHand.set()
         } else if noteMarks.hover(at: convert(event.locationInWindow, from: nil)) {
             NSCursor.arrow.set()
+        } else if diagrams.shape(at: convert(event.locationInWindow, from: nil)) != nil {
+            NSCursor.arrow.set()
         } else {
             if wasOnButton || wasOnMark { NSCursor.iBeam.set() }
             super.mouseMoved(with: event)
@@ -971,6 +981,7 @@ package final class EditorTextView: NSTextView {
 
     package override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        diagrams.draw(in: dirtyRect)
         sentMarks?.drawMargin(in: dirtyRect)
         changeMarks?.drawMargin(in: dirtyRect)
         conflictBoxes?.draw(in: dirtyRect)
@@ -1155,10 +1166,20 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
         var run = NSRange(location: 0, length: 0)
         var runStyle = Style()
         // The room of the old words of the change in focus: see ChangeReview.swift.
-        let room = (layoutManager.firstTextView as? EditorTextView)?.changeMarks?.room?.character
+        let view = layoutManager.firstTextView as? EditorTextView
+        let room = view?.changeMarks?.room?.character
+        // The images of drawings, off the revealed line: nothing of them is drawn but the drawing.
+        let images = count > 0 && view?.content?.diagrams.isEmpty == false
+            ? view?.diagrams.hidden(in: NSRange(location: characterIndexes[0], length: max(0, characterIndexes[count - 1] - characterIndexes[0]) + 1), revealed: revealed) ?? []
+            : []
         for index in 0..<count {
             let character = characterIndexes[index]
             guard character < length else { continue }
+            if images.contains(where: { NSLocationInRange(character, $0) }) {
+                if changed == nil { changed = Array(UnsafeBufferPointer(start: properties, count: count)) }
+                changed![index] = .controlCharacter
+                continue
+            }
             // The room of the old words, a `…` in place of an address, a marker sliding open.
             if character == room || foldStarts.contains(character) || opening[character] != nil {
                 if changed == nil { changed = Array(UnsafeBufferPointer(start: properties, count: count)) }
@@ -1200,6 +1221,8 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
                        forControlCharacterAt charIndex: Int) -> NSLayoutManager.ControlCharacterAction {
         guard let storage = layoutManager.textStorage, charIndex < storage.length else { return action }
         if (layoutManager.firstTextView as? EditorTextView)?.changeMarks?.room?.character == charIndex { return .whitespace }
+        if let view = layoutManager.firstTextView as? EditorTextView, view.content?.diagrams.isEmpty == false,
+           !view.diagrams.hidden(in: NSRange(location: charIndex, length: 1), revealed: revealed).isEmpty { return .zeroAdvancement }
         if foldStarts.contains(charIndex) || opening[charIndex] != nil { return .whitespace }
         let style = Style.of(storage.attribute(.plainStyle, at: charIndex, effectiveRange: nil))
         guard style.isHidden, !shows(charIndex, style) else { return action }
@@ -1276,6 +1299,10 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
                     if last >= NSMaxRange(whole) - 1 { below = paragraph.paragraphSpacing }
                 }
             }
+        }
+        // The drawing of an Excalidraw file, under its line.
+        if !layingOutCells, let view = layoutManager.firstTextView as? EditorTextView, view.content?.diagrams.isEmpty == false {
+            below += view.diagrams.room(for: layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil), in: textContainer)
         }
         // A wrapped table row gets its conflicts' room once, under the whole row: `TableTypesetter`.
         if !layingOutCells, let conflicts, !conflicts.conflicts.isEmpty {
@@ -2014,7 +2041,22 @@ public final class PlainEditorView: NSScrollView {
     /// (its folder and below, or its whole git repository) and the link a pick writes is relative
     /// to its folder. Nil, as for a file never saved: `@` says there is nothing to mention yet.
     /// Plain sets it for each tab, and again when the file moves.
-    public var documentURL: URL?
+    public var documentURL: URL? {
+        didSet { if documentURL != oldValue { diagramsChanged() } }
+    }
+
+    /// Gives the bytes of a local image or Excalidraw file named in the text. PlainKit draws it
+    /// under its line. The host reads the file; nil says it was not found.
+    public var onDiagram: ((String) -> Data?)? {
+        get { textView.diagrams.source }
+        set {
+            textView.diagrams.source = newValue
+            diagramsChanged()
+        }
+    }
+
+    /// The image or drawing files changed: `onDiagram` is asked again for each of them.
+    public func diagramsChanged() { textView.diagrams.reload() }
 
     /// Where the caret is drawn, in the text view's coordinates.
     package func caretRect() -> NSRect {
@@ -2034,8 +2076,10 @@ public final class PlainEditorView: NSScrollView {
             // In a wrapped table row, the text's own height: the line of its line ending reaches
             // the row's bottom.
             let text = content.storage.string as NSString
-            if content.hasWrappedRows,
-               content.wrappedRow(at: text.lineRange(for: NSRange(location: min(location, length - 1), length: 0)).location) != nil {
+            // So does the line above a drawing.
+            let overDrawing = content.diagrams.contains { $0.range.location <= location && location <= NSMaxRange($0.range) }
+            if overDrawing || content.hasWrappedRows,
+               overDrawing || content.wrappedRow(at: text.lineRange(for: NSRange(location: min(location, length - 1), length: 0)).location) != nil {
                 let used = layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
                 rect = NSRect(x: line.minX + point.x, y: used.minY, width: 1, height: used.height)
             }

@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 enum LinkOpener {
     /// Hands a URL to the system. Replaced in the self-test, so no browser opens.
     static var openExternally: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// Whether an app on this Mac opens an Excalidraw file. Replaced in the checks.
+    static var opensDiagrams: (URL) -> Bool = { NSWorkspace.shared.urlForApplication(toOpen: $0) != nil }
     /// Shows a file in Finder. Replaced in the self-test.
     static var showInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     /// Opens a Markdown or YAML file in a tab, at a line if there is one. Replaced in the self-test only to observe it.
@@ -45,22 +47,37 @@ enum LinkOpener {
             // Other schemes can make other apps act, and are left alone.
             return ["http", "https", "mailto"].contains(scheme) ? .web(url) : .nothing
         }
-        // A path, absolute or relative to the folder of the document. No query; an anchor only for a line.
-        var path = trimmed
+        guard let (path, anchor) = path(trimmed, from: document) else { return .nothing }
+        return local(path, anchor: anchor)
+    }
+
+    /// The file on this Mac a destination names: a path, or a `file:` URL. Nil for any other URL.
+    static func file(_ destination: String, from document: URL?) -> URL? {
+        let trimmed = destination.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let url = URL(string: trimmed), let scheme = url.scheme, scheme.count > 1, !scheme.contains(".") {
+            return url.isFileURL ? URL(fileURLWithPath: url.path).standardizedFileURL : nil
+        }
+        return path(trimmed, from: document).map { URL(fileURLWithPath: $0.path).standardizedFileURL }
+    }
+
+    /// A path, absolute or relative to the folder of the document. No query; an anchor only for a line.
+    private static func path(_ written: String, from document: URL?) -> (path: String, anchor: String?)? {
+        var path = written
         var anchor: String?
         if let cut = path.firstIndex(where: { $0 == "#" || $0 == "?" }) {
             if path[cut] == "#" { anchor = String(path[path.index(after: cut)...]) }
             path = String(path[..<cut])
         }
         path = path.removingPercentEncoding ?? path
-        guard !path.isEmpty else { return .nothing }
+        guard !path.isEmpty else { return nil }
         if path.hasPrefix("~") {
             path = (path as NSString).expandingTildeInPath
         } else if !path.hasPrefix("/") {
-            guard let folder = document?.deletingLastPathComponent() else { return .nothing }
+            guard let folder = document?.deletingLastPathComponent() else { return nil }
             path = folder.appendingPathComponent(path).path
         }
-        return local(path, anchor: anchor)
+        return (path, anchor)
     }
 
     /// A line written after a path, `:42` or `:42:7`, cut off, unless the path with it is a file.
@@ -94,6 +111,15 @@ enum LinkOpener {
         let values = try? url.resourceValues(forKeys: [.isExecutableKey, .isPackageKey, .contentTypeKey])
         guard let type = values?.contentType, values?.isPackage != true else { return .runnable(url) }
         if isDirectory.boolValue { return .file(url) }
+        // An Excalidraw drawing is data, of a kind macOS does not know: the app the user has for it.
+        if url.pathExtension.lowercased() == "excalidraw" {
+            // What it leads to is what opens: a link of that name can lead to a program.
+            let real = URL(fileURLWithPath: FileCodec.resolve(url).path)
+            var st = stat()
+            guard real.pathExtension.lowercased() == "excalidraw", stat(real.path, &st) == 0, st.st_mode & S_IFMT == S_IFREG,
+                  access(real.path, X_OK) != 0, opensDiagrams(real) else { return .runnable(url) }
+            return .file(real)
+        }
         let runs: [UTType] = [.executable, .script, .application]
         let reads: [UTType] = [.text, .image, .audiovisualContent, .pdf, .compositeContent, .spreadsheet, .presentation]
         guard values?.isExecutable != true, !runs.contains(where: type.conforms(to:)),

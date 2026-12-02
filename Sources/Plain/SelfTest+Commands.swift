@@ -215,12 +215,13 @@ extension SelfTest {
     }
 
     /// The Agent row of ⌘K runs Send to Agent as ⇧⌘D does. Delivery is the checks' own: Codex is
-    /// answered "not open", the sheet is answered Cancel, nothing starts and nothing is typed anywhere.
+    /// answered "not open" and its folder is gone, so it cannot be resumed; the sheet is answered Cancel,
+    /// nothing starts and nothing is typed anywhere.
     private func testAgentRow(_ document: Document, url: URL) async {
         let view = textView(document)
         guard let tab = window(document) else { return }
         let path = SeenStore.path(of: url)
-        Writers.append([WriterRecord(path: path, agent: "codex", session: "codex-thread-1", cwd: url.deletingLastPathComponent().path,
+        Writers.append([WriterRecord(path: path, agent: "codex", session: "codex-thread-1", cwd: "/gone",
                                      home: nil, rexSession: nil, rexBlock: nil, pid: nil, time: 1, fingerprint: nil)])
         var started: [String] = []
         Delivery.runner = { command in

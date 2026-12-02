@@ -21,6 +21,7 @@ Signed and notarized. Unzip it and drag it to Applications.
 - Leaves the file exactly as you typed it
 - Continues lists, tasks and quotes when you press <kbd>Return</kbd>
 - Draws tables. Type `/table`, then <kbd>Return</kbd>, to add one
+- Shows local pictures and Excalidraw drawings on their own line. Add a caption with `![Alt](shot.png "Login screen")`
 - Links to another doc when you type `@`
 - Opens links like `plan.md:42` at that line
 - Opens YAML too
@@ -53,6 +54,14 @@ Agents can see what you changed since they last wrote the file:
 
 ```sh
 /Applications/Plain.app/Contents/MacOS/Plain --changes plan.md
+```
+
+### Let agents draw
+
+Put `![Alt](flow.excalidraw "How it works")` alone on a line, with the drawing next to your text. The agent writes it and Plain redraws it as it changes. `Plain --diagram` tells an agent how to write one and shows it what it drew.
+
+```sh
+/Applications/Plain.app/Contents/MacOS/Plain --diagram flow.excalidraw out.png
 ```
 
 ### Use Plain as your editor

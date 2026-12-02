@@ -58,11 +58,11 @@ final class Tour {
 
     // MARK: Pictures
 
-    private typealias FromArray = @convention(c) (CGRect, CFArray, CGWindowImageOption) -> Unmanaged<CGImage>?
+    typealias FromArray = @convention(c) (CGRect, CFArray, CGWindowImageOption) -> Unmanaged<CGImage>?
 
     /// CGWindowListCreateImageFromArray: gone from the macOS 26 SDK, still in the system. A process may
     /// take a picture of its own windows with it without the Screen Recording permission.
-    private static let fromArray: FromArray? = {
+    nonisolated static let fromArray: FromArray? = {
         guard let library = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY),
               let symbol = dlsym(library, "CGWindowListCreateImageFromArray") else { return nil }
         return unsafeBitCast(symbol, to: FromArray.self)

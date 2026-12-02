@@ -2,8 +2,9 @@ import AppKit
 import PlainKit
 
 /// Send to Agent (⇧⌘D, and the Agent row of the ⌘K palette): saves, writes the handoff file,
-/// and hands one line pointing at it to the session that last wrote the file. When no live session
-/// can take it, a sheet offers to resume that conversation or start a new one, in a new Rex tab.
+/// and hands one line pointing at it to the session the file belongs to, on this Mac or on the other.
+/// A closed conversation is resumed. Only when no session is known, or it cannot take the line, a
+/// sheet offers to resume that conversation or start a new one, in a new Rex tab.
 extension Document {
     /// The documents sending right now: a second press waits for the first to end.
     @MainActor private static var sending = Set<ObjectIdentifier>()
@@ -67,12 +68,13 @@ extension Document {
                         work.handoff = reply.line.flatMap(Handoff.handoffPath(inLine:))
                         self?.handle(reply.outcome, line: reply.line ?? "", writer: reply.writer, file: path, sent: sent,
                                      remote: (origin, reply.folder, base))
-                        self?.waitThere(origin)
+                        // A session of this Mac: the end of its turn is known here.
+                        if reply.writer?.mac == nil { self?.waitThere(origin) }
                     }
                 }
                 return
             }
-            guard case .ready(let line, let writer, let sent) = prepared else {
+            guard case .ready(let line, let writer, let sent, let base) = prepared else {
                 DispatchQueue.main.async {
                     if case .stop(let why) = prepared { self?.showHandoff(why, why.hasPrefix("Nothing") ? .quiet : .warning) }
                     self?.finishHandoff()
@@ -81,6 +83,22 @@ extension Document {
             }
             DispatchQueue.main.async { work.handoff = Handoff.handoffPath(inLine: line) }
             DispatchQueue.global(qos: .userInitiated).async {
+                // No session of this Mac made the text: the one of the other Mac that did.
+                if anyWriter, let away = Remote.deliverAway(line: line, path: path, base: base, chosen: writer) {
+                    DispatchQueue.main.async {
+                        // Not taken there: the sheet, whose new session works on this Mac, with its own handoff file.
+                        if case .needsSession(let why) = away.outcome {
+                            self?.handle(.needsSession("On the \(away.origin.mac): \(why)"), line: line, writer: nil, file: path, sent: sent)
+                            return
+                        }
+                        work.handoff = away.handoff
+                        self?.handle(away.outcome, line: line, writer: away.writer, file: path, sent: sent)
+                        self?.waitThere(away.origin)
+                    }
+                    return
+                }
+                // One on the other Mac is never started here.
+                let writer = writer?.mac == nil ? writer : nil
                 let outcome = writer.map { Delivery.deliver(line, to: $0) }
                     ?? .needsSession("Plain does not know which session wrote this file.")
                 DispatchQueue.main.async { self?.handle(outcome, line: line, writer: writer, file: path, sent: sent) }
@@ -90,7 +108,7 @@ extension Document {
 
     enum Prepared {
         /// `sent`: what goes, for the pill: "3 changes · 2 notes".
-        case ready(line: String, writer: WriterRecord?, sent: String)
+        case ready(line: String, writer: WriterRecord?, sent: String, base: String?)
         /// For the other Mac's Plain: the handoff text, written as if there, not saved here, and the
         /// fingerprint of the version the user started editing from, to pick its writer there.
         case remote(handoff: String, base: String?, sent: String)
@@ -135,13 +153,13 @@ extension Document {
             return .remote(handoff: Handoff.compose(path: remote.path, changes: changes, notes: notes, writer: nil, date: date),
                            base: entry?.other.map(Handoff.fingerprint), sent: sent)
         }
-        let writer = anyWriter ? Writers.choose(Writers.records(of: path), other: entry?.other) : nil
+        let writer = anyWriter ? Writers.choose(Writers.candidates(of: path), other: entry?.other) : nil
         let handoffText = Handoff.compose(path: path, changes: changes, notes: notes, writer: writer, date: date)
         guard let handoff = try? Handoff.save(handoffText, for: path, date: date), Handoff.fitsInLine(handoff) else {
             return .stop("Plain could not write the handoff file.")
         }
         let sent = sentSummary(changes: entry == nil || changes == Changes.same ? "" : changes, notes: notes.count)
-        return .ready(line: Handoff.line(file: path, handoff: handoff), writer: writer, sent: sent)
+        return .ready(line: Handoff.line(file: path, handoff: handoff), writer: writer, sent: sent, base: entry?.other.map(Handoff.fingerprint))
     }
 
     private func handle(_ outcome: Delivery.Outcome, line: String, writer: WriterRecord?, file: String, sent: String,
@@ -199,10 +217,9 @@ extension Document {
                 }
                 return
             }
-            let command = HandoffChoice.command(choice.kind, writer: writer, line: line)
             DispatchQueue.global(qos: .userInitiated).async {
                 let agent = choice.kind == .newCodex || (choice.kind == .resume && writer?.agent == "codex") ? "codex" : "claude"
-                let opened = Rex.openTab(command, label: agent, folder: choice.folder, writer: writer)
+                let opened = choice.open(writer: writer, line: line, path: file)
                 DispatchQueue.main.async {
                     if let opened {
                         self?.showSent(opened, agent: agent, detail: sent)
@@ -263,8 +280,25 @@ struct HandoffChoice: Equatable {
     var kind: Kind
     var folder: String
 
+    /// Opens the tab, and notes that the file belongs to the session in it, so that the next send goes
+    /// there with no question. A new Codex picks its own id: its first write says it.
+    func open(writer: WriterRecord?, line: String, path: String) -> String? {
+        let id = UUID().uuidString.lowercased()
+        let label = kind == .newCodex || (kind == .resume && writer?.agent == "codex") ? "codex" : "claude"
+        guard let opened = Rex.openTab(Self.command(kind, writer: writer, line: line, newID: id), label: label,
+                                       folder: folder, writer: writer) else { return nil }
+        switch kind {
+        case .resume:
+            if var writer { writer.path = path; Links.sent(writer, opened: true) }
+        case .newClaude:
+            Links.sent(WriterRecord(path: path, agent: "claude", session: id, cwd: folder, time: 0), opened: true)
+        case .newCodex: break
+        }
+        return opened
+    }
+
     /// What the new tab runs, the line as its first prompt. Resume uses the writer's account or config directory.
-    static func command(_ kind: Kind, writer: WriterRecord?, line: String) -> [String] {
+    static func command(_ kind: Kind, writer: WriterRecord?, line: String, newID: String? = nil) -> [String] {
         switch kind {
         case .resume:
             let codex = writer?.agent == "codex"
@@ -272,7 +306,7 @@ struct HandoffChoice: Equatable {
             return Command(tool: codex ? "codex" : "claude", arguments: [codex ? "resume" : "--resume", writer?.session ?? "", line],
                            account: usesAccounts ? writer.flatMap { Accounts.label(of: $0) } : nil,
                            agentHome: usesAccounts ? nil : writer?.home).line
-        case .newClaude: return Command(tool: "claude", arguments: [line]).line
+        case .newClaude: return Command(tool: "claude", arguments: (newID.map { ["--session-id", $0] } ?? []) + [line]).line
         case .newCodex: return Command(tool: "codex", arguments: [line]).line
         }
     }

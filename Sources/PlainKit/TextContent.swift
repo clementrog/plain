@@ -54,6 +54,8 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
     package private(set) var notes: [NoteShape] = []
     /// Inline elements of the styled text, sorted by where they start. The caret shows their markers.
     private var inlines: [InlineShape] = []
+    /// The Excalidraw drawings of the text, sorted. They move with an edit until the text is styled again.
+    package private(set) var diagrams: [DiagramShape] = []
     package private(set) var styles: [UInt64] = []
     /// Where the text after the front matter starts.
     package private(set) var body = 0
@@ -103,6 +105,7 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
         Self.apply(map.styles, to: styled)
         // The view forgets what it revealed before the text changes under it.
         view?.contentWillLoad()
+        diagrams = map.diagrams
         isLoading = true
         storage.setAttributedString(styled)
         isLoading = false
@@ -139,10 +142,28 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
         guard editedMask.contains(.editedCharacters), !isLoading else { return }
         editedFromStart = min(editedFromStart, editedRange.location)
         editedFromEnd = min(editedFromEnd, textStorage.length - NSMaxRange(editedRange))
+        moveDiagrams(editedRange, delta)
         generation += 1
         lastEditTime = DispatchTime.now().uptimeNanoseconds
         view?.contentDidEdit(editedRange)
         scheduleRestyle()
+    }
+
+    /// The drawings after an edit go with their lines, so their room stays under them.
+    private func moveDiagrams(_ edited: NSRange, _ delta: Int) {
+        guard !diagrams.isEmpty else { return }
+        let old = NSRange(location: edited.location, length: edited.length - delta)
+        diagrams = diagrams.compactMap { shape in
+            var shape = shape
+            if NSMaxRange(old) <= shape.range.location {
+                shape.range.location += delta
+            } else if old.location < NSMaxRange(shape.range) {
+                // In it: it ends where it ends now. All of it replaced: gone.
+                guard old.location > shape.range.location, NSMaxRange(old) < NSMaxRange(shape.range) else { return nil }
+                shape.range.length += delta
+            }
+            return shape
+        }
     }
 
     // MARK: Styling
@@ -229,6 +250,12 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
                     layout.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
                 }
             }
+        }
+        if map.diagrams != diagrams {
+            // Their lines get their room, or lose it.
+            let changed = diagrams.filter { !map.diagrams.contains($0) } + map.diagrams.filter { !diagrams.contains($0) }
+            diagrams = map.diagrams
+            view?.diagrams.layOutAgain(changed)
         }
         links = map.links
         tables = map.tables

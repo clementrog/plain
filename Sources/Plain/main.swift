@@ -21,6 +21,7 @@ if arguments.first == "--wait-turn" { exit(Turns.runWait(Array(arguments.dropFir
 // `Plain --deliver` and `Plain --open-session`, which the other Mac's Plain runs over ssh for a copy of
 // a file of this Mac (see HandoffRemote.swift): no app.
 if arguments.first == "--deliver" { exit(Remote.runDeliver(Array(arguments.dropFirst()))) }
+if arguments.first == "--owner" { exit(Remote.runOwner(Array(arguments.dropFirst()))) }
 if arguments.first == "--open-session" { exit(Remote.runOpenSession(Array(arguments.dropFirst()))) }
 
 if arguments.first == "--selftest" {
@@ -31,6 +32,11 @@ if arguments.first == "--selftest" {
     }
 }
 
+if arguments.first == "--film", let refusal = Film.refusal(Array(arguments.dropFirst())) {
+    print(refusal)
+    exit(1)
+}
+
 let application = NSApplication.shared
 
 // Check commands that need no window: they print and exit.
@@ -39,14 +45,14 @@ if let status = Checks.runHeadless(arguments) {
 }
 
 // A check command that is not known must not open the app in its place.
-if let first = arguments.first, first.hasPrefix("--"), !["--selftest", "--bench", "--tour"].contains(first) {
-    print("Plain: unknown command \(first). Known: --roundtrip --render --render-shortcuts --dump --check-files --check-styles --check-changes --check-seen --check-merge --check-handoff --changes --wait --deliver --open-session --record-write --record-stop --wait-turn --bench --selftest --tour --feedback")
+if let first = arguments.first, first.hasPrefix("--"), !["--selftest", "--bench", "--tour", "--film"].contains(first) {
+    print("Plain: unknown command \(first). Known: --roundtrip --render --render-shortcuts --dump --check-files --check-styles --check-changes --check-seen --check-merge --check-handoff --changes --diagram --wait --owner --deliver --open-session --record-write --record-stop --wait-turn --bench --selftest --tour --film --feedback")
     exit(2)
 }
 
 // The words after a check command are for the check. AppKit would take the ones that look like
 // paths for files to open in tabs: not in this run. Nothing is stored, it holds for this process.
-if let first = arguments.first, ["--selftest", "--bench", "--tour"].contains(first) {
+if let first = arguments.first, ["--selftest", "--bench", "--tour", "--film"].contains(first) {
     UserDefaults.standard.setVolatileDomain(["NSTreatUnknownArgumentsAsOpen": "NO"], forName: UserDefaults.argumentDomain)
 }
 
@@ -69,6 +75,10 @@ if arguments.first == "--tour" {
     }
     Checks.running = true
     appDelegate.tourArguments = Array(arguments.dropFirst())
+}
+if arguments.first == "--film" {
+    Checks.running = true
+    appDelegate.film = MainActor.assumeIsolated { Film(folder: arguments[1], take: arguments.count > 2 ? arguments[2] : nil) }
 }
 application.delegate = appDelegate
 application.run()

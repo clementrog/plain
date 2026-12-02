@@ -27,7 +27,15 @@ import PlainKit
         RemoteOrigin.otherMac = { nil }
         Accounts.usesScript = { true }
         Rex.executable = { "/unused/rex" }
+        let homes = Sessions.homes, isRunning = Sessions.isRunning, environment = Sessions.environment
+        // The checks' Claudes are files: no process of this Mac is asked.
+        Sessions.homes = { [] }
+        Sessions.isRunning = { _, _ in true }
+        Sessions.environment = { _ in [:] }
         defer {
+            Sessions.homes = homes
+            Sessions.isRunning = isRunning
+            Sessions.environment = environment
             RemoteOrigin.otherMac = otherMac
             Accounts.usesScript = accountScript
             Rex.executable = rex
@@ -49,6 +57,8 @@ import PlainKit
         work()
         turns()
         sent()
+        links()
+        sessions()
         try? FileManager.default.removeItem(at: folder)
         print("HANDOFF: \(passed) passed, \(failures.count) failed")
         return failures.isEmpty ? 0 : 1
@@ -63,7 +73,7 @@ import PlainKit
             return 2
         }
         let path = SeenStore.path(of: URL(fileURLWithPath: arguments[0] == "deliver" ? arguments[1] : arguments[2]))
-        let writer = Writers.choose(Writers.records(of: path), other: nil)
+        let writer = Writers.choose(Writers.candidates(of: path), other: nil)
         print("writer: \(writer.map { "\($0)" } ?? "none")")
         let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
         let notes = Handoff.notes(in: text, yaml: !["md", "markdown"].contains((path as NSString).pathExtension))
@@ -372,7 +382,7 @@ import PlainKit
         let url = write("snap/a.md", later)
         let path = SeenStore.path(of: url)
         SeenStore.write(SeenEntry(path: path, seen: agent, saved: his, savedStamp: nil, other: agent))
-        guard case .ready(let line, _, let sent) = Document.prepare(path: path, text: his, yaml: false, date: Date()) else {
+        guard case .ready(let line, _, let sent, _) = Document.prepare(path: path, text: his, yaml: false, date: Date()) else {
             return check("snapshot: something to send", false)
         }
         check("snapshot: the pill says what went: 1 change", sent == "1 change", sent)
@@ -393,8 +403,8 @@ import PlainKit
         // An untitled draft saved where an agent once wrote a file: not that agent's.
         SeenStore.write(SeenEntry(path: path, seen: his, saved: his, other: nil))
         Writers.append([WriterRecord(path: path, agent: "codex", session: "old", cwd: "/p", time: 1)])
-        guard case .ready(_, let known, _) = Document.prepare(path: path, text: his, yaml: false, date: Date()),
-              case .ready(_, let none, _) = Document.prepare(path: path, text: his, yaml: false, date: Date(), anyWriter: false) else {
+        guard case .ready(_, let known, _, _) = Document.prepare(path: path, text: his, yaml: false, date: Date()),
+              case .ready(_, let none, _, _) = Document.prepare(path: path, text: his, yaml: false, date: Date(), anyWriter: false) else {
             return check("snapshot: a draft has something to send", false)
         }
         check("snapshot: a tab untitled at the press goes to no recorded writer, even one of that path",
@@ -682,6 +692,8 @@ import PlainKit
 
     /// Presses Send to Agent and waits for the line Plain shows.
     private static func press(_ document: Document) -> String? {
+        // The writes these checks record are old: what the send before linked would decide over them.
+        try? FileManager.default.removeItem(at: Links.file)
         commands = []
         Document.shown = []
         document.sendToAgent(nil)
@@ -774,14 +786,13 @@ import PlainKit
         Writers.append([claude])
         sheet = nil
         _ = press(document)
-        check("button: the pane runs another Claude than the one that wrote: nothing typed", typed.isEmpty
-              && sheet?.reason == "The Rex pane that wrote this file now runs another Claude session.", sheet?.reason ?? "no sheet")
+        check("button: the process recorded is an old one: the conversation is found by its id, and gets the line",
+              typed.count == 2 && sheet == nil, sheet?.reason ?? "\(typed)")
         claude.pid = nil
         Writers.append([claude])
         sheet = nil
         _ = press(document)
-        check("button: no Claude process recorded: nothing typed, the sheet", typed.isEmpty
-              && sheet?.reason == "Plain cannot tell that Claude's pane still runs that conversation.", sheet?.reason ?? "no sheet")
+        check("button: no Claude process recorded: found by its id too", typed.count == 2 && sheet == nil, sheet?.reason ?? "\(typed)")
 
         // The sheet's choices: what the new tab runs.
         claude.rexBlock = "block:gone"
@@ -881,6 +892,230 @@ import PlainKit
         draft.updateChangeCount(.changeDone)
         check("button: an untitled tab, off while empty, on once edited", offEmpty && draft.validateUserInterfaceItem(item))
         draft.updateChangeCount(.changeCleared)
+    }
+
+    // MARK: Which session, without a write record
+
+    private static func links() {
+        func record(_ session: String, _ time: Double, kind: String? = nil, print: String? = nil) -> WriterRecord {
+            var record = WriterRecord(path: "/p/a.md", agent: "claude", session: session, cwd: "/p", time: time, fingerprint: print)
+            record.kind = kind
+            return record
+        }
+        let v1 = Handoff.fingerprint("v1")
+        check("links: a later send decides over the write it started from; an earlier one does not",
+              Writers.choose([record("a", 1, print: v1), record("b", 2, kind: "sent")], other: "v1")?.session == "b"
+                && Writers.choose([record("b", 0, kind: "sent"), record("a", 1, print: v1)], other: "v1")?.session == "a")
+        check("links: a session that only named the file is used when nothing else is known, never over a write or a send",
+              Writers.choose([record("n", 9, kind: "named")], base: nil)?.session == "n"
+                && Writers.choose([record("a", 1), record("s", 3, kind: "sent"), record("n", 9, kind: "named")], base: v1)?.session == "s"
+                && Writers.choose([record("a", 1, print: v1), record("n", 9, kind: "named", print: v1)], base: v1)?.session == "a")
+        check("links: but it is used when it made the very text, over an old write; and a send since decides over it",
+              Writers.choose([record("a", 1, print: "old"), record("n", 2, kind: "named", print: v1)], base: v1)?.session == "n"
+                && Writers.choose([record("a", 1, print: "old"), record("n", 2, kind: "named", print: v1), record("c", 3, kind: "sent")], base: v1)?.session == "c")
+        let file = write("links/my notes.md", "x\n")
+        let real = SeenStore.path(of: file)
+        write("links/.git", "gitdir: x\n")
+        let url = "file://" + file.path.replacingOccurrences(of: " ", with: "%20")
+        let payload = Data(json(["session_id": "s-7", "cwd": folder.appendingPathComponent("links").path, "transcript_path": "/t.jsonl",
+                                 "last_assistant_message": "Done: [notes](\(url)), again (\(url)), [gone](file:///nowhere/x.md), [code](file:///bin/ls)."]))
+        let named = Links.parse(payload, agent: "claude", environment: ["REX_BLOCK": "block:b", "CLAUDE_CONFIG_DIR": "/h"], now: Date(timeIntervalSince1970: 4))
+        check("links: the end of a turn links the Markdown files its message names, once, that exist",
+              named.map(\.path) == [real] && named.first?.session == "s-7" && named.first?.kind == "named"
+                && named.first?.rexBlock == "block:b" && named.first?.home == "/h", "\(named)")
+        let above = Data(json(["session_id": "s-8", "cwd": folder.path, "last_assistant_message": "[notes](\(url))"]))
+        check("links: a session above any repository links nothing", Links.parse(above, agent: "claude", environment: [:], now: Date()).isEmpty)
+        let other = Data(json(["session_id": "s-8", "cwd": folder.appendingPathComponent("button").path, "last_assistant_message": "[notes](\(url))"]))
+        check("links: a file outside the session's project is not linked to it", Links.parse(other, agent: "claude", environment: [:], now: Date()).isEmpty)
+        let codexWords = "See [notes](\(file.path):12) and `\(file.path)`, `/nowhere/b.md`, `/bin/ls`."
+        check("links: Codex's own forms, a path as a link's target with a line number or in a code span", Links.named(in: codexWords) == [real]
+              && Links.named(in: "in `\(file.path):3`") == [real] && Links.named(in: "[n](<\(file.path)>)") == [real], "\(Links.named(in: codexWords))")
+        check("links: with the text the file had then", named.first?.fingerprint == Handoff.fingerprint("x\n"))
+        check("links: no message, no link", Links.parse(Data(#"{"session_id":"s","cwd":"/p"}"#.utf8), agent: "claude", environment: [:], now: Date()).isEmpty)
+        let run = runHook(payload, agent: "claude", command: "--record-stop")
+        check("links: Plain --record-stop records it, and it is no write", run.status == 0 && run.out.isEmpty
+              && Writers.candidates(of: real).map(\.session) == ["s-7"] && Writers.records(of: real).isEmpty)
+        check("links: the palette names that agent too", Document.lastWriter(of: real)?.session == "s-7")
+        try? FileManager.default.removeItem(at: Links.file)
+        try? FileManager.default.removeItem(at: Turns.file)
+    }
+
+    /// The conversation is found by its id wherever it is now; closed, it is resumed, with no sheet.
+    private static func sessions() {
+        Delivery.runner = fakeRunner
+        defer { Delivery.runner = { $0.run() } }
+        let clean = Command.clean(["REX_SESSION": "s", "REX_BLOCK": "b", "CLAUDE_CONFIG_DIR": "c", "CLAUDECODE": "1", "CODEX_HOME": "h",
+                                   "AI_ROUTING_DONE": "1", "HOME": "/h", "REX_SERVER": "u"])
+        check("sessions: what an agent's shell left in Plain's environment does not reach rex or an agent", clean == ["HOME": "/h", "REX_SERVER": "u"], "\(clean)")
+        check("sessions: a process's environment is read from the kernel",
+              Sessions.processEnvironment(getpid())["HOME"] == ProcessInfo.processInfo.environment["HOME"])
+        let a = folder.appendingPathComponent("acc-a").path, b = folder.appendingPathComponent("acc-b").path
+        Sessions.homes = { [a, b] }
+        defer { Sessions.homes = { [] } }
+        Accounts.usesScript = { false }
+        defer { Accounts.usesScript = { true } }
+        let work = folder.appendingPathComponent("started here").path
+        try? FileManager.default.createDirectory(atPath: work, withIntermediateDirectories: true)
+        let writer = WriterRecord(path: "/p/a.md", agent: "claude", session: "id-1", cwd: "/gone", home: a, rexSession: "session:s1",
+                                  rexBlock: "block:gone", pid: 5, time: 1)
+        pane = ("claude-code", "idle", 100, 100)
+        stateAfterTyping = nil
+        let live = write("acc-b/sessions/100.json", #"{"pid":100,"sessionId":"id-1","startedAt":1000}"#)
+        Sessions.environment = { $0 == 100 ? ["REX_BLOCK": "block:new", "REX_SESSION": "session:s1"] : [:] }
+        commands = []
+        let moved = Delivery.deliver("the line", to: writer)
+        check("sessions: resumed in another pane, on another account, since the write: the line goes there",
+              moved == .sent("Sent to Claude") && typed == ["the line", "\r"] && commands.contains { $0.arguments.contains("block:new") }
+                && !commands.contains { $0.arguments.contains("block:gone") }, "\(moved) \(typed)")
+        check("sessions: and the file now belongs to that session", Writers.candidates(of: "/p/a.md").map(\.session) == ["id-1"])
+        Sessions.environment = { _ in [:] }
+        write("acc-b/projects/-x/id-1.jsonl", #"{"type":"mode"}"# + "\n" + #"{"cwd":"\#(work)","type":"user"}"# + "\n" + #"{"cwd":"/gone"}"# + "\n")
+        commands = []
+        let open = Delivery.deliver("the line", to: writer)
+        check("sessions: open, but its pane cannot be reached: never a second Claude on it",
+              open == .needsSession("The Rex pane of the Claude session that wrote this file is closed.") && !commands.contains { $0.arguments.contains("window") }, "\(open)")
+        try? FileManager.default.removeItem(at: live)
+        commands = []
+        let resumed = Delivery.deliver("the line", to: writer)
+        let tab = commands.last { $0.arguments.contains("window") }?.arguments ?? []
+        check("sessions: closed: resumed with no sheet, on the account that keeps it, in the folder it was started in, with the line",
+              resumed == .sent("Reopened in a new Rex tab") && tab.contains(work) && tab.contains("CLAUDE_CONFIG_DIR=\(b)")
+                && tab.suffix(3) == ["--resume", "id-1", "the line"], "\(resumed) \(tab)")
+        commands = []
+        if case .held = Delivery.deliver("the line", to: writer) {
+            check("sessions: pressed again while it opens: held, not a second tab", !commands.contains { $0.arguments.contains("window") })
+        } else { check("sessions: pressed again while it opens: held, not a second tab", false) }
+        var lost = writer
+        lost.session = "id-none"
+        commands = []
+        check("sessions: a conversation this Mac does not keep: the sheet",
+              Delivery.deliver("the line", to: lost) == .needsSession("The Rex pane of the Claude session that wrote this file is closed.")
+                && !commands.contains { $0.arguments.contains("window") })
+        CodexThreads.isOpen = { _, _ in false }
+        let codex = WriterRecord(path: "/p/c.md", agent: "codex", session: "x-9", cwd: work, time: 1)
+        commands = []
+        let again = Delivery.deliver("the line", to: codex)
+        check("sessions: a closed Codex conversation is resumed too", again == .sent("Reopened in a new Rex tab")
+              && commands.last { $0.arguments.contains("new") }?.arguments.suffix(3) == ["resume", "x-9", "the line"], "\(again) \(commands)")
+
+        // A new Claude from the sheet: its id is Plain's, so the next send needs no sheet.
+        commands = []
+        _ = HandoffChoice(kind: .newClaude, folder: work).open(writer: nil, line: "the line", path: "/p/new.md")
+        let made = commands.last { $0.arguments.contains("window") || $0.arguments.contains("new") }?.arguments ?? []
+        let link = Writers.candidates(of: "/p/new.md").last
+        check("sessions: a new Claude gets an id, and the file belongs to it", made.suffix(3).first == "--session-id" && made.suffix(2).first == link?.session
+              && link?.kind == "opened", "\(made) \(String(describing: link))")
+
+        // A file of this Mac whose session is on the other one. First, that other Mac's side.
+        RemoteOrigin.otherMac = { ("air", "MacBook Air", "air") }
+        defer { RemoteOrigin.otherMac = { nil } }
+        func deliver(_ path: String, base: String) -> [String: Any] {
+            ((try? JSONSerialization.jsonObject(with: Data(Remote.deliverHere(path: path, handoff: "# H\n\n- Sent: x\n\nEverything quoted below", base: base, away: true,
+                                                                              date: Date()).utf8))) as? [String: Any]) ?? [:]
+        }
+        write("acc-b/sessions/100.json", #"{"pid":100,"sessionId":"id-1","startedAt":1000}"#)
+        Sessions.environment = { _ in ["REX_BLOCK": "block:new"] }
+        var both = writer
+        both.path = "/p/both.md"
+        both.fingerprint = Handoff.fingerprint("v1\n")
+        Writers.append([both])
+        let v1 = Handoff.fingerprint("v1\n"), v2 = Handoff.fingerprint("v2\n")
+        check("sessions: --owner says when a session here made that very text, nothing for another text at that path",
+              Remote.ownerHere(path: "/p/both.md", base: v1) == #"{"time":1}"# && Remote.ownerHere(path: "/p/both.md", base: v2) == "{}")
+        commands = []
+        let awayReply = deliver("/p/both.md", base: v1)
+        let line = awayReply["line"] as? String ?? ""
+        let text = Handoff.handoffPath(inLine: line).flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? ""
+        check("sessions: away: the session here gets the line, which says the file is on the other Mac",
+              awayReply["outcome"] as? String == "sent" && line.hasPrefix("I edited /p/both.md on the MacBook Air (ssh air) in Plain.")
+                && text.contains("- Sent: x\n- On: the MacBook Air.") && text.contains("`ssh air`"), "\(awayReply) \(text)")
+        commands = []
+        let unknown = deliver("/p/both.md", base: v2)
+        check("sessions: away, another text at that path: nothing saved, nothing started", unknown["writer"] == nil && unknown["line"] == nil && commands.isEmpty, "\(unknown)")
+
+        Links.sent(both)
+        commands = []
+        let byID = ((try? JSONSerialization.jsonObject(with: Data(Remote.deliverHere(path: "/p/both.md", handoff: "h", base: v2, away: true, session: "id-1",
+                                                                                     date: Date()).utf8))) as? [String: Any]) ?? [:]
+        let wrongID = Remote.deliverHere(path: "/p/both.md", handoff: "h", base: v2, away: true, session: "id-other", date: Date())
+        check("sessions: away, by its id: a session the file was sent to before gets it, whatever the text; another id does not",
+              byID["outcome"] as? String == "sent" && wrongID.contains("No session here"), "\(byID) \(wrongID)")
+
+        // Then the Mac that has the file: asked first, with no content; sent only on a yes.
+        let here = NSHomeDirectory() + "/plain-check-no-such.md"
+        let localLine = Handoff.line(file: here, handoff: (try? Handoff.save("my notes", for: here, date: Date())) ?? "")
+        var calls: [Command] = []
+        var owner = Result(status: 0, output: #"{"time":50}"#, error: "")
+        var reply = Result(status: 0, output: #"{"outcome":"sent","words":"Sent to Claude","line":"x","writer":{"agent":"claude","cwd":"/p","path":"\#(here)","session":"max-1","time":50}}"#, error: "")
+        Delivery.runner = { command in
+            calls.append(command)
+            return command.arguments.last?.contains("'--owner'") == true ? owner : reply
+        }
+        func away(_ path: String = here, local: WriterRecord? = nil, base: String? = v1) -> Remote.Away? {
+            calls = []
+            return Remote.deliverAway(line: localLine, path: path, base: base, chosen: local)
+        }
+        check("sessions: away: asked with the path and the fingerprint, no content, then sent", away()?.outcome == .sent("Sent to Claude on the MacBook Air")
+              && calls.count == 2 && calls[0].input == nil && calls[1].input == Data("my notes".utf8)
+              && calls[1].arguments.last?.contains("'--deliver' '\(here)' '\(v1)' 'away'") == true, "\(calls)")
+        let kept = Writers.candidates(of: here).last
+        check("sessions: away: the session there is remembered here with its Mac, and is none of this Mac's",
+              kept?.session == "max-1" && kept?.mac == "air" && Writers.candidates(of: here, here: true).isEmpty
+                && Writers.choose(Writers.candidates(of: here), base: v2)?.session == "max-1", "\(String(describing: kept))")
+        owner = Result(status: 0, output: "{}", error: "")
+        _ = away(local: kept, base: v2)
+        check("sessions: away: the next send, from a text neither Mac recorded, goes to that session by its id",
+              calls.count == 2 && calls[1].arguments.last?.contains("'--deliver' '\(here)' '\(v2)' 'away' 'max-1'") == true, "\(calls)")
+        owner = Result(status: 255, output: "", error: "")
+        check("sessions: away: that Mac out of reach: held, nothing sent, nothing started here",
+              away(local: kept, base: v2)?.outcome == .held("Couldn't reach the MacBook Air. Nothing sent.") && calls.count == 1)
+        owner = Result(status: 0, output: #"{"time":50}"#, error: "")
+        check("sessions: away: outside the home folder, not asked", away("/tmp/x.md") == nil && calls.isEmpty)
+        var later = writer
+        later.kind = "opened"
+        later.time = 60
+        check("sessions: away: a send that went to a session here since decides", away(local: later) == nil && calls.count == 1)
+        later.kind = nil
+        check("sessions: away: a write here of another text does not", away(local: later) != nil && calls.count == 2)
+        reply = Result(status: 255, output: "", error: "")
+        if case .held(let why)? = away()?.outcome {
+            check("sessions: away: the answer lost: held, no sheet, he is told it may have gone", why.contains("may have got it"), why)
+        } else { check("sessions: away: the answer lost: held, no sheet, he is told it may have gone", false) }
+        owner = Result(status: 2, output: "Plain: unknown command --owner", error: "")
+        check("sessions: away: no answer or an older Plain to the question: nothing sent", away() == nil && calls.count == 1)
+        owner = Result(status: 0, output: "{}", error: "")
+        check("sessions: away: no session there made it: nothing sent", away() == nil && calls.count == 1)
+
+        // A copy of a file here, opened on the Mac its session runs on: the send comes here, and goes back.
+        let thereLine = Handoff.line(file: here, handoff: "/there/Sent/h.md", on: "the MacBook Air (ssh air)")
+        func bounced(_ words: String = "sent") -> [String: Any] {
+            reply = Result(status: 0, output: #"{"outcome":"\#(words)","words":"Sent to Claude","line":"\#(thereLine)","writer":{"agent":"claude","cwd":"/p","path":"\#(here)","session":"max-1","time":50}}"#, error: "")
+            calls = []
+            return ((try? JSONSerialization.jsonObject(with: Data(Remote.deliverHere(path: here, handoff: "his notes", base: v2, date: Date()).utf8))) as? [String: Any]) ?? [:]
+        }
+        owner = Result(status: 0, output: "{}", error: "")
+        let back = bounced()
+        check("sessions: through the mirror: the session on the Mac that asked, by its id, with the notes",
+              back["outcome"] as? String == "sent" && (back["writer"] as? [String: Any])?["mac"] as? String == "air"
+                && calls.last?.arguments.last?.contains("'--deliver' '\(here)' '\(v2)' 'away' 'max-1'") == true
+                && calls.last?.input == Data("his notes".utf8), "\(back) \(calls)")
+        check("sessions: through the mirror: the handoff to follow is the one there",
+              (back["line"] as? String).flatMap(Handoff.handoffPath(inLine:)) == "/there/Sent/h.md", "\(back)")
+        let asker = RemoteOrigin(host: "air", mac: "MacBook Air", path: here, oneWay: false)
+        reply = Result(status: 0, output: String(decoding: (try? JSONSerialization.data(withJSONObject: back)) ?? Data(), as: UTF8.self), error: "")
+        let shown = Remote.deliver("his notes", origin: asker, base: v2)
+        check("sessions: through the mirror: the Mac that asked says where once, and knows the session is its own",
+              shown.outcome == .sent("Sent to Claude on the MacBook Air") && shown.writer?.mac == "air", "\(shown)")
+        Writers.append([WriterRecord(path: here, agent: "claude", session: "old", cwd: "/p", time: 1)])
+        check("sessions: through the mirror: an older writer here does not take it", (bounced()["writer"] as? [String: Any])?["session"] as? String == "max-1")
+        let none = bounced("needsSession")
+        check("sessions: through the mirror: not taken there: the sheet, with the handoff here and no session to resume",
+              none["outcome"] as? String == "needsSession" && none["writer"] == nil
+                && (none["line"] as? String)?.contains("/there/") == false, "\(none)")
+        owner = Result(status: 255, output: "", error: "")
+        let cut = bounced()
+        check("sessions: through the mirror: that Mac out of reach: held", cut["outcome"] as? String == "held" && cut["writer"] == nil && calls.count == 1, "\(cut)")
+        try? FileManager.default.removeItem(at: Links.file)
     }
 
     // MARK: The other Mac

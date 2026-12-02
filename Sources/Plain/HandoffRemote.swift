@@ -83,8 +83,8 @@ enum Remote {
             + "echo 'no Plain' >&2; exit 127"
     }
 
-    static func ssh(_ host: String, _ script: String, input: Data? = nil) -> Result {
-        Delivery.runner(Command(tool: "ssh", arguments: ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host, script], input: input))
+    static func ssh(_ host: String, _ script: String, input: Data? = nil, connectTimeout: Int = 8) -> Result {
+        Delivery.runner(Command(tool: "ssh", arguments: ["-o", "BatchMode=yes", "-o", "ConnectTimeout=\(connectTimeout)", host, script], input: input))
     }
 
     /// What the other Mac's Plain answered.
@@ -101,7 +101,10 @@ enum Remote {
     /// fingerprint of the version the user started editing from (the agent's last write, as synced here),
     /// so the Plain there picks the session that wrote that version, not the one it last showed.
     static func deliver(_ handoff: String, origin: RemoteOrigin, base: String?) -> Reply {
-        let result = ssh(origin.host, script(["--deliver", origin.path] + (base.map { [$0] } ?? [])), input: Data(handoff.utf8))
+        reply(ssh(origin.host, script(["--deliver", origin.path] + (base.map { [$0] } ?? [])), input: Data(handoff.utf8)), origin)
+    }
+
+    private static func reply(_ result: Result, _ origin: RemoteOrigin) -> Reply {
         if let refusal = refusal(result, origin) { return Reply(outcome: .held(refusal)) }
         guard let object = result.json, let outcome = object["outcome"] as? String, let words = object["words"] as? String else {
             return Reply(outcome: .held("The \(origin.mac)'s Plain gave no answer Plain can read. Nothing sent."))
@@ -110,7 +113,8 @@ enum Remote {
             .flatMap { try? JSONDecoder().decode(WriterRecord.self, from: $0) }
         let on = " on the \(origin.mac)"
         let parsed: Delivery.Outcome = switch outcome {
-        case "sent": .sent(words + on)
+        // Its session may run on the Mac that asked: its words already say where.
+        case "sent": .sent(writer?.mac == nil ? words + on : words)
         case "needsSession": .needsSession(words)
         default: .held(words)
         }
@@ -118,6 +122,66 @@ enum Remote {
         // No line, no session to start: the sheet would have nothing to give it.
         if case .needsSession = parsed, line == nil { return Reply(outcome: .held(words + " Nothing sent.")) }
         return Reply(outcome: parsed, line: line, writer: writer, folder: object["folder"] as? String)
+    }
+
+    /// A file of this Mac whose text no session here is known to have made: the other Mac's Plain is asked
+    /// first, with the path and the text's fingerprint only, whether a session there made that very text
+    /// at the same path (a project kept on both Macs). Only then the handoff goes there, with a line that
+    /// says the file to work on is on this Mac. Nil: no such session, or no answer, and nothing was sent.
+    /// A session there that took the file is remembered here, with its Mac: the text it makes next, over
+    /// ssh, is recorded on neither Mac. `chosen`: the session this Mac's records pick, here or there; a
+    /// send of the file that went to it since decides.
+    struct Away {
+        var outcome: Delivery.Outcome
+        var writer: WriterRecord?
+        /// The handoff file there.
+        var handoff: String?
+        var origin: RemoteOrigin
+    }
+
+    static func deliverAway(line: String, path: String, base: String?, chosen: WriterRecord?) -> Away? {
+        // Only in the home folder, where a path names the same project on both Macs: /tmp does not.
+        guard path.hasPrefix(NSHomeDirectory() + "/"), let other = RemoteOrigin.otherMac(), let file = Handoff.handoffPath(inLine: line),
+              let text = try? String(contentsOfFile: file, encoding: .utf8) else { return nil }
+        let origin = RemoteOrigin(host: other.host, mac: other.mac, path: path, oneWay: false)
+        let there = chosen?.mac == other.host ? chosen : nil
+        var session = there?.session
+        if let base, Writers.matched(path, base: base) == nil {
+            let asked = ssh(other.host, script(["--owner", path, base]), connectTimeout: 2)
+            if there != nil, asked.status == 255 {
+                return Away(outcome: .held("Couldn't reach the \(other.mac). Nothing sent."), origin: origin)
+            }
+            if asked.status == 0, let time = asked.json?["time"] as? Double, !(chosen?.isSend == true && chosen!.time > time) { session = "" }
+        }
+        // "": the one that made the text.
+        guard let session else { return nil }
+        let result = ssh(other.host, script(["--deliver", path, base ?? "", "away"] + (session.isEmpty ? [] : [session])), input: Data(text.utf8))
+        // No answer: the line may have reached the session there before the connection dropped. A
+        // session started here then would do the same work twice.
+        guard result.status == 0, result.json?["outcome"] is String else {
+            return Away(outcome: .held("The \(other.mac) gave no answer: the session there may have got it. Look there before you press again."),
+                        origin: origin)
+        }
+        let reply = self.reply(result, origin)
+        if case .sent = reply.outcome, var writer = reply.writer {
+            writer.path = path
+            writer.mac = other.host
+            Links.sent(writer)
+        }
+        return Away(outcome: reply.outcome, writer: reply.writer, handoff: reply.line.flatMap(Handoff.handoffPath(inLine:)), origin: origin)
+    }
+
+    /// `Plain --owner <file> <fingerprint>`: whether a session here made that text of the file, and when.
+    static func runOwner(_ arguments: [String]) -> Int32 {
+        guard arguments.count == 2, arguments[0].hasPrefix("/"), !arguments[1].isEmpty else { return 2 }
+        print(ownerHere(path: arguments[0], base: arguments[1]))
+        return 0
+    }
+
+    static func ownerHere(path: String, base: String) -> String {
+        guard RemoteOrigin.otherMac() != nil,
+              let writer = Writers.matched(SeenStore.path(of: URL(fileURLWithPath: path)), base: base) else { return "{}" }
+        return encode(["time": writer.time])
     }
 
     /// The sheet's choice, run on the other Mac. The words Plain shows, or why nothing opened.
@@ -159,25 +223,35 @@ enum Remote {
     /// that wrote the version the user started editing from (`base`, its fingerprint), else the last to write
     /// the file, delivers the line, and prints what happened as JSON. Runs no app.
     static func runDeliver(_ arguments: [String]) -> Int32 {
-        guard (1...2).contains(arguments.count), arguments[0].hasPrefix("/") else {
-            print("usage: Plain --deliver <file> [<base fingerprint>]  (the handoff text on stdin)")
+        guard (1...2).contains(arguments.count) || (3...4).contains(arguments.count) && arguments[2] == "away", arguments[0].hasPrefix("/") else {
+            print("usage: Plain --deliver <file> [<base fingerprint> [away [<session>]]]  (the handoff text on stdin)")
             return 2
         }
         let text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
-        print(deliverHere(path: arguments[0], handoff: text, base: arguments.count > 1 ? arguments[1] : nil, date: Date()))
+        print(deliverHere(path: arguments[0], handoff: text, base: arguments.count > 1 ? arguments[1] : nil,
+                          away: arguments.count > 2, session: arguments.count > 3 ? arguments[3] : nil, date: Date()))
         return 0
     }
 
     /// Pick the writer of the version the user started editing from. This Mac may have last shown
     /// an older version from another session.
     static func writer(of path: String, base: String?) -> WriterRecord? {
-        let records = Writers.records(of: path)
-        return base.flatMap { base in records.last { $0.fingerprint == base } } ?? records.last
+        Writers.choose(Writers.candidates(of: path, here: true), base: base)
     }
 
-    static func deliverHere(path given: String, handoff: String, base: String?, date: Date) -> String {
+    static func deliverHere(path given: String, handoff: String, base: String?, away isAway: Bool = false, session: String? = nil, date: Date) -> String {
         let path = SeenStore.path(of: URL(fileURLWithPath: given))
-        let writer = writer(of: path, base: base)
+        // Away: the file is on the other Mac, and only a session that made that very text may take it, or
+        // the one named, which the file was sent to before.
+        let away = isAway ? RemoteOrigin.otherMac() : nil
+        let chosen = isAway ? nil : Writers.choose(Writers.candidates(of: path), base: base)
+        // One on the other Mac is never started here.
+        let writer = !isAway ? (chosen?.mac == nil ? chosen : nil)
+            : session.map { id in Writers.candidates(of: path, here: true).last { $0.session == id } } ?? Writers.matched(path, base: base ?? "")
+        if isAway, away == nil || writer == nil {
+            return encode(["outcome": "held", "words": "No session here wrote that file."])
+        }
+        let handoff = away.map { Handoff.elsewhere(handoff, host: $0.host, mac: $0.mac) } ?? handoff
         var answer: [String: Any] = ["folder": writer?.cwd ?? Document.projectFolder(of: path)]
         if let writer, let data = try? JSONEncoder().encode(writer), let object = try? JSONSerialization.jsonObject(with: data) {
             answer["writer"] = object
@@ -187,9 +261,23 @@ enum Remote {
             answer["words"] = "Plain could not write the handoff file on this Mac."
             return encode(answer)
         }
-        let line = Handoff.line(file: path, handoff: saved)
+        let line = Handoff.line(file: path, handoff: saved, on: away.map { "\($0.mac) (ssh \($0.host))" })
         answer["line"] = line
-        let outcome = writer.map { Delivery.deliver(line, to: $0) } ?? .needsSession("Plain does not know which session wrote this file.")
+        // A copy of this Mac's file opened on the other Mac goes where the file itself would from here:
+        // the session may be on that Mac.
+        let there = isAway ? nil : deliverAway(line: line, path: path, base: base, chosen: chosen)
+        if let there {
+            answer["writer"] = nil
+            if case .sent = there.outcome, var writer = there.writer {
+                writer.mac = there.origin.host
+                answer["writer"] = (try? JSONEncoder().encode(writer)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+                answer["line"] = there.handoff.map { Handoff.line(file: path, handoff: $0) }
+            }
+        }
+        let outcome = there.map { away -> Delivery.Outcome in
+            guard case .needsSession(let why) = away.outcome else { return away.outcome }
+            return .needsSession("On the \(away.origin.mac): \(why)")
+        } ?? writer.map { Delivery.deliver(line, to: $0) } ?? .needsSession("Plain does not know which session wrote this file.")
         switch outcome {
         case .sent(let words): answer["outcome"] = "sent"; answer["words"] = words
         case .held(let words): answer["outcome"] = "held"; answer["words"] = words
@@ -217,9 +305,7 @@ enum Remote {
         let path = SeenStore.path(of: URL(fileURLWithPath: given))
         let writer = writer(of: path, base: base)
         let kind: HandoffChoice.Kind = word == "resume" ? .resume : word == "codex" ? .newCodex : .newClaude
-        let command = HandoffChoice.command(kind, writer: writer, line: line)
-        let agent = kind == .newCodex || (kind == .resume && writer?.agent == "codex") ? "codex" : "claude"
-        let opened = Rex.openTab(command, label: agent, folder: folder, writer: writer)
+        let opened = HandoffChoice(kind: kind, folder: folder).open(writer: writer, line: line, path: path)
         return encode(opened.map { ["opened": $0] } ?? [:])
     }
 

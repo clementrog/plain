@@ -1269,6 +1269,7 @@ enum StyleChecks {
                visible: "| **a** | b |", runs: "dim:|¦bold: ¦dim:**¦bold:a¦dim:**¦bold: ¦dim:|¦bold: b ¦dim:|")
         caretReveal()
         calmReveal("")
+        diagrams()
 
         tablesAndWraps()
         pointing()

@@ -33,6 +33,8 @@ enum Turns {
            let line = try? JSONEncoder.sorted.encode(record) {
             Writers.append(lines: [line + Data("\n".utf8)], to: file, lock: "stops.lock")
         }
+        // The files the turn's last message links to: see `Links`.
+        Links.append(Links.parse(input, agent: arguments.first, environment: ProcessInfo.processInfo.environment, now: Date()))
         return 0
     }
 

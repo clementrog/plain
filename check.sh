@@ -134,7 +134,12 @@ note "FEEDBACK: $(head -1 logs/feedback.log)"
 "$BIN" --render samples/notes.md logs/notes-dark.png --dark --caret 120 >> logs/render.log 2>&1 || failed="$failed render-notes-dark"
 "$BIN" --render samples/notes.md logs/notes-sans-light.png --sans >> logs/render.log 2>&1 || failed="$failed render-notes-sans-light"
 "$BIN" --render samples/notes.md logs/notes-sans-dark.png --sans --dark --note 3 >> logs/render.log 2>&1 || failed="$failed render-notes-sans-dark"
-for n in 1 2 3 4 5 6 7 8 9 10 11 12; do note "$(sed -n ${n}p logs/render.log)"; done
+# An Excalidraw drawing under its line, and what an agent sees of the file.
+"$BIN" --render samples/diagram.md logs/diagram-light.png --width 860 >> logs/render.log 2>&1 || failed="$failed render-diagram-light"
+"$BIN" --render samples/diagram.md logs/diagram-dark.png --width 860 --dark --caret 100 >> logs/render.log 2>&1 || failed="$failed render-diagram-dark"
+"$BIN" --diagram samples/flow.excalidraw logs/flow.png > logs/diagram.log 2>&1 && ! grep -q '^CHECK' logs/diagram.log || failed="$failed diagram"
+note "$(head -1 logs/diagram.log)"
+for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do note "$(sed -n ${n}p logs/render.log)"; done
 
 # Pictures starting at a table. With custom folders, keep the five-project selection.
 python3 -I - "${PLAIN_REAL_FILES:-}" > logs/table-files.txt <<'PICK' || failed="$failed table-selection"

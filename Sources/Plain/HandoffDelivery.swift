@@ -2,11 +2,13 @@ import Foundation
 
 /// How the line reaches the session that wrote the file. Everything here runs off the main thread:
 /// it starts `rex` and `codex`, which may take a moment.
-/// - Codex: `codex queue`, on the session's own account, once Codex shows the conversation is open. A
-///   closed one gets the sheet: queued there, the message would wait until someone opens it.
+/// - Codex: `codex queue`, on the session's own account, once Codex shows the conversation is open.
 /// - Claude: typed into its Rex pane, only when Rex shows that very Claude there, on that very
 ///   conversation, and not waiting on a question. Sending intentionally submits any half-typed
-///   draft in that pane along with the handoff.
+///   draft in that pane along with the handoff. The pane is the one the conversation is in now
+///   (`Sessions.live`), which may not be the one it wrote the file from.
+/// - A closed conversation is resumed in a new Rex tab, with the line. It gets the sheet only when
+///   Plain cannot resume it.
 enum Delivery {
     enum Outcome: Equatable {
         /// Handed over. The words say how, for the line Plain shows.
@@ -21,14 +23,39 @@ enum Delivery {
     nonisolated(unsafe) static var runner: (Command) -> Result = { $0.run() }
 
     static func deliver(_ line: String, to writer: WriterRecord) -> Outcome {
-        writer.agent == "codex" ? toCodex(line, writer) : toClaude(line, writer)
+        let outcome = writer.agent == "codex" ? toCodex(line, writer) : toClaude(line, writer)
+        if case .sent(let words) = outcome, words != reopened { Links.sent(writer) }
+        return outcome
+    }
+
+    static let reopened = "Reopened in a new Rex tab"
+
+    /// Resumes a closed conversation in a new Rex tab, with the line as its next message. Nil when
+    /// Plain cannot: the conversation is not on this Mac, its folder is gone, its account has no name.
+    static func reopen(_ line: String, _ writer: WriterRecord) -> Outcome? {
+        guard Rex.executable() != nil else { return nil }
+        var writer = writer
+        var folder = writer.cwd
+        if writer.agent == "claude" {
+            guard let stored = Sessions.stored(writer) else { return nil }
+            writer.home = stored.home
+            folder = stored.folder
+        }
+        guard Sessions.isFolder(folder), !Accounts.usesScript() || Accounts.label(of: writer) != nil else { return nil }
+        if Links.openedJustNow(writer.session) {
+            return .held("\(writer.agentName) is still opening that conversation. Nothing sent: press again in a moment.")
+        }
+        guard Rex.openTab(HandoffChoice.command(.resume, writer: writer, line: line), label: writer.agent,
+                          folder: folder, writer: writer) != nil else { return nil }
+        Links.sent(writer, opened: true)
+        return .sent(reopened)
     }
 
     // MARK: Codex
 
     static func toCodex(_ line: String, _ writer: WriterRecord) -> Outcome {
         guard CodexThreads.isOpen(writer.session, home: writer.home) else {
-            return .needsSession("The Codex session that wrote this file is not open.")
+            return reopen(line, writer) ?? .needsSession("The Codex session that wrote this file is not open.")
         }
         let usesAccounts = Accounts.usesScript()
         let account = usesAccounts ? Accounts.label(of: writer) : nil
@@ -48,12 +75,22 @@ enum Delivery {
 
     static func toClaude(_ line: String, _ writer: WriterRecord) -> Outcome {
         guard Rex.executable() != nil else { return .needsSession("Rex is not installed.") }
+        let live = Sessions.live(writer)
+        var writer = writer
+        if let live {
+            writer.pid = live.pid
+            writer.home = live.home
+            writer.rexSession = live.rexSession ?? writer.rexSession
+            writer.rexBlock = live.rexBlock ?? writer.rexBlock
+        }
+        // Never a second Claude on a conversation that is open somewhere.
+        func closed(_ why: String) -> Outcome { (live == nil ? reopen(line, writer) : nil) ?? .needsSession(why) }
         guard let block = writer.rexBlock else {
-            return .needsSession("The Claude session that wrote this file did not run in Rex.")
+            return closed("The Claude session that wrote this file did not run in Rex.")
         }
         switch Rex.claudePane(block, writer: writer) {
         case .gone(let why):
-            return .needsSession(why)
+            return closed(why)
         case .blocked:
             return .held("Claude is waiting on a question in its pane. Nothing sent: answer it, then press again.")
         case .other(let state):
@@ -118,15 +155,22 @@ struct Command: Equatable {
         return [executable] + arguments
     }
 
+    /// Plain's environment without what an agent's shell left in it: Plain opened from an agent's pane
+    /// keeps that pane's variables. With REX_SESSION, `rex` sees only that session's panes, so every other
+    /// pane looks closed; the account's variables would pick the wrong account.
+    static func clean(_ environment: [String: String]) -> [String: String] {
+        environment.filter { name, _ in
+            !["REX_SESSION", "REX_BLOCK", "CODEX_HOME", "AI_ROUTING_DONE"].contains(name) && !name.hasPrefix("CLAUDE")
+        }
+    }
+
     func run(timeout: TimeInterval = 20) -> Result {
         let process = Process()
         let invocation = line
         process.executableURL = URL(fileURLWithPath: invocation[0])
         process.arguments = Array(invocation.dropFirst())
         if let folder { process.currentDirectoryURL = URL(fileURLWithPath: folder) }
-        var environment = ProcessInfo.processInfo.environment
-        // Set by an agent's launch: the wrapper would then skip picking the account.
-        environment["AI_ROUTING_DONE"] = nil
+        var environment = Self.clean(ProcessInfo.processInfo.environment)
         // Opened from the Finder, Plain has a short PATH. The wrappers find their programs there.
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         environment["PATH"] = "\(home)/bin:\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"

@@ -12,6 +12,7 @@ enum Checks {
         let rest = Array(arguments.dropFirst())
         // For agents, not a check: it reads the store the app uses.
         if command == "--changes" { return Changes.run(rest) }
+        if command == "--diagram" { return DiagramCommand.run(rest) }
         let check: ([String]) -> Int32
         switch command {
         case "--roundtrip": check = roundTrip
@@ -121,6 +122,7 @@ enum Checks {
             return nil
         }
         let editor = PlainEditorView(content: document.content, frame: NSRect(x: 0, y: 0, width: width, height: 400))
+        editor.onDiagram = { LinkOpener.file($0, from: URL(fileURLWithPath: path)).flatMap { DiagramFiles.read($0.path) } }
         return (document, editor)
     }
 

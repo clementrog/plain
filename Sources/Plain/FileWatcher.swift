@@ -66,7 +66,8 @@ final class FileWatcher {
     private func arm() {
         source?.cancel()
         source = nil
-        let descriptor = open(path, O_EVTONLY)
+        // Never waiting: the open of a pipe otherwise waits for its writer, on the main thread.
+        let descriptor = open(path, O_EVTONLY | O_NONBLOCK)
         guard descriptor >= 0 else {
             waitForFile()
             return

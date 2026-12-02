@@ -15,9 +15,15 @@ extension Document {
 
     /// The session Send to Agent would pick for this file, as `Writers.choose` picks it. Only the
     /// lines that hold the path are decoded; what Plain remembers of the file is read only when
-    /// two agents wrote it.
+    /// the file belongs to two agents.
     static func lastWriter(of path: String) -> WriterRecord? {
-        guard let data = try? Data(contentsOf: Writers.file) else { return nil }
+        let records = Writers.candidates(writes: lines(of: path, in: Writers.file), links: lines(of: path, in: Links.file))
+        guard Set(records.map(\.agent)).count > 1 else { return records.last }
+        return Writers.choose(records, other: SeenStore.read(path)?.other)
+    }
+
+    private static func lines(of path: String, in file: URL) -> [WriterRecord] {
+        guard let data = try? Data(contentsOf: file) else { return [] }
         let decoder = JSONDecoder()
         let needle = Data(path.utf8), newline = UInt8(ascii: "\n")
         var records: [WriterRecord] = []
@@ -28,7 +34,6 @@ extension Document {
             if let record = try? decoder.decode(WriterRecord.self, from: data[start..<end]), record.path == path { records.append(record) }
             from = end
         }
-        guard Set(records.map(\.agent)).count > 1 else { return records.last }
-        return Writers.choose(records, other: SeenStore.read(path)?.other)
+        return records
     }
 }

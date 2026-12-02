@@ -203,6 +203,9 @@ enum Dump {
             // The first character of a note is a control glyph that holds the note's mark: drawn. A note
             // on a block has its mark in the margin.
             let marker = property.contains(.controlCharacter) && storage.map {
+                let character = layout.characterIndexForGlyph(at: glyph)
+                if let view = layout.firstTextView as? EditorTextView,
+                   !view.diagrams.hidden(in: NSRange(location: character, length: 1), revealed: view.revealedLine).isEmpty { return true }
                 let style = Style.of($0.attribute(.plainStyle, at: layout.characterIndexForGlyph(at: glyph), effectiveRange: nil))
                 return style.isHidden && (!style.contains(.noteStart) || style.contains(.blockNote))
             } == true
