@@ -48,6 +48,7 @@ enum ChangeChecks {
         muchChanged()
         largeFile()
         scrollAfterMerge()
+        steadyWhileTyping()
         print("CHANGES: \(passed) passed, \(failures.count) failed")
         return failures.isEmpty ? 0 : 1
     }
@@ -892,6 +893,16 @@ enum ChangeChecks {
         expect("650 KB: the worst cases take under a second", moved.0 < 1000 && other.0 < 1000)
     }
 
+    /// The number of the line drawn at the top of the window.
+    private static func lineAtTop(_ editor: PlainEditorView) -> Int {
+        let view = editor.textView, clip = editor.contentView
+        let y = view.convert(clip.bounds.origin, from: clip).y - view.textContainerOrigin.y + Theme.lineHeight / 2
+        let glyph = editor.layoutManager.glyphIndex(for: NSPoint(x: Theme.textInset.width + 8, y: y), in: editor.container)
+        let index = editor.layoutManager.characterIndexForGlyph(at: glyph)
+        let before = (view.string as NSString).substring(to: min(index, (view.string as NSString).length))
+        return before.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
+    }
+
     // MARK: A scroll right after a merge
 
     /// Lines added above the window of a text of 640 KB, which is styled off the main thread: the
@@ -910,16 +921,6 @@ enum ChangeChecks {
             }
             settle(0.1)
         }
-        /// The number of the line drawn at the top of the window.
-        func lineAtTop(_ editor: PlainEditorView) -> Int {
-            let view = editor.textView, clip = editor.contentView
-            let y = view.convert(clip.bounds.origin, from: clip).y - view.textContainerOrigin.y + Theme.lineHeight / 2
-            let glyph = editor.layoutManager.glyphIndex(for: NSPoint(x: Theme.textInset.width + 8, y: y), in: editor.container)
-            let index = editor.layoutManager.characterIndexForGlyph(at: glyph)
-            let before = (view.string as NSString).substring(to: min(index, (view.string as NSString).length))
-            return before.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
-        }
-
         for scroll in ["none", "wheel", "Page Down", "⌘↓ with the caret at the end", "Jump to Selection"] {
             let editor = PlainEditorView(frame: NSRect(x: 0, y: 0, width: 760, height: 600))
             // In a window never shown: a scroll view takes wheel events only in a window.
@@ -981,6 +982,95 @@ enum ChangeChecks {
                 // Put back, line 402 would be at the top again.
                 expect("scroll after a merge, \(scroll): once styled, the window stays where he scrolled", after > 400 + 10, "line \(after)")
             }
+        }
+    }
+
+    // MARK: Typing keeps the window still
+
+    /// A text of 25 KB with tables, under the limit where it is styled at once, scrolled to its
+    /// middle with the caret on screen: typing and adding a note move neither the window nor the
+    /// line at its top. Laid out in pieces, the height of the text was a guess that changed with
+    /// each key, and AppKit moved the window by a screen or more.
+    private static func steadyWhileTyping() {
+        let sample = """
+            # Heading one
+
+            A paragraph with **bold**, *italic* and `inline code`, and a [link](https://example.com/a/long/path).
+
+            | Element | Shown as | Note |
+            |---|---|---|
+            | **Bold** cell | `code` cell | a longer cell that wraps onto a second line when the column is narrow |
+            | Déjà vu | [link](https://example.com) | 👍 |
+
+            - A list item with **bold**
+              - A nested item that is long enough to wrap onto a second visual line in the window
+            > A quote with `code`. <!-- note: an old note -->
+
+
+            """
+        var parts: [String] = []
+        while parts.joined().utf16.count < 25_000 { parts.append(sample.replacingOccurrences(of: "Heading one", with: "Heading \(parts.count + 1)")) }
+        let text = parts.joined()
+
+        // As Plain opens a file: the document is read before its view is made.
+        for way in ["opened", "set as the text"] {
+            let document = Document()
+            let editor: PlainEditorView
+            if way == "opened" {
+                guard (try? document.load(Data(text.utf8), name: "check.md")) != nil else { return expect("steady: \(way): loads", false) }
+                editor = PlainEditorView(content: document.content, frame: NSRect(x: 0, y: 0, width: 760, height: 600))
+            } else {
+                editor = PlainEditorView(frame: NSRect(x: 0, y: 0, width: 760, height: 600))
+            }
+            let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = editor
+            defer { window.close() }
+            if way != "opened" { editor.text = text }
+            let textView = editor.textView
+            settle(0.1)
+
+            // The middle heading a third of the way down the window, the caret at its end.
+            let heading = (text as NSString).range(of: "# Heading \(parts.count / 2)\n")
+            let caret = NSMaxRange(heading) - 1
+            let layout = editor.layoutManager
+            let line = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: heading.location), effectiveRange: nil)
+            editor.contentView.scroll(to: NSPoint(x: 0, y: line.minY + textView.textContainerOrigin.y - 200))
+            editor.reflectScrolledClipView(editor.contentView)
+            window.makeFirstResponder(textView)
+            textView.setSelectedRange(NSRange(location: caret, length: 0))
+            /// What the window would draw now, as a shown window does after each key.
+            func draw() {
+                let visible = textView.visibleRect
+                if let rep = textView.bitmapImageRepForCachingDisplay(in: visible) { textView.cacheDisplay(in: visible, to: rep) }
+                settle(0.05)
+            }
+            draw()
+            let origin = editor.contentView.bounds.origin.y, height = textView.frame.height, top = lineAtTop(editor)
+
+            func steady(_ step: String) {
+                draw()
+                let movedBy = editor.contentView.bounds.origin.y - origin, grewBy = textView.frame.height - height
+                expect("steady: \(way), \(step): the window and the line at its top stay",
+                       abs(movedBy) <= Theme.lineHeight && abs(grewBy) <= Theme.lineHeight && lineAtTop(editor) == top,
+                       "moved \(Int(movedBy)) pt, height \(Int(height)) → \(Int(textView.frame.height)), line \(top) → \(lineAtTop(editor)) at the top")
+            }
+            for key in ["a", "b", "c"] {
+                textView.insertText(key, replacementRange: textView.selectedRange())
+                steady("typed \(key)")
+            }
+            guard let spot = textView.noteSpot() else { return expect("steady: \(way): a note can go at the caret", false) }
+            textView.insertNote("why here?", at: spot)
+            steady("a note added")
+            // The caret back inside the note, after "why", as when he goes on writing it.
+            let inNote = (textView.string as NSString).range(of: "why here?", options: .backwards)
+            textView.setSelectedRange(NSRange(location: inNote.location + 3, length: 0))
+            steady("the caret in the note")
+            for key in ["d", "e"] {
+                textView.insertText(key, replacementRange: textView.selectedRange())
+                steady("typed \(key) in the note")
+            }
+            expect("steady: \(way): the keys went into the note", (textView.string as NSString).range(of: "<!-- note: whyde here? -->").length > 0)
         }
     }
 }

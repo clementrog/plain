@@ -46,7 +46,7 @@ Your unsaved edits are safe when an agent writes to the same file. If you change
 
 ### Leave notes
 
-Select some text, press <kbd>⌥⌘M</kbd> and type. The note is saved in the file as `<!-- note: … -->`. Then tell your agent "do my notes".
+Select some text, press <kbd>⌥⌘M</kbd> and type. The note is saved in the file as `<!-- note: … -->`. Then tell your agent "apply my notes".
 
 ### Show your edits
 

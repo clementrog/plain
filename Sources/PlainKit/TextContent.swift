@@ -105,6 +105,7 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
         Self.apply(map.styles, to: styled)
         // The view forgets what it revealed before the text changes under it.
         view?.contentWillLoad()
+        fitLayout(to: (text as NSString).length)
         diagrams = map.diagrams
         isLoading = true
         storage.setAttributedString(styled)
@@ -126,6 +127,16 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
         grids = []
         wrappedRows = [:]
         alignTables()
+    }
+
+    /// A text up to `immediateLimit` is laid out whole, a larger one in pieces. Laid out in pieces,
+    /// the height of what is not laid out yet is a guess, and the guess changes with each edit that
+    /// lays out a table or a revealed marker again: the view then moves while the user types.
+    package func fitLayout(to length: Int? = nil) {
+        let large = (length ?? storage.length) > Self.immediateLimit
+        for layout in storage.layoutManagers where layout.allowsNonContiguousLayout != large {
+            layout.allowsNonContiguousLayout = large
+        }
     }
 
     // MARK: Editing

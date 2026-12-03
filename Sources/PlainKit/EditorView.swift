@@ -1904,6 +1904,7 @@ public final class PlainEditorView: NSScrollView {
 
     private static func makeText(content: TextContent, frame: NSRect) -> (EditorLayoutManager, NSTextContainer, EditorTextView) {
         let layoutManager = EditorLayoutManager()
+        // In pieces until the view is in its scroll view, see `setUp`.
         layoutManager.allowsNonContiguousLayout = true
         layoutManager.typesetter = TableTypesetter()
         // The delegate goes in first: glyphs made before it is set would never be hidden.
@@ -1937,6 +1938,9 @@ public final class PlainEditorView: NSScrollView {
         drawsBackground = true
         backgroundColor = .textBackgroundColor
         documentView = textView
+        // A document is read before its view is made: laid out whole or in pieces by its length,
+        // once the text view is where it scrolls.
+        content.fitLayout()
         // Dragging the scroll bar, or a trackpad: the user scrolls.
         NotificationCenter.default.addObserver(self, selector: #selector(liveScrollBegan),
                                                name: NSScrollView.willStartLiveScrollNotification, object: self)
