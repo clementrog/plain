@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light" data-product="plain">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" type="image/png" href="icon.png" media="(prefers-color-scheme: light)">
@@ -25,10 +25,13 @@
 <title>Plain, Markdown for humans</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="description" content="Plain is a light, fast Markdown editor for Mac, made for people who read what their agents write. Free and open source.">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="panes.css">
+<script src="panes.js" defer></script>
 <style>
-/* Layout: a full-screen graphite hero with a blueprint drawing of the icon's two pages, the live editor rising out of it,
-   a bento of small Plain windows, then one graphite band with a tilted top edge for the feature rows, the close and the footer. */
+/* Plain's own UI (the live editor and the small windows), kept from the previous page. */
 :root {
   color-scheme: light;
   --graphite: #2e3036;
@@ -49,55 +52,19 @@
   --check: #2f7cf6;
   --select: #2f6bde;
   --note: #f6cd5b;
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
-  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", system-ui, sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --appicon: url("data:image/png;base64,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");
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--check); outline-offset: 2px; border-radius: 6px; }
 code { font-family: var(--mono); font-size: 0.88em; }
-.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
 .appicon { background: var(--appicon) center / contain no-repeat; display: inline-block; flex: none; }
-.btn { display: inline-flex; align-items: center; gap: 9px; height: 48px; padding: 0 22px; border-radius: 12px; font-weight: 600; font-size: 15.5px; transition: background .15s ease, transform .15s ease; }
-.btn:active { transform: scale(.98); }
-.btn svg { width: 17px; height: 17px; }
-.btn.white { background: #fff; color: var(--graphite-2); }
-.btn.white:hover { background: #e9e9ec; }
 .cap { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 4px; background: rgb(0 0 0 / .06); color: #737373; font: 500 11px/1 var(--sans); }
-
-/* Hero */
-.hero {
-  position: relative; overflow: hidden; color: #fff; min-height: 100vh; min-height: 100svh;
-  background: radial-gradient(80% 70% at 50% 0%, #3b3e46 0%, transparent 62%), linear-gradient(180deg, var(--graphite), var(--graphite-2));
-  margin-top: calc(-1 * env(safe-area-inset-top, 0px)); padding-top: env(safe-area-inset-top, 0px);
-}
-.blueprint { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; -webkit-mask-image: radial-gradient(75% 70% at 50% 34%, #000 30%, transparent 78%); mask-image: radial-gradient(75% 70% at 50% 34%, #000 30%, transparent 78%); }
-.heropages { position: absolute; left: 50%; top: 210px; width: 760px; max-width: 130vw; transform: translateX(-50%); pointer-events: none; opacity: .45;
-  -webkit-mask-image: linear-gradient(180deg, transparent 4%, #000 34%, #000 60%, transparent 88%); mask-image: linear-gradient(180deg, transparent 4%, #000 34%, #000 60%, transparent 88%); }
-.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 18px; position: relative; }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 17px; }
-.brand .appicon { width: 30px; height: 30px; }
-.top nav { display: flex; align-items: center; gap: 22px; font-size: 14.5px; color: rgb(255 255 255 / .7); }
-.top nav a:hover { color: #fff; }
-.top nav .get { color: var(--graphite-2); background: #fff; padding: 7px 14px; border-radius: 9px; font-weight: 600; }
-.top nav .get:hover { color: var(--graphite-2); background: #e9e9ec; }
-.intro { position: relative; padding-block: 92px 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
-h1 { font-family: var(--display); font-weight: 700; font-size: clamp(2.6rem, 6.8vw, 4.9rem); line-height: 1; letter-spacing: -0.045em; margin: 0; text-wrap: balance; max-width: 13ch; }
-h1 span { color: rgb(255 255 255 / .45); }
-.intro .ctas { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 36px; }
-.intro small { margin-top: 16px; font-size: 13.5px; color: rgb(255 255 255 / .6); }
-.intro small a, .close small a { text-decoration: underline; text-decoration-color: rgb(255 255 255 / .3); text-underline-offset: 3px; }
-.intro small a:hover, .close small a:hover { color: #fff; }
-.btn.ghost { background: rgb(255 255 255 / .07); color: #fff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); }
-.btn.ghost:hover { background: rgb(255 255 255 / .12); }
-
-/* Live window */
-.live { position: relative; z-index: 2; margin-top: -320px; margin-top: min(-120px, calc(var(--ib, 560px) + 44px - 100svh)); }
 .win {
   position: relative; background: #fff; color: #1b1b1d; border-radius: 16px; font-family: var(--sans);
   box-shadow: 0 0 0 .5px rgb(0 0 0 / .25), 0 40px 90px -30px rgb(10 12 20 / .6), 0 12px 30px -16px rgb(0 0 0 / .35);
@@ -266,28 +233,6 @@ h1 span { color: rgb(255 255 255 / .45); }
 .rv .blk.leaving { opacity: 0; filter: blur(4px); }
 .rv .done { padding: 30px 18px; color: #86868b; font-size: 13.5px; }
 
-/* Under the window */
-.mobnote { display: none; }
-.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; font-size: 13.5px; color: var(--muted); }
-.tools .lbl { margin-right: 4px; }
-.tools .hint { margin-left: 4px; color: var(--ink-2); font-size: 13px; }
-.chip { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--rule); background: #fff; border-radius: 9px; padding: 5px 10px; cursor: pointer; color: var(--ink-2); font-size: 13.5px; }
-.chip:hover { border-color: #cfd0d5; }
-.chip kbd { font-family: var(--sans); font-size: 12.5px; color: var(--muted); }
-.chip[aria-pressed="true"] { background: var(--graphite-2); color: #fff; border-color: var(--graphite-2); }
-.tools .sp { flex: 1; }
-
-/* Bento */
-.agents { padding-block: 130px 0; }
-.shead { text-align: center; display: flex; flex-direction: column; align-items: center; margin-bottom: 44px; }
-h2 { font-family: var(--display); font-weight: 700; font-size: clamp(2rem, 4.4vw, 3rem); line-height: 1.04; letter-spacing: -0.04em; margin: 0; text-wrap: balance; max-width: 16ch; }
-.bento { --ease-out: cubic-bezier(.23, 1, .32, 1); --ease-drawer: cubic-bezier(.32, .72, 0, 1); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.card { position: relative; background: var(--soft); border-radius: 22px; padding: 26px 26px 0; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
-.card.w2 { grid-column: span 2; } .card.w3 { grid-column: 1 / -1; }
-.card h3 { margin: 0; font-family: var(--display); font-size: 21px; line-height: 1.2; font-weight: 600; letter-spacing: -0.02em; text-wrap: balance; }
-/* The windows sit on the card's bottom edge. Only the empty strip under their content fades into the card, never the content. */
-.vis { flex: 1; display: flex; flex-direction: column; margin: 0 -2px; padding: 24px 2px 0; position: relative; -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 40px), transparent); }
-[data-scene=commit] .vis, [data-scene=send] .vis { -webkit-mask-image: none; mask-image: none; }
 .b-mw { flex: 1 0 auto; position: relative; display: flex; flex-direction: column; background: #fff; border-radius: 12px 12px 0 0; color: #1b1b1d; overflow: hidden; box-shadow: 0 0 0 1px rgb(20 21 25 / .09), 0 6px 18px -8px rgb(20 21 25 / .14); }
 .b-mw .b-bar { flex: none; display: flex; align-items: center; gap: 10px; height: 37px; padding: 0 12px; background: #fafafa; border-bottom: 1px solid #ececef; font-size: 12px; font-weight: 600; }
 .b-bar .b-d { display: flex; gap: 5px; } .b-bar .b-d i { width: 8px; height: 8px; border-radius: 50%; background: #c9cad0; }
@@ -383,147 +328,274 @@ h2 { font-family: var(--display); font-weight: 700; font-size: clamp(2rem, 4.4vw
 .b-edpair .b-mw { position: absolute; left: 34px; right: 14px; top: 100px; bottom: 0; box-shadow: 0 0 0 .5px rgb(0 0 0 / .4), 0 14px 34px -10px rgb(0 0 0 / .5); transition: transform .4s var(--ease-drawer); } .b-edpair.b-shut .b-mw { transform: translateY(calc(100% + 8px)); transition-duration: .3s; }
 .b-edpair .b-in { padding: 12px 16px 48px; font-size: 13.5px; } .b-edpair .b-dim { color: #70727b; }
 
-/* Graphite band */
-.band {
-  position: relative; margin-top: 150px; color: #fff; overflow: hidden;
-  background: radial-gradient(70% 60% at 50% 0%, #3b3e46, transparent 70%), linear-gradient(180deg, var(--graphite), var(--graphite-2) 70%);
-  clip-path: polygon(0 90px, 100% 0, 100% 100%, 0 100%);
-  padding-top: 170px; padding-bottom: env(safe-area-inset-bottom, 0px);
-}
-.band .shead h2 { color: #fff; }
-.rows { display: grid; gap: 18px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); }
-.mrow { display: flex; align-items: center; width: max-content; animation: slide 110s linear infinite; }
-.mrow:nth-child(2) { animation-direction: reverse; animation-duration: 124s; }
-.mrow:nth-child(3) { animation-duration: 98s; }
-.mrow:nth-child(4) { animation-direction: reverse; animation-duration: 116s; }
-.rows:hover .mrow { animation-play-state: paused; }
-@keyframes slide { to { transform: translateX(-50%); } }
-.feat { display: inline-flex; align-items: center; gap: 12px; height: 44px; white-space: nowrap; font: 500 27px/1 var(--display); letter-spacing: -0.022em; color: rgb(255 255 255 / .88); }
-.mrow:nth-child(even) .feat { color: rgb(255 255 255 / .52); }
-.feat::after { content: ""; width: 5px; height: 5px; margin: 0 30px 0 18px; border-radius: 50%; background: var(--margin); opacity: .85; }
-.feat kbd, .feat code { display: inline-flex; align-items: center; height: 35px; padding: 0 11px; border-radius: 9px; background: rgb(255 255 255 / .09); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1); font: 500 20px/1 var(--mono); letter-spacing: -0.01em; color: #fff; } .feat kbd { font-family: var(--sans); letter-spacing: .04em; }
-.bigpages { position: absolute; left: 50%; bottom: -34%; width: min(1180px, 150vw); transform: translateX(-50%); pointer-events: none; opacity: .2; -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 30%, transparent 80%); mask-image: linear-gradient(180deg, transparent 0%, #000 30%, transparent 80%); }
-.close, footer { position: relative; z-index: 1; }
-.close { display: flex; flex-direction: column; align-items: center; text-align: center; padding-block: 150px 150px; }
-.close h2 { margin-top: 26px; color: #fff; }
-.close .appicon { width: 92px; height: 92px; }
-.close .ctas { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 30px; }
-.close small { display: block; margin-top: 14px; color: rgb(255 255 255 / .45); font-size: 13.5px; }
-footer { padding-block: 0 34px; font-size: 14px; color: rgb(255 255 255 / .5); }
-.fmain { display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); gap: 32px; padding: 32px; border-radius: 20px; background: rgb(17 18 22 / .72); border: 1px solid rgb(255 255 255 / .07); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
-.fbrand { display: flex; flex-direction: column; gap: 10px; }
-.fbrand .nm { display: flex; align-items: center; gap: 10px; color: #fff; font-weight: 600; font-size: 16px; }
-.fbrand .nm .appicon { width: 28px; height: 28px; }
-.fbrand p { margin: 0; max-width: 18rem; line-height: 1.5; }
-.fcol h5 { margin: 0 0 12px; font-size: 13px; font-weight: 600; color: rgb(255 255 255 / .9); }
-.fcol ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.fcol a { color: rgb(255 255 255 / .55); }
-.fcol a:hover { color: #fff; }
-.fbase { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; padding: 18px 4px 0; font-size: 13px; color: rgb(255 255 255 / .4); }
-
 @media (max-width: 860px) {
   .b-duo .b-ag { width: 300px; right: 14px; }
-  .bento { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .card.w2, .card.t2 { grid-column: span 2; }
   .body.open { flex-direction: column; }
-  .body.open .rv { width: auto; border-left: 0; border-top: 1px solid #ececef; border-radius: 0 0 16px 16px; }
+  .body.open .rv { width: auto; border-left: 0; border-top: 1px solid #ececef; border-radius: 0 0 14px 14px; }
   .contents { display: none; }
 }
 @media (max-width: 600px) {
-  .top nav a.hide-s { display: none; }
-  .mobnote { display: block; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: rgb(255 255 255 / .08); color: rgb(255 255 255 / .82); font-size: 13.5px; line-height: 1.45; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1); }
-  .intro { padding-top: 56px; }
   .doc { padding: 26px 22px 36px; font-size: 15.5px; min-height: 0; }
   .ln.chg::before, .ln.chg.focus::before { left: -12px; }
   .ccard { display: none; }
-  .tools .sp { display: none; }
-  .bento { grid-template-columns: minmax(0, 1fr); }
-  .card.w2, .card.t2 { grid-column: auto; }
   .b-ruler { height: 108px; } .b-ruler .b-num { font-size: 72px; padding-left: 11px; } .b-ruler .b-num small { font-size: 30px; } .b-sec { font-size: 13px; }
-  .b-keys { display: flex; margin: 10px 0 0; }
-  .b-duo .b-doc { border-radius: 12px; } .b-duo .b-doc .b-in { padding: 18px 16px 20px 30px; } .b-duo .b-ag { position: relative; inset: auto; width: auto; margin-top: 12px; height: 330px; } .b-duo .b-ag.b-down { transform: none; } .b-duo .b-doc .b-in { min-height: 0; }
+  .b-duo .b-doc .b-in { padding: 18px 16px 20px 30px; } .b-duo .b-ag { position: relative; inset: auto; width: auto; margin-top: 12px; height: 330px; } .b-duo .b-ag.b-down { transform: none; } .b-duo .b-doc .b-in { min-height: 0; }
   .b-sp { grid-template-columns: minmax(0, 1fr); } .b-kp { border-left: 0; border-top: 1px solid #ececef; }
-  .agents { padding-top: 96px; }
-  .rows { gap: 12px; } .feat { height: 36px; font-size: 20px; gap: 9px; } .feat::after { margin: 0 20px 0 12px; } .feat kbd, .feat code { height: 28px; padding: 0 8px; font-size: 15.5px; border-radius: 7px; }
-  .fmain { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 24px; }
-  .fbrand { grid-column: 1 / -1; }
-  .close { padding-block: 110px 110px; }
-  .band { clip-path: polygon(0 50px, 100% 0, 100% 100%, 0 100%); padding-top: 120px; margin-top: 110px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mrow { animation: none; width: auto; flex-wrap: wrap; justify-content: center; }
-  .mrow [aria-hidden="true"] { display: none; }
-  .rows { -webkit-mask-image: none; mask-image: none; }
   .arrive { animation: none; }
   .sweep { display: none; }
   .ins, .oldw { transition: none; }
   .rv .blk { transition: none; }
 }
+
+/* ---------- plainmac.com on Panes ---------- */
+/* Page frame and copy come from panes.css. Below: the page's own layout, then Plain's windows restyled to the shared window shell. */
+html { background: var(--color-paper); }
+body { margin: 0; background: var(--color-paper); color: var(--color-ink); font: var(--text-small)/var(--leading-small) var(--font-sans); overflow-x: clip; }
+[id] { scroll-margin-block-start: 60px; }
+.sr-only { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.panes .row .ccard .row, .panes .contents .row { gap: 0; }
+.panes kbd { font: inherit; }
+.copy a, .note-line a { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
+.copy a:hover, .note-line a:hover { text-decoration-color: currentColor; }
+.note-line { margin: 0; color: var(--color-subtle); font-size: var(--text-small); line-height: var(--leading-small); }
+
+/* Hero: pitch 569 + stage 853 */
+.pitch .pane__body { align-self: end !important; display: grid; justify-items: start; gap: var(--spacing-xl); padding-block-end: 8px; }
+.pitch .display > span { display: block; }
+.pitch .pills { gap: 6px; }
+.pitch__actions { display: grid; gap: var(--spacing-md); }
+.pill__glyph svg { inline-size: 20px; block-size: 20px; }
+.icon-tile, .nav__brand img { border-radius: 22.5%; }
+
+.stage { padding: 0 0 16px; row-gap: 16px !important; }
+.stage > .pane__body { padding-inline: var(--spacing-inset); }
+.stage__wall { position: relative; display: grid; place-items: start; padding: clamp(64px, 20svh, 180px) 64px 32px; overflow: hidden;
+  --wallpaper-image: url("wheat.webp"); --wallpaper-size: cover; --wallpaper-start: 64%; }
+.stage .win { inline-size: 100%; max-inline-size: 700px; }
+/* The editor and the review list scroll inside the window. */
+.stage .body { block-size: 464px; }
+.stage #ed { min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; }
+.stage #rv { min-block-size: 0; }
+#ed:focus-visible, #rv:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--color-ink); }
+#ed:focus-visible { border-radius: 0 0 0 var(--radius-window); }
+
+/* Try: picker pills under the window */
+.tools.picker { gap: 6px; margin: 0; font-size: var(--text-small); color: var(--color-subtle); }
+.tools .lbl { margin-inline-end: 6px; }
+.tools .hint { margin-inline-start: 4px; color: var(--color-ink); }
+.tools .sp { flex: 1; }
+.chip { display: inline-flex; align-items: center; gap: 7px; min-block-size: 32px; padding: 6px 13px; border: 0; border-radius: var(--radius-pill); cursor: pointer;
+  background: color-mix(in srgb, var(--color-ink) 5%, transparent); color: color-mix(in srgb, var(--color-ink) 64%, transparent);
+  font: var(--text-small)/var(--leading-small) var(--font-sans); transition: background-color var(--dur-hover) ease; }
+.chip:hover { background: color-mix(in srgb, var(--color-ink) 9%, transparent); border: 0; }
+.chip kbd { font: var(--text-label)/1 var(--font-mono); color: var(--color-subtle); }
+.chip[aria-pressed="true"] { background: var(--color-accent); color: var(--color-accent-label); }
+.chip:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+.mobnote { display: none; }
+
+/* The live window, in the shared shell: 14px corners, 36px bar, three grey dots, the window shadow. */
+.win { border-radius: var(--radius-window); box-shadow: var(--shadow-window); }
+.tb { block-size: 36px; padding: 0 12px 0 14px; gap: 14px; background: #fff; border-bottom: 0; border-radius: var(--radius-window) var(--radius-window) 0 0; box-shadow: 0 .5px 0 rgb(0 0 0 / .1); position: relative; z-index: 1; }
+.lights { gap: 8px; }
+.lights i, .lights i:nth-child(2), .lights i:nth-child(3) { inline-size: 10px; block-size: 10px; background: var(--color-traffic-light); box-shadow: none; }
+.win.dirty .lights i:first-child::after { inset: 3px; background: rgb(0 0 0 / .32); }
+.tb .name { font-size: 13px; }
+.tb .state { font-size: 12.5px; }
+.body { border-radius: 0 0 var(--radius-window) var(--radius-window); }
+.rv { border-radius: 0 0 var(--radius-window) 0; }
+.doc { padding: 30px 56px 36px; font-size: 15px; line-height: 1.6; min-height: 0; }
+
+/* Night intro */
+.intro { padding-block: var(--spacing-section); }
+.intro .pane__body { display: grid; gap: 20px; justify-items: start; }
+.intro .statement, .intro .copy { max-inline-size: var(--container-copy); }
+.intro .statement { color: var(--_ink); }
+.review { inline-size: min(860px, 100%); margin-block-start: 20px; padding: 24px 28px 26px; display: grid; gap: 12px; border-radius: var(--radius-window); background: #1C1C1E; box-shadow: 0 0 0 .5px rgb(255 255 255 / .12); font-family: var(--sans); }
+.review__head { display: flex; justify-content: space-between; align-items: center; padding-block-end: 4px; }
+.review__head b { color: #E9E9EB; font-size: 15px; font-weight: 600; line-height: 21px; }
+.review__head span { color: #8E8E93; font-size: 13px; line-height: 20px; }
+.review__line { margin: 0; padding: 10px 16px; border-radius: 8px; font-size: 22px; line-height: 32px; letter-spacing: -0.01em; }
+.review__line--old { background: #3A2321; color: #F2A49C; }
+.review__line--old s { color: #FFC2BB; text-decoration-thickness: 1px; }
+.review__line--new { background: #1F3524; color: #A6E0B1; }
+.review__line--new b { color: #CFF5D6; font-weight: 600; }
+.review__acts { display: flex; justify-content: flex-end; gap: 10px; padding-block-start: 6px; }
+.review__acts span { display: inline-flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 9px; color: #D1D1D6; font-size: 16px; line-height: 22px; }
+.review__acts span + span { background: #2C2C2E; color: #fff; font-weight: 500; box-shadow: 0 0 0 .5px rgb(255 255 255 / .16); }
+.review__acts small { padding: 0 7px; border-radius: 5px; background: rgb(255 255 255 / .08); color: #8E8E93; font-size: 13px; line-height: 20px; font-weight: 400; }
+
+/* Pair: notes / send */
+.pair .pane { padding-block-start: 0; }
+.pair .pane__visual { position: relative; min-block-size: 0; }
+.notes__win { position: absolute; left: 0; top: 96px; inline-size: 780px; block-size: 520px; }
+.notes__doc { position: absolute; left: 60px; top: 88px; inline-size: 330px; display: grid; gap: 12px; font-family: var(--sans); color: #2C2C2E; }
+.notes__doc h4 { margin: 0; color: #1D1D1F; font-size: 27px; line-height: 34px; font-weight: 650; letter-spacing: -0.015em; }
+.notes__doc h5 { margin: 0; padding-block-start: 14px; color: #1D1D1F; font-size: 19px; line-height: 28px; font-weight: 650; }
+.notes__doc h4 + h5 { padding-block-start: 8px; }
+.notes__doc p { position: relative; display: flex; align-items: center; gap: 12px; margin: 0; block-size: 30px; font-size: 19px; line-height: 28px; letter-spacing: -0.01em; white-space: nowrap; }
+.notes__doc p::before { content: "•"; color: #AEAEB2; }
+.notes__doc mark { background: rgb(246 205 91 / .16); box-shadow: inset 0 -2.5px 0 #F6CD5B; color: inherit; }
+.notes__doc .bar::after { content: ""; position: absolute; left: -36px; top: 3px; inline-size: 4px; block-size: 24px; border-radius: 2px; background: var(--color-accent); }
+.notes__doc .done { color: #8E8E93; }
+.notes__doc .done::before { content: ""; display: grid; inline-size: 18px; block-size: 18px; border-radius: 5px; background: #2F7CF6 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 5.2 4.2 7.4 8 3' fill='none' stroke='%23fff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat; }
+.notes__note { position: absolute; left: 414px; inline-size: 212px; display: grid; gap: 6px; padding: 12px 14px; border-radius: 10px; background: #FDF4D6; box-shadow: inset 3px 0 0 #F6CD5B; font-family: var(--sans); color: #3A2F0B; font-size: 15px; line-height: 21px; animation: none; }
+.notes__note small { color: #8A7A45; font-size: 12px; line-height: 16px; }
+.notes__fade { position: absolute; left: calc(-1 * var(--spacing-inset)); right: calc(-1 * var(--spacing-inset)); top: 420px; block-size: 300px; pointer-events: none;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--color-pane) 0%, transparent) 0%, color-mix(in srgb, var(--color-pane) 90%, transparent) 40%, var(--color-pane) 55%); }
+
+.send .pane__visual { display: flex; flex-direction: column; align-items: flex-start; padding-block-start: 96px; }
+.send .vis { align-self: stretch; flex: none; margin: 0 -32px; padding: 32px 32px 56px; overflow: hidden; -webkit-mask-image: none; mask-image: none; }
+.send .b-duo .b-ag.b-down { transform: translateY(calc(100% + 80px)); }
+/* The agent's terminal shows only while the demo plays; at rest the window shows the finished edits. */
+.send .b-ag { visibility: hidden; }
+.send[data-on] .b-ag { visibility: visible; }
+.send .replay { margin-block-start: -32px; min-block-size: 36px; --pill-inset: 16px; font-size: var(--text-small); }
+.send .b-doc { border-radius: var(--radius-window); box-shadow: var(--shadow-window); }
+.send .copy .b-keys { margin-inline-start: 4px; vertical-align: 2px; }
+
+/* Shared shell for the small Plain windows in the stages */
+.b-mw { border-radius: var(--radius-window); box-shadow: var(--shadow-window); }
+.b-mw .b-bar { block-size: 36px; padding: 0 14px; gap: 14px; background: #fff; border-bottom: 0; box-shadow: 0 .5px 0 rgb(0 0 0 / .1); font-size: 13px; }
+.b-bar .b-d { gap: 8px; } .b-bar .b-d i { inline-size: 10px; block-size: 10px; background: var(--color-traffic-light); }
+.b-term { border-radius: var(--radius-window); box-shadow: var(--shadow-window); }
+.b-term .b-d { gap: 8px; } .b-term .b-d i { inline-size: 10px; block-size: 10px; }
+
+/* Loop: accordion on night, stage on wheat */
+.loop.accordion { gap: var(--spacing-gutter); align-items: stretch; }
+.loop__list .pane__body { display: grid; gap: var(--spacing-2xl); }
+.loop__list .accordion__item button[aria-expanded] { color: var(--_subtle); letter-spacing: var(--tracking-copy); }
+.loop__list .accordion__item button[aria-expanded="true"], .loop__list .accordion__item button[aria-expanded]:hover { color: var(--_ink); }
+.loop__list .accordion__item + .accordion__item { box-shadow: 0 -.5px color-mix(in srgb, var(--color-night-text) 14%, transparent); }
+.loop__list .accordion__fold p { max-inline-size: 380px; }
+.loop__stage { padding: 0; }
+.loop__stage > .pane__visual { grid-row: 1 / -1; place-items: center; padding: 64px; border-radius: 0;
+  --wallpaper-image: url("wheat.webp"); }
+.loop__stage > .pane__visual.wallpaper { background-size: 223% auto; background-position: 94% 95%; }
+.scene { inline-size: min(100%, 620px); }
+.scene--keep { inline-size: min(100%, 720px); }
+.scene .vis { margin: 0; padding: 0; -webkit-mask-image: none; mask-image: none; }
+.scene .b-mw { flex: none; }
+.scene .row2 .b-in, .scene .b-in { min-block-size: 0; }
+.scene--mark .b-in, .scene--type .b-in, .scene--slash .b-in { min-block-size: 250px; padding-block-end: 28px; }
+.scene--slash .b-in { min-block-size: 220px; }
+.scene--open .window { padding: 0 28px 4px; }
+.scene--open .window__bar { margin-inline: -16px; }
+.scene--open .b-ruler { margin-block-start: 24px; }
+.scene--commit .b-edpair { min-block-size: 340px; }
+.scene--keep .b-kp { min-block-size: 250px; }
+
+/* Feature grid */
+.features { padding-block: 96px; }
+.features .feature-grid { inline-size: min(100%, 1300px); margin-inline: auto; column-gap: 0; row-gap: var(--spacing-section); letter-spacing: var(--tracking-copy); }
+.features .feature-grid .part__icon { margin-block-end: var(--spacing-md); }
+.features .feature-grid h3 + p { margin-block-start: 0; }
+.features .feature-grid p { max-inline-size: 255px; }
+.features code { font: .95em var(--font-mono); color: var(--color-ink); }
+
+/* Closing bar and footer */
+.download-bar .pills { justify-content: flex-end; }
+.download-bar .note-line { margin-block-start: var(--spacing-sm); }
+.footer-line { padding-inline: var(--spacing-chrome); }
+
+.window__name { margin-inline-start: 7px; color: #1D1D1F; font: 600 13px/16px var(--sans); }
+.footer-line { gap: 24px; }
+.nav__brand { gap: 10px; }
+.pair .pane__body { position: relative; z-index: 1; }
+
+@media (width >= 82.5rem) {
+  .pair .pane { padding-block-end: 120px; }
+  .download-bar { gap: 28px; }
+}
+/* Below 1320px the pitch column gets too narrow for the display: pitch and stage stack, as on phone. */
+@media (width < 82.5rem) {
+  .pane--scene, .row:has(> .pane--scene) { min-block-size: 0; }
+  .pitch { padding-block: 96px 32px; }
+  .pitch .pane__body { gap: 28px; padding: 0; }
+  .stage { padding-block-end: 24px; row-gap: 24px !important; }
+  .stage__wall { block-size: auto; place-items: start; padding: 16px var(--spacing-inset) 24px; }
+  .stage .win { inline-size: 100%; max-inline-size: 640px; }
+  .stage .body { block-size: auto; }
+  .stage #ed { padding: 24px; max-block-size: 408px; }
+  .stage #rv .list { max-block-size: 408px; }
+  .body.open { flex-direction: column; }
+  .body.open .rv { inline-size: auto; border-left: 0; border-top: 1px solid #ececef; border-radius: 0 0 var(--radius-window) var(--radius-window); }
+  .tools .sp { display: none; }
+  .mobnote { display: block; margin: 0 0 16px; color: var(--color-subtle); font: var(--text-copy-fluid)/var(--leading-copy-fluid) var(--font-sans); letter-spacing: var(--tracking-copy); }
+  .intro { padding-block: 64px; }
+  .review { padding: 16px; gap: 8px; }
+  .review__line { padding: 8px 12px; font-size: 15px; line-height: 22px; }
+  .review__acts span { padding: 6px 10px; font-size: 14px; }
+  /* Notes: one whole line and its note, side by side */
+  .notes__win { position: relative; top: auto; inline-size: 100%; block-size: auto; display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: 12px; align-items: start; padding: 0 16px 20px; margin-block-start: 8px; }
+  .notes__win .window__bar { grid-column: 1 / -1; margin-inline: -16px; }
+  .notes__doc { position: static; inline-size: auto; gap: 6px; padding: 8px 0 0 14px; }
+  .notes__doc > :nth-child(n + 4) { display: none; }
+  .notes__doc h4 { font-size: 20px; line-height: 26px; }
+  .notes__doc h5, .notes__doc h4 + h5 { padding-block-start: 4px; font-size: 15px; line-height: 20px; }
+  .notes__doc p { align-items: flex-start; gap: 8px; block-size: auto; white-space: normal; font-size: 15px; line-height: 20px; }
+  .notes__doc .bar::after { left: -14px; top: 0; block-size: 20px; inline-size: 3px; }
+  .notes__note { position: static; inline-size: auto; margin-block-start: 64px; padding: 8px 10px; gap: 4px; font-size: 15px; line-height: 20px; }
+  .notes__note + .notes__note, .notes__fade { display: none; }
+  .send .pane__visual { padding-block-start: 8px; }
+  .send .vis { margin: 0 -24px; padding: 24px 24px 32px; }
+  .send .b-duo .b-ag { display: none; }
+  .send .b-doc { inline-size: 100%; }
+  .send .replay { margin-block-start: -8px; }
+  .loop__stage > .pane__visual { padding: 24px; min-block-size: 480px; }
+  .features { padding-block: 56px; }
+  .features .feature-grid { row-gap: var(--spacing-2xl); column-gap: var(--spacing-md); }
+  .download-bar .pills { justify-content: flex-start; }
+}
+@media (width < 36rem) {
+  .nav__links > a:not(.pill) { display: none; }
+  .review__head span { display: none; }
+  .scene--open .b-ruler { block-size: 108px; }
+  .download-bar { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .download-bar .pill:not(.pill--ghost) { order: -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .send .replay { display: none; }
+  /* panes.css swaps the chevron for a text glyph under reduced motion, which sits below the line in a 6px box. Keep the drawn chevron, still. */
+  .accordion__item button[aria-expanded]::before, .accordion__item button[aria-expanded="false"]::before { content: ""; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg); }
+  .accordion__item button[aria-expanded="true"]::before { content: ""; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(135deg); }
+}
 </style>
-
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-  <symbol id="plainPages" viewBox="380 60 680 800">
-    <g fill="none" stroke="#fff" stroke-linecap="round">
-      <g transform="rotate(-9 690 450)">
-        <rect x="440" y="140" width="500" height="636" rx="54" stroke-opacity=".3" stroke-width=".9"/>
-        <g stroke-opacity=".07" stroke-width=".6"><line x1="440" y1="212" x2="940" y2="212"/><line x1="440" y1="284" x2="940" y2="284"/><line x1="440" y1="356" x2="940" y2="356"/><line x1="440" y1="428" x2="940" y2="428"/><line x1="440" y1="500" x2="940" y2="500"/><line x1="440" y1="572" x2="940" y2="572"/><line x1="440" y1="644" x2="940" y2="644"/><line x1="440" y1="716" x2="940" y2="716"/></g>
-        <line x1="510" y1="146" x2="510" y2="770" stroke="#ff5a4f" stroke-opacity=".45" stroke-width=".9"/>
-      </g>
-      <g transform="rotate(5 750 458)">
-        <rect x="500" y="140" width="500" height="636" rx="54" stroke-opacity=".45" stroke-width=".9"/>
-        <g stroke-opacity=".08" stroke-width=".6"><line x1="500" y1="212" x2="1000" y2="212"/><line x1="500" y1="284" x2="1000" y2="284"/><line x1="500" y1="356" x2="1000" y2="356"/><line x1="500" y1="428" x2="1000" y2="428"/><line x1="500" y1="500" x2="1000" y2="500"/><line x1="500" y1="572" x2="1000" y2="572"/><line x1="500" y1="644" x2="1000" y2="644"/><line x1="500" y1="716" x2="1000" y2="716"/></g>
-        <line x1="570" y1="146" x2="570" y2="770" stroke="#ff5a4f" stroke-opacity=".65" stroke-width=".9"/>
-        <g stroke-opacity=".3" stroke-width=".6"><line x1="570" y1="116" x2="1000" y2="116"/><line x1="570" y1="110" x2="570" y2="122"/><line x1="1000" y1="110" x2="1000" y2="122"/></g>
-        <g fill="#24262b" stroke-opacity=".6" stroke-width=".8"><rect x="497" y="137" width="6" height="6"/><rect x="997" y="137" width="6" height="6"/><rect x="497" y="773" width="6" height="6"/><rect x="997" y="773" width="6" height="6"/></g>
-        <text x="760" y="104" fill="#fff" fill-opacity=".34" stroke="none" font-family="ui-monospace, Menlo, monospace" font-size="10" letter-spacing="1.8">80 CH</text>
-      </g>
-    </g>
-  </symbol>
-</defs></svg>
-<header class="hero" id="hero">
-  <svg class="blueprint" aria-hidden="true" preserveAspectRatio="xMidYMin slice" viewBox="0 0 1440 900">
-    <defs>
-      <pattern id="gMinor" x="0" y="0" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#fff" stroke-opacity=".035" stroke-width=".6"/></pattern>
-      <pattern id="gMajor" x="0" y="0" width="120" height="120" patternUnits="userSpaceOnUse"><path d="M120 0H0V120" fill="none" stroke="#fff" stroke-opacity=".07" stroke-width=".7"/></pattern>
-    </defs>
-    <rect width="1440" height="900" fill="url(#gMinor)"/>
-    <rect width="1440" height="900" fill="url(#gMajor)"/>
-  </svg>
-  <svg class="heropages" viewBox="380 60 680 800" aria-hidden="true"><use href="#plainPages" x="380" y="60" width="680" height="800"/></svg>
-  <div class="wrap">
-    <div class="top">
-      <a class="brand" href="#top"><span class="appicon" aria-hidden="true"></span>Plain</a>
-      <nav aria-label="Main">
-        <a class="hide-s" href="https://github.com/clementrog/plain/releases">Releases</a>
-        <a class="get" href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip">Download</a>
-      </nav>
-    </div>
-    <div class="intro" id="top">
-      <h1>The light, fast Markdown editor <span>for humans.</span></h1>
-      <div class="ctas">
-        <a class="btn white" id="herobtn" href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>
-        Download for Mac
-      </a>
-        <a class="btn ghost" href="https://github.com/clementrog/plain">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m10 2.8 2.2 4.6 5 .6-3.7 3.4 1 5-4.5-2.5-4.5 2.5 1-5L2.8 8l5-.6z"/></svg>
-          Star on GitHub
-        </a>
-      </div>
-      <small>Free and <a href="https://github.com/clementrog/plain">open source</a>, under the MIT License.</small>
-    </div>
+<body>
+<nav class="nav" aria-label="Main" inert>
+  <a class="nav__brand" href="#top"><img src="icon-512.png" alt="" width="28" height="28">Plain</a>
+  <div class="nav__links">
+    <a href="https://github.com/clementrog/plain/releases">Releases <span aria-hidden="true">↗</span></a>
+    <a href="https://github.com/clementrog/plain">Source code <span aria-hidden="true">↗</span></a>
+    <a class="pill" href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip">Download</a>
   </div>
-</header>
+</nav>
 
-<main>
-  <section class="live wrap" aria-label="Try Plain">
-    <p class="mobnote">Plain is a Mac app, and this page is made for a computer for now. Have a look, then try the editor on your Mac.</p>
-    <div class="win" id="win">
+<main class="panes" id="top">
+  <section class="row row--2-3" aria-label="Plain" data-hero>
+    <header class="pane pane--scene pitch">
+      <div class="pane__body">
+        <img class="icon-tile" src="icon-512.png" alt="Plain's icon: an agent's terminal behind a page with a cursor" width="44" height="44">
+        <h1 class="display"><span data-enter>Plain.</span> <span class="display__subtle" data-enter style="--enter-index: 1">The light, fast Markdown editor for humans.</span></h1>
+        <div class="pitch__actions">
+          <div class="pills">
+            <a class="pill" href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip"><span class="pill__glyph" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5v12M4.8 10.6 10 15.8l5.2-5.2"/></svg></span>Download for Mac</a>
+            <a class="pill pill--ghost" href="https://github.com/clementrog/plain/releases">Releases</a>
+          </div>
+          <p class="note-line">Free and <a href="https://github.com/clementrog/plain">open source</a>, under the MIT License.</p>
+        </div>
+      </div>
+    </header>
+
+    <section class="pane pane--scene stage" id="try" aria-label="Try Plain">
+      <div class="pane__visual wallpaper stage__wall">
+        <div class="win" id="win" data-device-enter>
       <div class="tb">
         <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
         <span class="name">plan.md <span class="state" id="state"></span></span>
         <span class="right">
-          <button class="counts" id="counts" aria-pressed="false" title="Review Edits ⌥⌘R"><svg class="crab" viewBox="0 0 14 12" aria-hidden="true"><g fill="#d97757"><path d="M2 1h10v7H2zM0 4h2v2H0zM12 4h2v2h-2z"/><g class="lg1"><path d="M3 8h1v3H3zM8 8h1v3H8z"/></g><g class="lg2"><path d="M5 8h1v3H5zM10 8h1v3h-1z"/></g></g><path fill="#1d1d1f" d="M4 3h1v2H4zM9 3h1v2H9z"/></svg><span class="a" id="cA">+4</span><span class="r" id="cR">−3</span></button>
+          <button class="counts" id="counts" aria-label="Review Edits" aria-pressed="false" title="Review Edits ⌥⌘R"><svg class="crab" viewBox="0 0 14 12" aria-hidden="true"><g fill="#d97757"><path d="M2 1h10v7H2zM0 4h2v2H0zM12 4h2v2h-2z"/><g class="lg1"><path d="M3 8h1v3H3zM8 8h1v3H8z"/></g><g class="lg2"><path d="M5 8h1v3H5zM10 8h1v3h-1z"/></g></g><path fill="#1d1d1f" d="M4 3h1v2H4zM9 3h1v2H9z"/></svg><span class="a" id="cA">+4</span><span class="r" id="cR">−3</span></button>
           <span class="help" aria-hidden="true">?</span>
         </span>
       </div>
@@ -546,8 +618,11 @@ footer { padding-block: 0 34px; font-size: 14px; color: rgb(255 255 255 / .5); }
         <div class="foot" id="palFoot"></div>
       </div>
     </div>
-    <div class="tools" role="toolbar" aria-label="Try it">
-      <span class="lbl">Try</span>
+      </div>
+      <div class="pane__body">
+        <p class="mobnote">Plain is a Mac app. Have a look, then try the editor on your Mac.</p>
+        <div class="tools picker" role="toolbar" aria-label="Try it">
+      <span class="lbl picker__label">Try</span>
       <button class="chip" data-act="palette">Commands<kbd>⌘K</kbd></button>
       <button class="chip" data-act="slash">Insert<kbd>/</kbd></button>
       <button class="chip" data-act="note">Note</button>
@@ -557,50 +632,48 @@ footer { padding-block: 0 34px; font-size: 14px; color: rgb(255 255 255 / .5); }
       <span class="sp"></span>
       <button class="chip" data-act="mono" aria-pressed="false">System Mono</button>
     </div>
+      </div>
+    </section>
   </section>
 
-  <section class="agents wrap" id="agents">
-    <div class="shead"><h2>Fast, calm and collaborative.</h2></div>
-    <div class="bento">
-      <article class="card w3" data-scene="open">
-        <h3>Faster than a blink</h3>
-        <div class="vis" aria-hidden="true"><div class="b-ruler"><span class="b-tk"></span><span class="b-tk b-red"></span><span class="b-mv"><span class="b-nd"></span><span class="b-num"><b>83</b><small>ms</small></span></span></div><div class="b-sec"><span>to open a 674 KB file</span><span>1 second</span></div></div>
-      </article>
-      <article class="card row2" data-scene="mark">
-        <h3>Markdown only where you type</h3>
-        <div class="vis" aria-hidden="true"><div class="b-mw b-mark"><div class="b-bar"><span class="b-d"><i></i><i></i><i></i></span><b class="b-nm" style="font-weight:600">week.md</b></div><div class="b-in">
-            <h4 data-l><span class="b-hm">##</span>This week<span class="b-crt"></span></h4>
-            <p data-l class="b-at b-open"><i class="b-bl"></i>The beta ships <b><span class="b-m"><i>**</i></span>Thursday<span class="b-crt"></span><span class="b-m"><i>**</i></span></b></p>
-            <p data-l><i class="b-bl"></i>Ada fixes the retry bug<span class="b-crt"></span></p>
-            <p data-l><i class="b-bl"></i>Answer the <span class="b-lk"><span class="b-m"><i>[</i></span>beta survey<span class="b-crt"></span><span class="b-m"><i>](…)</i></span></span></p>
-            <p data-l><i class="b-bl"></i>Support reads the FAQ<span class="b-crt"></span></p></div></div></div>
-      </article>
-      <article class="card row2" data-scene="slash">
-        <h3>Type /table, press Return</h3>
-        <div class="vis" aria-hidden="true"><div class="b-mw b-slh"><div class="b-bar"><span class="b-d"><i></i><i></i><i></i></span><b class="b-nm" style="font-weight:600">plan.md</b></div><div class="b-in"><h4>Owners</h4><div class="b-ln b-done"><span class="b-q"><span class="b-tx">/table</span><span class="b-crt"></span></span>
-            <table><tr><th>Step</th><th>Owner</th></tr><tr><td>Cache</td><td>Ada</td></tr><tr><td>Queue</td><td>Lin</td></tr><tr><td>Retry</td><td>Sam</td></tr></table></div></div></div></div>
-      </article>
-      <article class="card row2" data-scene="commit">
-        <h3>Write commits and prompts</h3>
-        <div class="vis" aria-hidden="true"><div class="b-edpair">
-          <div class="b-term"><div class="b-d"><i></i><i></i><i></i></div><div class="b-log"><div><span class="b-p">~/notes $</span> git commit</div><div class="b-h">hint: Waiting for your editor to close the file...</div></div></div>
-          <div class="b-mw"><div class="b-bar"><span class="b-d"><i></i><i></i><i></i></span><b class="b-nm" style="font-weight:600">COMMIT_EDITMSG</b></div><div class="b-in"><span class="b-msg">Plan offline mode</span><span class="b-crt"></span><br><br><span class="b-dim"># Changes to be committed:</span></div></div>
-        </div></div>
-      </article>
-      <article class="card row2" data-scene="type">
-        <h3>Type while your agent edits</h3>
-        <div class="vis" aria-hidden="true"><div class="b-mw"><div class="b-bar"><span class="b-d"><i></i><i></i><i></i></span><b class="b-nm" style="font-weight:600">retry.md</b><svg class="crab" viewBox="0 0 14 12" aria-hidden="true"><g fill="#d97757"><path d="M2 1h10v7H2zM0 4h2v2H0zM12 4h2v2h-2z"/><g class="lg1"><path d="M3 8h1v3H3zM8 8h1v3H8z"/></g><g class="lg2"><path d="M5 8h1v3H5zM10 8h1v3h-1z"/></g></g><path fill="#1d1d1f" d="M4 3h1v2H4zM9 3h1v2H9z"/></svg><span class="b-c"><span class="b-a">+1</span><span class="b-r">−1</span></span></div><div class="b-in"><h4>Retries</h4>
-            <p>Retry every <span class="b-me">30 seconds</span><span class="b-crt"></span></p>
-            <p class="b-chgd">Give up after <span class="b-rep b-mk"><span class="b-on">5 failures</span><span>8 failures</span></span></p>
-            <p>Then show the Offline pill.</p>
-            <p>Keep the queue on disk.</p><p>Send it in order.</p></div></div></div>
-      </article>
-      <article class="card w2" data-scene="keep">
-        <h3>Keep a change with Return</h3>
-        <div class="vis"><div class="b-mw"><div class="b-bar"><span class="b-d"><i></i><i></i><i></i></span><b class="b-nm" style="font-weight:600">release.md</b><svg class="crab" viewBox="0 0 14 12" aria-hidden="true"><g fill="#d97757"><path d="M2 1h10v7H2zM0 4h2v2H0zM12 4h2v2h-2z"/><g class="lg1"><path d="M3 8h1v3H3zM8 8h1v3H8z"/></g><g class="lg2"><path d="M5 8h1v3H5zM10 8h1v3h-1z"/></g></g><path fill="#1d1d1f" d="M4 3h1v2H4zM9 3h1v2H9z"/></svg><span class="b-c"><span class="b-a">+3</span><span class="b-r">−3</span></span></div><div class="b-sp"><div class="b-in b-rd"><h4>Offline mode</h4><p data-c="0" class=b-foc>We ship on <s class="b-old">Monday</s><span class="b-nw">Thursday</span>.</p><p data-c="1">The cache keeps <s class="b-old">7 days</s><span class="b-nw">30 days</span> of notes.</p><p data-c="2">Retry <s class="b-old">twice</s><span class="b-nw">five times</span>, then stop.</p><p>Support reads the FAQ first.</p></div><div class="b-kp"><div class="b-t">Review Edits</div><div class="b-list"><div class="b-blk b-sel" data-c="0"><div><div class="b-dl b-minus">− We ship on <mark>Monday</mark>.</div><div class="b-dl b-plus">+ We ship on <mark>Thursday</mark>.</div><div class="b-acts"><button type="button" class="b-back">Put Back <span class="cap">Delete</span></button><button type="button" class="b-keep">Keep <span class="cap">Return</span></button></div></div></div><div class="b-blk" data-c="1"><div><div class="b-dl b-minus">− The cache keeps <mark>7 days</mark> of notes.</div><div class="b-dl b-plus">+ The cache keeps <mark>30 days</mark> of notes.</div><div class="b-acts"><button type="button" class="b-back">Put Back <span class="cap">Delete</span></button><button type="button" class="b-keep">Keep <span class="cap">Return</span></button></div></div></div><div class="b-blk" data-c="2" hidden><div><div class="b-dl b-minus">− Retry <mark>twice</mark>, then stop.</div><div class="b-dl b-plus">+ Retry <mark>five times</mark>, then stop.</div><div class="b-acts"><button type="button" class="b-back">Put Back <span class="cap">Delete</span></button><button type="button" class="b-keep">Keep <span class="cap">Return</span></button></div></div></div></div><div class="b-fin">All reviewed</div></div></div></div></div>
-      </article>
-      <article class="card w3" data-scene="send">
-        <h3>Leave notes, send them to your agent <button type="button" class="b-keys" aria-label="Play it again" title="Play it again"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd></button></h3>
+  <section class="pane pane--night intro" aria-labelledby="intro-title">
+    <div class="pane__body">
+      <h2 class="statement" id="intro-title">A tiny native Mac app to read and edit Markdown, made for the files your agents write.</h2>
+      <p class="copy"><b>Review Edits <kbd>⌥⌘R</kbd>.</b> Keep or Put Back each change.</p>
+      <div class="review" role="img" aria-label="Review Edits in Plain: the cache keeps 7 days of notes becomes 30 days, with Put Back and Keep.">
+        <div class="review__head"><b>Review Edits</b><span>release.md · 2 of 3</span></div>
+        <p class="review__line review__line--old">− The cache keeps <s>7 days</s> of notes.</p>
+        <p class="review__line review__line--new">+ The cache keeps <b>30 days</b> of notes.</p>
+        <div class="review__acts"><span>Put Back <small>Delete</small></span><span>Keep <small>Return</small></span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="row row--halves pair" aria-label="Notes for your agent">
+    <article class="pane pane--scene notes">
+      <div class="pane__visual" aria-hidden="true">
+        <div class="window notes__win">
+          <div class="window__bar"><i></i><i></i><i></i><b class="window__name">launch.md</b></div>
+          <div class="notes__doc">
+            <h4>Launch plan</h4>
+            <h5>What we promise</h5>
+            <p class="bar"><mark>Edits sync in about two seconds</mark></p>
+            <p>Your notes open without a network</p>
+            <h5>What people will ask</h5>
+            <p class="bar"><mark>We answer the usual questions</mark></p>
+            <h5>Before Thursday</h5>
+            <p class="done">FAQ read by support</p>
+          </div>
+          <div class="notes__note" style="top: 176px">Is that true? Measure it on a slow network<small>Your note</small></div>
+          <div class="notes__note" style="top: 318px">Find the top three in the beta inbox<small>Your note</small></div>
+        </div>
+        <div class="notes__fade"></div>
+      </div>
+      <p class="copy pane__body"><b>Leave notes, send them to your agent.</b> Select a few words to leave a note, or press <kbd>⌥⌘M</kbd>.</p>
+    </article>
+
+    <article class="pane pane--scene card send" data-scene="send">
+      <div class="pane__visual">
         <div class="vis"><div class="b-duo"><div class="b-mw b-doc"><div class="b-bar"><span class="b-d"><i></i><i></i><i></i></span><b class="b-nm" style="font-weight:600">launch.md</b><svg class="crab" viewBox="0 0 14 12" aria-hidden="true"><g fill="#d97757"><path d="M2 1h10v7H2zM0 4h2v2H0zM12 4h2v2h-2z"/><g class="lg1"><path d="M3 8h1v3H3zM8 8h1v3H8z"/></g><g class="lg2"><path d="M5 8h1v3H5zM10 8h1v3h-1z"/></g></g><path fill="#1d1d1f" d="M4 3h1v2H4zM9 3h1v2H9z"/></svg><span class="b-c"><span class="b-a">+4</span><span class="b-r">−2</span></span></div><div class="b-in"><h4>Launch plan</h4>
             <h5>What we promise</h5>
             <p class="b-li b-chgl"><span class="b-hl b-tg b-mk">Edits sync in 0.8 s, up to 3.9 s on 3G</span><button type="button" class="b-nb" aria-label="Note: Is that true? Measure it on a slow network" data-note="Is that true? Measure it on a slow network"><svg class="b-ni" viewBox="0 0 20 18"><path d="M4 0h12a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4H9l-4.2 3.6c-.5.4-1 .1-1-.5V14A4 4 0 0 1 0 10V4a4 4 0 0 1 4-4z" fill="#f8cf77"/><path d="M5 5h10M5 9h7" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg></button></p>
@@ -614,41 +687,112 @@ footer { padding-block: 0 34px; font-size: 14px; color: rgb(255 255 255 / .5); }
             <p class="b-li b-tk2"><span class="b-hl b-note">Email to the waitlist</span><button type="button" class="b-nb" aria-label="Note: Not before my go" data-note="Not before my go"><svg class="b-ni" viewBox="0 0 20 18"><path d="M4 0h12a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4H9l-4.2 3.6c-.5.4-1 .1-1-.5V14A4 4 0 0 1 0 10V4a4 4 0 0 1 4-4z" fill="#f8cf77"/><path d="M5 5h10M5 9h7" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg></button></p>
             <div class="b-pop" aria-hidden="true"><div><span class="b-tx"></span><span class="b-crt"></span></div></div><div class="b-nc" role="status" hidden></div>
             <span class="b-bub" aria-hidden="true"><i></i>Add note</span><svg class="b-ptr" viewBox="0 0 14 20"><path d="M1 1v14.5l3.6-3.3 2.3 5.6 2.6-1.1-2.3-5.4h5z" fill="#111" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg><span class="b-band"></span></div></div>
-          <div class="b-term b-ag" aria-hidden="true"><div class="b-d"><i></i><i></i><i></i></div><div class="b-log"></div></div></div></div>
-      </article>
+          <div class="b-term b-ag b-down" aria-hidden="true"><div class="b-d"><i></i><i></i><i></i></div><div class="b-log"></div></div></div></div>
+        <button type="button" class="pill pill--ghost replay">Replay demo</button>
+      </div>
+      <p class="copy pane__body"><b>Send to Agent <span class="b-keys"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd></span>.</b> Your notes go to your agent, and its edits come back to the file.</p>
+    </article>
+  </section>
+
+  <section class="row row--2-3 accordion loop" aria-labelledby="loop-title">
+    <div class="pane pane--scene pane--night loop__list">
+      <div class="pane__body">
+        <h2 class="statement" id="loop-title">Fast, calm and collaborative.</h2>
+        <div>
+          <div class="accordion__item">
+            <h3><button type="button" id="row-open" aria-expanded="false" aria-controls="fold-open">Faster than a blink</button></h3>
+            <div class="accordion__fold" id="fold-open" role="region" aria-labelledby="row-open"><div><p>83 ms to open a 674 KB file.</p></div></div>
+          </div>
+          <div class="accordion__item">
+            <h3><button type="button" id="row-mark" aria-expanded="false" aria-controls="fold-mark">Markdown only where you type</button></h3>
+            <div class="accordion__fold" id="fold-mark" role="region" aria-labelledby="row-mark"><div><p>Hides the Markdown markers. Shows them under the caret.</p></div></div>
+          </div>
+          <div class="accordion__item">
+            <h3><button type="button" id="row-slash" aria-expanded="false" aria-controls="fold-slash">Type /table, press Return</button></h3>
+            <div class="accordion__fold" id="fold-slash" role="region" aria-labelledby="row-slash"><div><p>Type <code>/</code> for blocks. Tables with <code>/table</code>.</p></div></div>
+          </div>
+          <div class="accordion__item">
+            <h3><button type="button" id="row-commit" aria-expanded="false" aria-controls="fold-commit">Write commits and prompts</button></h3>
+            <div class="accordion__fold" id="fold-commit" role="region" aria-labelledby="row-commit"><div><p>git’s editor with <code>--wait</code>. <kbd>Ctrl-G</kbd> in Claude Code and Codex.</p></div></div>
+          </div>
+          <div class="accordion__item">
+            <h3><button type="button" id="row-type" aria-expanded="false" aria-controls="fold-type">Type while your agent edits</button></h3>
+            <div class="accordion__fold" id="fold-type" role="region" aria-labelledby="row-type"><div><p>Your edits merge with the agent’s.</p></div></div>
+          </div>
+          <div class="accordion__item">
+            <h3><button type="button" id="row-keep" aria-expanded="true" aria-controls="fold-keep">Keep a change with Return</button></h3>
+            <div class="accordion__fold" id="fold-keep" role="region" aria-labelledby="row-keep"><div><p>Keep with Return. Put Back with Delete.</p></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="pane pane--scene loop__stage">
+      <div class="pane__visual wallpaper accordion__stage">
+        <article class="card scene scene--open w3" data-scene="open" data-stage="fold-open" aria-label="Faster than a blink"><div class="window"><div class="window__bar" aria-hidden="true"><i></i><i></i><i></i></div><div class="vis" aria-hidden="true"><div class="b-ruler"><span class="b-tk"></span><span class="b-tk b-red"></span><span class="b-mv"><span class="b-nd"></span><span class="b-num"><b>83</b><small>ms</small></span></span></div><div class="b-sec"><span>to open a 674 KB file</span><span>1 second</span></div></div></div></article>
+        <article class="card scene scene--mark row2" data-scene="mark" data-stage="fold-mark" aria-label="Markdown only where you type"><div class="vis" aria-hidden="true"><div class="b-mw b-mark"><div class="b-bar"><span class="b-d"><i></i><i></i><i></i></span><b class="b-nm" style="font-weight:600">week.md</b></div><div class="b-in">
+            <h4 data-l><span class="b-hm">##</span>This week<span class="b-crt"></span></h4>
+            <p data-l class="b-at b-open"><i class="b-bl"></i>The beta ships <b><span class="b-m"><i>**</i></span>Thursday<span class="b-crt"></span><span class="b-m"><i>**</i></span></b></p>
+            <p data-l><i class="b-bl"></i>Ada fixes the retry bug<span class="b-crt"></span></p>
+            <p data-l><i class="b-bl"></i>Answer the <span class="b-lk"><span class="b-m"><i>[</i></span>beta survey<span class="b-crt"></span><span class="b-m"><i>](…)</i></span></span></p>
+            <p data-l><i class="b-bl"></i>Support reads the FAQ<span class="b-crt"></span></p></div></div></div></article>
+        <article class="card scene scene--slash row2" data-scene="slash" data-stage="fold-slash" aria-label="Type /table, press Return"><div class="vis" aria-hidden="true"><div class="b-mw b-slh"><div class="b-bar"><span class="b-d"><i></i><i></i><i></i></span><b class="b-nm" style="font-weight:600">plan.md</b></div><div class="b-in"><h4>Owners</h4><div class="b-ln b-done"><span class="b-q"><span class="b-tx">/table</span><span class="b-crt"></span></span>
+            <table><tr><th>Step</th><th>Owner</th></tr><tr><td>Cache</td><td>Ada</td></tr><tr><td>Queue</td><td>Lin</td></tr><tr><td>Retry</td><td>Sam</td></tr></table></div></div></div></div></article>
+        <article class="card scene scene--commit row2" data-scene="commit" data-stage="fold-commit" aria-label="Write commits and prompts"><div class="vis" aria-hidden="true"><div class="b-edpair">
+          <div class="b-term"><div class="b-d"><i></i><i></i><i></i></div><div class="b-log"><div><span class="b-p">~/notes $</span> git commit</div><div class="b-h">hint: Waiting for your editor to close the file...</div></div></div>
+          <div class="b-mw"><div class="b-bar"><span class="b-d"><i></i><i></i><i></i></span><b class="b-nm" style="font-weight:600">COMMIT_EDITMSG</b></div><div class="b-in"><span class="b-msg">Plan offline mode</span><span class="b-crt"></span><br><br><span class="b-dim"># Changes to be committed:</span></div></div>
+        </div></div></article>
+        <article class="card scene scene--type row2" data-scene="type" data-stage="fold-type" aria-label="Type while your agent edits"><div class="vis" aria-hidden="true"><div class="b-mw"><div class="b-bar"><span class="b-d"><i></i><i></i><i></i></span><b class="b-nm" style="font-weight:600">retry.md</b><svg class="crab" viewBox="0 0 14 12" aria-hidden="true"><g fill="#d97757"><path d="M2 1h10v7H2zM0 4h2v2H0zM12 4h2v2h-2z"/><g class="lg1"><path d="M3 8h1v3H3zM8 8h1v3H8z"/></g><g class="lg2"><path d="M5 8h1v3H5zM10 8h1v3h-1z"/></g></g><path fill="#1d1d1f" d="M4 3h1v2H4zM9 3h1v2H9z"/></svg><span class="b-c"><span class="b-a">+1</span><span class="b-r">−1</span></span></div><div class="b-in"><h4>Retries</h4>
+            <p>Retry every <span class="b-me">30 seconds</span><span class="b-crt"></span></p>
+            <p class="b-chgd">Give up after <span class="b-rep b-mk"><span class="b-on">5 failures</span><span>8 failures</span></span></p>
+            <p>Then show the Offline pill.</p>
+            <p>Keep the queue on disk.</p><p>Send it in order.</p></div></div></div></article>
+        <article class="card scene scene--keep w2" data-scene="keep" data-stage="fold-keep" aria-label="Keep a change with Return"><div class="vis"><div class="b-mw"><div class="b-bar"><span class="b-d"><i></i><i></i><i></i></span><b class="b-nm" style="font-weight:600">release.md</b><svg class="crab" viewBox="0 0 14 12" aria-hidden="true"><g fill="#d97757"><path d="M2 1h10v7H2zM0 4h2v2H0zM12 4h2v2h-2z"/><g class="lg1"><path d="M3 8h1v3H3zM8 8h1v3H8z"/></g><g class="lg2"><path d="M5 8h1v3H5zM10 8h1v3h-1z"/></g></g><path fill="#1d1d1f" d="M4 3h1v2H4zM9 3h1v2H9z"/></svg><span class="b-c"><span class="b-a">+3</span><span class="b-r">−3</span></span></div><div class="b-sp"><div class="b-in b-rd"><h4>Offline mode</h4><p data-c="0" class=b-foc>We ship on <s class="b-old">Monday</s><span class="b-nw">Thursday</span>.</p><p data-c="1">The cache keeps <s class="b-old">7 days</s><span class="b-nw">30 days</span> of notes.</p><p data-c="2">Retry <s class="b-old">twice</s><span class="b-nw">five times</span>, then stop.</p><p>Support reads the FAQ first.</p></div><div class="b-kp"><div class="b-t">Review Edits</div><div class="b-list"><div class="b-blk b-sel" data-c="0"><div><div class="b-dl b-minus">− We ship on <mark>Monday</mark>.</div><div class="b-dl b-plus">+ We ship on <mark>Thursday</mark>.</div><div class="b-acts"><button type="button" class="b-back">Put Back <span class="cap">Delete</span></button><button type="button" class="b-keep">Keep <span class="cap">Return</span></button></div></div></div><div class="b-blk" data-c="1"><div><div class="b-dl b-minus">− The cache keeps <mark>7 days</mark> of notes.</div><div class="b-dl b-plus">+ The cache keeps <mark>30 days</mark> of notes.</div><div class="b-acts"><button type="button" class="b-back">Put Back <span class="cap">Delete</span></button><button type="button" class="b-keep">Keep <span class="cap">Return</span></button></div></div></div><div class="b-blk" data-c="2" hidden><div><div class="b-dl b-minus">− Retry <mark>twice</mark>, then stop.</div><div class="b-dl b-plus">+ Retry <mark>five times</mark>, then stop.</div><div class="b-acts"><button type="button" class="b-back">Put Back <span class="cap">Delete</span></button><button type="button" class="b-keep">Keep <span class="cap">Return</span></button></div></div></div></div><div class="b-fin">All reviewed</div></div></div></div></div></article>
+      </div>
     </div>
   </section>
 
-  <section class="band">
-    <div class="shead wrap"><h2>Everything it does.</h2></div>
-    <div class="rows" id="rows"></div>
-    <svg class="bigpages" viewBox="380 60 680 800" aria-hidden="true"><use href="#plainPages" x="380" y="60" width="680" height="800"/></svg>
-    <div class="close wrap">
-      <span class="appicon" role="img" aria-label="Plain's icon: an agent's terminal behind a page with a cursor"></span>
-      <h2>Read your agents’ work in Plain.</h2>
-      <div class="ctas">
-        <a class="btn white" href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 17h12"/></svg>
-          Download for Mac
-        </a>
-        <a class="btn ghost" href="https://github.com/clementrog/plain">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m10 2.8 2.2 4.6 5 .6-3.7 3.4 1 5-4.5-2.5-4.5 2.5 1-5L2.8 8l5-.6z"/></svg>
-          Star on GitHub
-        </a>
-      </div>
-      <small>Free and <a href="https://github.com/clementrog/plain">open source</a>. For macOS 26 on Apple Silicon.</small>
+  <section class="pane features" aria-labelledby="features-title">
+    <h2 class="sr-only" id="features-title">Everything it does.</h2>
+    <div class="feature-grid">
+      <article><svg class="part__icon" viewBox="0 0 40 40" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="20" cy="22" r="14"/><path d="M20 22l6-6M20 8v3M9.5 12.5l2 2M30.5 12.5l-2 2"/></svg><h3>1.2 ms of work per key</h3><p>One window, a tab per file. An 80-character column.</p></article>
+      <article><svg class="part__icon" viewBox="0 0 40 40" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 8l-3 24M27 8l-3 24M8 15h25M7 25h25"/></svg><h3>Return carries lists on</h3><p>Pictures with captions. System Sans or Mono.</p></article>
+      <article><svg class="part__icon" viewBox="0 0 40 40" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 15v10M25 15v10M15 15h10M15 25h10M15 15a4 4 0 1 1-4-4 4 4 0 0 1 4 4zM25 15a4 4 0 1 0 4-4 4 4 0 0 0-4 4zM15 25a4 4 0 1 0-4 4 4 4 0 0 0 4-4zM25 25a4 4 0 1 1 4 4 4 4 0 0 1-4-4z"/></svg><h3><kbd>⌘K</kbd> for every command</h3><p>Contents with <code>/toc</code>. Go to Section <kbd>⇧⌘O</kbd>. Contents card <kbd>⌃⌘S</kbd>.</p></article>
+      <article><svg class="part__icon" viewBox="0 0 40 40" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 23a5 5 0 0 0 7 0l5-5a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M23 17a5 5 0 0 0-7 0l-5 5a5 5 0 0 0 7 7l1.5-1.5"/></svg><h3>Links like <code>plan.md:42</code></h3><p>Type <code>@</code> to link a doc. Moved files keep their tab. Rename a file from its tab.</p></article>
+      <article><svg class="part__icon" viewBox="0 0 40 40" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 6h13l7 7v21H11z"/><path d="M24 6v7h7M16 23l3 3 6-7"/></svg><h3>Saves byte for byte</h3><p>Opens YAML too.</p></article>
+      <article><svg class="part__icon" viewBox="0 0 40 40" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="9" width="28" height="22" rx="3"/><path d="M12 17l4 3-4 3M19 23h8"/></svg><h3><code>--changes</code> for agents</h3><p>Agents draw in Excalidraw. <code>--diagram</code> shows them the drawing. <code>--feedback</code> files a bug.</p></article>
+      <article><svg class="part__icon" viewBox="0 0 40 40" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 28h16a6 6 0 0 0 1-11.9A9 9 0 0 0 13.2 14 7 7 0 0 0 13 28z"/><path d="M8 8l24 24"/></svg><h3>Never goes online</h3><p>Saves on <kbd>⌘S</kbd>.</p></article>
+      <article><svg class="part__icon" viewBox="0 0 40 40" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 12l-8 8 8 8M25 12l8 8-8 8M22 9l-4 22"/></svg><h3>Open source, MIT License</h3><p>Made on a Mac, for the Mac.</p></article>
     </div>
-    <footer class="wrap">
-      <div class="fmain">
-        <div class="fbrand"><span class="nm"><span class="appicon" aria-hidden="true"></span>Plain</span><p>The light, fast Markdown editor for humans.</p></div>
-        <div class="fcol"><h5>Plain</h5><ul><li><a href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip">Download</a></li><li><a href="https://github.com/clementrog/plain/releases">Release notes</a></li><li><a href="#top">Try it</a></li></ul></div>
-        <div class="fcol"><h5>Help</h5><ul><li><a href="https://github.com/clementrog/plain/issues/new">Report a problem</a></li><li><a href="https://github.com/clementrog/plain/issues">Known issues</a></li></ul></div>
-        <div class="fcol"><h5>Elsewhere</h5><ul><li><a href="https://github.com/clementrog/plain">Source code</a></li><li><a href="https://github.com/clementrog/plain/blob/main/LICENSE">MIT License</a></li><li><a href="https://clementrog.com">Clément Rog</a></li></ul></div>
-      </div>
-      <div class="fbase"><span>© 2026 Clément Rog</span><span>Made on a Mac, for the Mac.</span></div>
-    </footer>
+  </section>
+
+  <section class="download-bar" aria-labelledby="close-title">
+    <img class="icon-tile" src="icon-512.png" alt="" width="72" height="72">
+    <div>
+      <h2 class="download-bar__headline" id="close-title">Read your agents’ work in Plain.</h2>
+      <p class="note-line">Free and <a href="https://github.com/clementrog/plain">open source</a>. For macOS 26 on Apple Silicon.</p>
+    </div>
+    <div class="pills">
+      <a class="pill pill--ghost" href="https://github.com/clementrog/plain">Star on GitHub</a>
+      <a class="pill" href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip"><span class="pill__glyph" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5v12M4.8 10.6 10 15.8l5.2-5.2"/></svg></span>Download for Mac</a>
+    </div>
   </section>
 </main>
+
+<footer class="footer-line">
+  <span class="footer-line__brand">Plain</span>
+  <span class="footer-line__rule" aria-hidden="true"></span>
+  <nav class="footer-line__links" aria-label="Footer">
+    <a href="https://github.com/clementrog/plain/releases">Release notes</a>
+    <a href="#try">Try it</a>
+    <a href="https://github.com/clementrog/plain/issues/new">Report a problem</a>
+    <a href="https://github.com/clementrog/plain/issues">Known issues</a>
+    <a href="https://github.com/clementrog/plain">Source code</a>
+    <a href="https://github.com/clementrog/plain/blob/main/LICENSE">MIT License</a>
+    <a href="https://clementrog.com">Clément Rog</a>
+    <span>© 2026</span>
+  </nav>
+</footer>
+
 
 <script>
 /* The cards. Each one plays a turn of real use, then rests: every state in between is one the app has, so nothing is ever wiped.
@@ -656,10 +800,14 @@ footer { padding-block: 0 34px; font-size: 14px; color: rgb(255 255 255 / .5); }
 (() => {
   const $ = (c, q) => c.querySelector(q), $$ = (c, q) => [...c.querySelectorAll(q)];
   const wait = ms => new Promise(r => setTimeout(r, ms));
+  // A card's run can be cancelled (out of view, tab hidden, reduced motion, Stop): its waits throw and its animations end, then it shows its finished frame.
+  const STOP = new Error('stop'), gen = new WeakMap();
+  const alive = (c, g) => (gen.get(c) || 0) === g;
+  const waiter = c => { const g = gen.get(c) || 0; return ms => new Promise((r, j) => setTimeout(() => alive(c, g) ? r() : j(STOP), ms)); };
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const PACE = [70, 95, 60, 85, 110, 65, 80];
-  const type = async (el, text, speed = 1) => { const k = el.closest('.card').classList; k.add('b-ty'); for (let i = el.textContent.length + 1; i <= text.length; i++) { el.textContent = text.slice(0, i); await wait((text[i - 1] === ' ' ? 120 : PACE[i % PACE.length]) * speed); } k.remove('b-ty'); };
-  const erase = async el => { while (el.textContent) { el.textContent = el.textContent.slice(0, -1); await wait(34); } };
+  const type = async (el, text, speed = 1) => { const c0 = el.closest('.card'), w = waiter(c0), k = c0.classList; k.add('b-ty'); for (let i = el.textContent.length + 1; i <= text.length; i++) { el.textContent = text.slice(0, i); await w((text[i - 1] === ' ' ? 120 : PACE[i % PACE.length]) * speed); } k.remove('b-ty'); };
+  const erase = async el => { const w = waiter(el.closest('.card')); while (el.textContent) { el.textContent = el.textContent.slice(0, -1); await w(34); } };
   const swap = rep => { $$(rep, ':scope > *').forEach(x => x.classList.toggle('b-on')); rep.classList.add('b-new'); rep.offsetWidth; setTimeout(() => rep.classList.remove('b-new'), 500); };
   const gauge = (c, k) => { $(c, '.b-num b').textContent = Math.round(83 * k); $(c, '.b-mv').style.transform = `translateX(${8.3 * k}%)`; $(c, '.b-red').style.clipPath = `inset(0 ${100 - 8.3 * k}% 0 0)`; };
   // Your notes on launch.md, and the Claude session that answers them. A step: what it runs, how long, what comes back, what lands in the file.
@@ -681,7 +829,7 @@ footer { padding-block: 0 34px; font-size: 14px; color: rgb(255 255 255 / .5); }
   past(document.querySelector('.b-ag .b-log'));
   // How a card waits out of view, so its first turn is the whole gesture.
   const ready = {
-    open: c => gauge(c, 0),
+    open: c => gauge(c, 1),
     slash: c => { $(c, '.b-tx').textContent = ''; $(c, '.b-ln').classList.remove('b-done'); },
     send: c => {
       closeNote(); $(c, '.b-log').textContent = ''; $$(c, '.b-x').forEach(x => { x.hidden = true; });
@@ -695,7 +843,7 @@ footer { padding-block: 0 34px; font-size: 14px; color: rgb(255 255 255 / .5); }
     const flash = el => { el.classList.add('b-new'); setTimeout(() => el.classList.remove('b-new'), 700); };
     await t.animate([{ opacity: 1, filter: 'blur(0px)' }, { opacity: 0, filter: 'blur(4px)' }], { duration: 150, easing: 'ease-out' }).finished;
     closeNote(); t.textContent = NOW[i]; t.classList.remove('b-note'); t.parentNode.classList.add('b-chgl'); flash(t); inn(t);
-    if (i === 1) for (const x of $$(c, '.b-x')) { await wait(110); x.hidden = false; flash($(x, '.b-mk')); inn(x); }
+    if (i === 1) for (const x of $$(c, '.b-x')) { await waiter(c)(110); x.hidden = false; flash($(x, '.b-mk')); inn(x); }
   };
   // Notes open on a click, or under the pointer.
   let pinned = null;
@@ -724,14 +872,15 @@ footer { padding-block: 0 34px; font-size: 14px; color: rgb(255 255 255 / .5); }
     $(c, '.b-kp').classList.remove('b-over'); choose(c, $(c, '.b-blk')); count(c);
   };
   let settling = false;
-  const settle = async (c, b, keep) => {
-    if (settling) return; settling = true;
+  const settle = async (...a) => { if (settling) return; try { await settle0(...a); } finally { settling = false; } };
+  const settle0 = async (c, b, keep) => {
+    settling = true;
     const l = $(c, '.b-rd [data-c="' + b.dataset.c + '"]'), nw = $(l, '.b-nw'), rest = pending(c).filter(x => x !== b), moving = !still.matches;
     l.classList.toggle('b-red2', !keep); if (moving) l.classList.add('b-sweep');
     if (!keep) { if (moving) await nw.animate([{ opacity: 1, filter: 'blur(0px)' }, { opacity: 0, filter: 'blur(4px)' }], { duration: 150, easing: 'ease-out' }).finished; nw.textContent = $(b, '.b-minus mark').textContent; if (moving) nw.animate([{ opacity: 0, filter: 'blur(4px)' }, { opacity: 1, filter: 'blur(0px)' }], { duration: 220, easing: 'ease-out' }); }
     l.classList.add('b-done'); b.classList.add('b-out', 'b-gone');
     if (rest[1] && rest[1].hidden) { rest[1].hidden = false; if (moving) rest[1].animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250, easing: 'ease-out' }); }
-    choose(c, rest[0]); count(c); await wait(moving ? 320 : 0);
+    choose(c, rest[0]); count(c); await waiter(c)(moving ? 320 : 0);
     b.hidden = true; l.classList.remove('b-sweep'); if (!rest.length) $(c, '.b-kp').classList.add('b-over');
     settling = false;
   };
@@ -747,58 +896,64 @@ footer { padding-block: 0 34px; font-size: 14px; color: rgb(255 255 255 / .5); }
   }));
   const turns = {
     async open(c) {
+      const w = waiter(c);
       // One glide, the number and the needle from the same clock.
       const t0 = performance.now(), D = 1500;
-      for (let t = 0; t < 1;) { t = Math.min(1, (await new Promise(requestAnimationFrame) - t0) / D); gauge(c, 1 - (1 - Math.max(0, t)) ** 4); }
+      const g0 = gen.get(c) || 0; for (let t = 0; t < 1;) { if (!alive(c, g0)) throw STOP; t = Math.min(1, (await new Promise(requestAnimationFrame) - t0) / D); gauge(c, 1 - (1 - Math.max(0, t)) ** 4); }
     },
     async mark(c) {
+      const w = waiter(c);
       const ls = $$(c, '[data-l]');
       for (let n = 0; n < 2; n++) {
         const i = (ls.findIndex(l => l.classList.contains('b-at')) + 1) % ls.length;
         ls.forEach(l => l.classList.remove('b-at', 'b-open')); ls[i].classList.add('b-at');
-        await wait(450); ls[i].classList.add('b-open'); await wait(1000);
+        await w(450); ls[i].classList.add('b-open'); await w(1000);
       }
     },
     async slash(c) {
+      const w = waiter(c);
       const ln = $(c, '.b-ln'), tx = $(c, '.b-tx');
-      tx.textContent = ''; ln.classList.remove('b-done'); await wait(500);
-      await type(tx, '/table'); await wait(380);
-      ln.classList.add('b-done'); await wait(2200);
+      tx.textContent = ''; ln.classList.remove('b-done'); await w(500);
+      await type(tx, '/table'); await w(380);
+      ln.classList.add('b-done'); await w(2200);
     },
     async type(c) {
+      const w = waiter(c);
       const me = $(c, '.b-me'), next = me.textContent === '30 seconds' ? '2 minutes' : '30 seconds';
-      await erase(me); await wait(180);
-      setTimeout(() => swap($(c, '.b-rep')), 420);
-      await type(me, next); await wait(300);
+      await erase(me); await w(180);
+      { const g0 = gen.get(c) || 0; setTimeout(() => alive(c, g0) && swap($(c, '.b-rep')), 420); }
+      await type(me, next); await w(300);
     },
     async keep(c) {
+      const w = waiter(c);
       // Mostly keeps, one put back, then the agent writes again.
       const left = pending(c);
-      if (!left.length) { await wait(1300); seed(c, true); await wait(500); return; }
+      if (!left.length) { await w(1300); seed(c, true); await w(500); return; }
       const btn = $(left[0], left.length === 2 ? '.b-back' : '.b-keep');
-      btn.classList.add('b-dn'); await wait(140); btn.classList.remove('b-dn');
-      await settle(c, left[0], left.length !== 2); await wait(500);
+      btn.classList.add('b-dn'); await w(140); btn.classList.remove('b-dn');
+      await settle(c, left[0], left.length !== 2); await w(500);
     },
     async send(c) {
+      const w = waiter(c);
       const doc = $(c, '.b-doc'), box = $(c, '.b-in'), tg = $$(c, '.b-tg'), pop = $(c, '.b-pop'), tx = $(pop, '.b-tx'), keys = $(c, '.b-keys'), ag = $(c, '.b-ag'), log = $(c, '.b-log'), bub = $(c, '.b-bub'), ptr = $(c, '.b-ptr');
       const put = (x, y) => { ptr.style.transform = `translate(${x}px, ${y}px)`; return [x, y]; };
       const go = (from, to, ms, easing) => ptr.animate([{ transform: `translate(${from[0]}px, ${from[1]}px)` }, { transform: `translate(${to[0]}px, ${to[1]}px)` }], { duration: ms, easing }).finished.then(() => put(...to));
       const swing = 'cubic-bezier(.77, 0, .175, 1)';
-      ready.send(c); await wait(500);
+      ready.send(c); await w(500);
       let at = null;
       for (let i = 0; i < 2; i++) {
         const t = tg[i], o = box.getBoundingClientRect(), b = t.getBoundingClientRect(), L = b.left - o.left, T = b.top - o.top, mid = T + b.height * .55;
-        if (at) await go(at, [L, mid], 420, swing); else { put(L, mid); ptr.classList.add('b-up'); await wait(320); }
+        if (at) await go(at, [L, mid], 420, swing); else { put(L, mid); ptr.classList.add('b-up'); await w(320); }
         t.classList.add('b-sel'); at = await go([L, mid], [L + b.width, mid], 420, 'cubic-bezier(.45, 0, .4, 1)');
-        bub.style.left = L + b.width / 2 + 'px'; bub.style.top = T - 7 + 'px'; bub.classList.add('b-up'); await wait(220);
-        at = await go(at, [L + b.width / 2 + 8, T - 22], 300, swing); await wait(70);
-        bub.classList.add('b-dn'); await wait(120); bub.classList.remove('b-up', 'b-dn');
-        tx.textContent = ''; pop.style.left = Math.max(10, Math.min(L + 14, box.clientWidth - pop.offsetWidth - 10)) + 'px'; pop.style.top = T + b.height + 9 + 'px'; pop.style.setProperty('--ax', Math.min(b.width / 2, 110) + 'px'); pop.classList.add('b-up'); await wait(220);
-        ptr.classList.remove('b-up'); await type(tx, NOTES[i], .55); ptr.classList.add('b-up'); await wait(280);
-        pop.classList.remove('b-up'); t.classList.remove('b-sel'); t.classList.add('b-note'); await wait(380);
+        bub.style.left = L + b.width / 2 + 'px'; bub.style.top = T - 7 + 'px'; bub.classList.add('b-up'); await w(220);
+        at = await go(at, [L + b.width / 2 + 8, T - 22], 300, swing); await w(70);
+        bub.classList.add('b-dn'); await w(120); bub.classList.remove('b-up', 'b-dn');
+        tx.textContent = ''; pop.style.left = Math.max(10, Math.min(L + 14, box.clientWidth - pop.offsetWidth - 10)) + 'px'; pop.style.top = T + b.height + 9 + 'px'; pop.style.setProperty('--ax', Math.min(b.width / 2, 110) + 'px'); pop.classList.add('b-up'); await w(220);
+        ptr.classList.remove('b-up'); await type(tx, NOTES[i], .55); ptr.classList.add('b-up'); await w(280);
+        pop.classList.remove('b-up'); t.classList.remove('b-sel'); t.classList.add('b-note'); await w(380);
       }
-      ptr.classList.remove('b-up'); await wait(250);
-      keys.classList.add('b-dn'); await wait(150); keys.classList.remove('b-dn');
+      ptr.classList.remove('b-up'); await w(250);
+      keys.classList.add('b-dn'); await w(150); keys.classList.remove('b-dn');
       const lines = $$(c, '.b-in > h4, .b-in > h5, .b-in > p:not([hidden])'), step = 340 / (lines.length - 1);
       lines.forEach((l, i) => {
         l.animate([{ transform: 'none' }, { transform: 'translateY(-4px)', offset: .35 }, { transform: 'none' }], { duration: 480, delay: i * step, easing: 'cubic-bezier(.3, 0, .2, 1)' });
@@ -810,35 +965,36 @@ footer { padding-block: 0 34px; font-size: 14px; color: rgb(255 255 255 / .5); }
       const spin = document.createElement('div'), t0 = performance.now(); let verb = 'Reading', g = 0;
       spin.className = 'b-spin'; log.append(spin);
       const tick = () => { spin.dataset.g = '·✢✳✶✻✽✻✶✳✢'[g++ % 10]; spin.innerHTML = verb + '… <em>(' + Math.max(1, Math.round((performance.now() - t0) / 1000)) + 's)</em>'; };
-      tick(); const clock = setInterval(tick, 120);
-      await wait(440); ag.classList.remove('b-down'); doc.classList.add('b-work'); tg.forEach(t => t.parentNode.classList.add('b-had')); await wait(900);
+      tick(); const clock = setInterval(tick, 120); c._stop = () => { clearInterval(clock); spin.remove(); };
+      await w(440); ag.classList.remove('b-down'); doc.classList.add('b-work'); tg.forEach(t => t.parentNode.classList.add('b-had')); await w(900);
       for (const [tool, arg, ms, out, v, edit] of SESSION) {
-        verb = v; const d = line(log, 'b-st b-run', '<b>' + tool + '</b>(' + esc(arg) + ')'); await wait(ms);
+        verb = v; const d = line(log, 'b-st b-run', '<b>' + tool + '</b>(' + esc(arg) + ')'); await w(ms);
         d.classList.remove('b-run'); d.classList.add('b-ok2'); d.innerHTML += '<i>' + out + '</i>'; log.scrollTop = log.scrollHeight;
         if (edit !== undefined) await land(c, tg[edit], edit);
-        await wait(260 + Math.random() * 260);
+        await w(260 + Math.random() * 260);
       }
-      verb = 'Thinking'; await wait(500);
+      verb = 'Thinking'; await w(500);
       const say = line(log, 'b-st b-say', ''), words = SAY.split(' ');
-      for (let i = 0; i < words.length; i += 1 + (i % 3 === 0)) { say.textContent = words.slice(0, i + 2).join(' '); log.scrollTop = log.scrollHeight; await wait(60 + (i * 37) % 70); }
+      for (let i = 0; i < words.length; i += 1 + (i % 3 === 0)) { say.textContent = words.slice(0, i + 2).join(' '); log.scrollTop = log.scrollHeight; await w(60 + (i * 37) % 70); }
       say.textContent = SAY; clearInterval(clock); spin.remove();
-      doc.classList.remove('b-sent', 'b-work'); await wait(600);
+      doc.classList.remove('b-sent', 'b-work'); await w(600);
     },
     async commit(c) {
+      const w = waiter(c);
       const pair = $(c, '.b-edpair'), log = $(c, '.b-log'), msg = $(c, '.b-msg'), said = msg.textContent, MSGS = ['Plan offline mode', 'Cache 30 days of notes', 'Retry, then stop'];
       const put = (cls, html) => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; log.append(d); while (log.children.length > 5) log.firstChild.remove(); return d; };
       const n = turns.n = (turns.n || 0) + 1;
-      pair.classList.add('b-shut'); await wait(200);
-      log.lastElementChild.remove(); put('b-o', '[main ' + ['4f2a1c9', 'b07e53d', '91ac6f2'][(n - 1) % 3] + '] ' + said); const cmd = put('', '<span class="b-p">~/notes $</span> <span></span>'); await wait(650);
-      await type(cmd.lastElementChild, 'git commit'); await wait(220);
-      put('b-h', 'hint: Waiting for your editor to close the file...'); msg.textContent = ''; await wait(120);
-      pair.classList.remove('b-shut'); await wait(520);
+      pair.classList.add('b-shut'); await w(200);
+      log.lastElementChild.remove(); put('b-o', '[main ' + ['4f2a1c9', 'b07e53d', '91ac6f2'][(n - 1) % 3] + '] ' + said); const cmd = put('', '<span class="b-p">~/notes $</span> <span></span>'); await w(650);
+      await type(cmd.lastElementChild, 'git commit'); await w(220);
+      put('b-h', 'hint: Waiting for your editor to close the file...'); msg.textContent = ''; await w(120);
+      pair.classList.remove('b-shut'); await w(520);
       await type(msg, MSGS[n % 3]);
     }
   };
   // A row plays one card at a time, only while it is in view. The 83 ms plays once a visit.
   const cards = [...document.querySelectorAll('[data-scene]')], seen = new Set(), plays = new Map(), busy = new Set(), REST = 700, ROUNDS = 8, LIMIT = { open: 1, send: 1 };
-  const row = c => cards.filter(x => x.offsetTop === c.offsetTop);
+  const row = c => [c];
   const run = async mates => {
     if (mates.some(c => busy.has(c))) return;
     mates.forEach(c => busy.add(c));
@@ -849,43 +1005,65 @@ footer { padding-block: 0 34px; font-size: 14px; color: rgb(255 255 255 / .5); }
       for (let k = 1; k <= mates.length && i < 0; k++) { const c = mates[(last + k) % mates.length]; if (seen.has(c) && !('mine' in c.dataset) && (plays.get(c) || 0) < (LIMIT[c.dataset.scene] || ROUNDS)) i = (last + k) % mates.length; }
       if (i < 0) break;
       last = i; const c = mates[i]; plays.set(c, (plays.get(c) || 0) + 1);
-      c.dataset.on = ''; await turns[c.dataset.scene](c); delete c.dataset.on;
+      c.dataset.on = ''; try { await turns[c.dataset.scene](c); } catch (e) { delete c.dataset.on; break; } delete c.dataset.on;
     }
     mates.forEach(c => busy.delete(c));
   };
-  $(document, '[data-scene="send"] .b-keys').addEventListener('click', () => { const c = cards.find(x => x.dataset.scene === 'send'); if (!still.matches && !('on' in c.dataset)) { plays.delete(c); seen.add(c); run(row(c)); } });
+  const replay = $(document, '.send .replay');
+  const finish = {
+    open: c => gauge(c, 1),
+    slash: c => { $(c, '.b-tx').textContent = '/table'; $(c, '.b-ln').classList.add('b-done'); },
+    type: c => { $(c, '.b-me').textContent = '30 seconds'; $$(c, '.b-rep > *').forEach((x, i) => x.classList.toggle('b-on', i === 0)); },
+    commit: c => { $(c, '.b-edpair').classList.remove('b-shut'); const m = $(c, '.b-msg'); if (!m.textContent) m.textContent = 'Plan offline mode'; },
+    keep: c => { delete c.dataset.mine; seed(c); },
+    send: c => {
+      closeNote(); past($(c, '.b-log'));
+      $$(c, '.b-tg').forEach((t, i) => { t.textContent = NOW[i]; t.classList.remove('b-note', 'b-sel', 'b-new'); t.parentNode.classList.remove('b-had'); t.parentNode.classList.add('b-chgl'); });
+      $$(c, '.b-x').forEach(x => { x.hidden = false; });
+      $(c, '.b-doc').classList.remove('b-sent', 'b-work'); $(c, '.b-ag').classList.add('b-down');
+      $$(c, '.b-ptr, .b-bub, .b-pop, .b-keys').forEach(x => x.classList.remove('b-up', 'b-dn'));
+      replay.textContent = 'Replay demo';
+    }
+  };
+  const cancel = c => {
+    gen.set(c, (gen.get(c) || 0) + 1);
+    c.getAnimations({ subtree: true }).forEach(a => { if (!(a instanceof CSSAnimation) && !(a instanceof CSSTransition)) a.cancel(); });
+    if (c._stop) { c._stop(); c._stop = null; }
+    c.classList.remove('b-ty'); delete c.dataset.on; plays.delete(c);
+    finish[c.dataset.scene](c);
+  };
+  const cancelAll = () => cards.forEach(c => { if ('on' in c.dataset) cancel(c); });
+  // Send to Agent plays only from its button, which also stops it.
+  const sendCard = cards.find(x => x.dataset.scene === 'send');
+  replay.addEventListener('click', async () => {
+    if ('on' in sendCard.dataset) { cancel(sendCard); return; }
+    if (still.matches) return;
+    sendCard.dataset.on = ''; replay.textContent = 'Stop demo';
+    try { await turns.send(sendCard); } catch (e) { return; }
+    if (sendCard._stop) { sendCard._stop(); sendCard._stop = null; }
+    delete sendCard.dataset.on; finish.send(sendCard);
+  });
   const wake = () => seen.forEach(c => run(row(c)));
+  // A card on a closed accordion stage counts as out of view.
+  const inView = new Map(), shut = c => !!c.closest('[inert]');
+  const look = c => {
+    const shown = inView.get(c) && !shut(c);
+    if (c === sendCard) { if (!shown && 'on' in c.dataset) cancel(c); return; }
+    if (shown) { seen.add(c); return; }
+    seen.delete(c);
+    if ('on' in c.dataset) cancel(c); else { plays.delete(c); if (c.dataset.scene === 'keep') finish.keep(c); }
+  };
   const io = new IntersectionObserver(es => {
-    es.forEach(e => {
-      const c = e.target;
-      if (e.intersectionRatio >= .75) seen.add(c); else seen.delete(c);
-      if (!e.isIntersecting && !still.matches && !('on' in c.dataset)) { plays.delete(c); ready[c.dataset.scene] && ready[c.dataset.scene](c); }
-    });
+    es.forEach(e => { inView.set(e.target, e.intersectionRatio >= .75); look(e.target); });
     wake();
   }, { threshold: [0, .75] });
+  document.querySelectorAll('.loop button[aria-controls]').forEach(b => b.addEventListener('click', () => setTimeout(() => { cards.forEach(look); wake(); })));
   cards.forEach(c => io.observe(c));
-  document.addEventListener('visibilitychange', wake);
-  still.addEventListener('change', () => { if (still.matches) gauge(cards[0], 1); wake(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancelAll(); wake(); });
+  still.addEventListener('change', () => { if (still.matches) { cancelAll(); gauge(cards.find(x => x.dataset.scene === 'open'), 1); } wake(); });
 })();
 </script>
 <script>
-/* Feature rows: four rows that scroll, each written once and doubled for the loop. */
-(() => {
-  const ROWS = [
-    ['Hides the Markdown markers', 'Shows them under the caret', 'Saves byte for byte', 'Saves on <kbd>⌘S</kbd>', 'One window, a tab per file', 'Never goes online', '1.2 ms of work per key', 'Open source, MIT License', 'An 80-character column'],
-    ['<kbd>⌘K</kbd> for every command', 'Type <code>/</code> for blocks', 'Tables with <code>/table</code>', 'Contents with <code>/toc</code>', 'Go to Section <kbd>⇧⌘O</kbd>', 'Contents card <kbd>⌃⌘S</kbd>', 'Pictures with captions', 'Return carries lists on'],
-    ['Review Edits <kbd>⌥⌘R</kbd>', 'Keep or Put Back each change', 'Notes with <kbd>⌥⌘M</kbd>', 'Send to Agent <kbd>⇧⌘D</kbd>', 'Your edits merge with the agent’s', '<code>--changes</code> for agents', 'Agents draw in Excalidraw', '<code>--diagram</code> shows them the drawing', '<code>--feedback</code> files a bug'],
-    ['Links like <code>plan.md:42</code>', 'Type <code>@</code> to link a doc', 'Moved files keep their tab', 'Rename a file from its tab', 'System Sans or Mono', 'Opens YAML too', 'git’s editor with <code>--wait</code>', '<kbd>Ctrl-G</kbd> in Claude Code and Codex']
-  ];
-  document.getElementById('rows').innerHTML = ROWS.map(r => '<div class="mrow">' + r.map(t => '<span class="feat">' + t + '</span>').join('') + r.map(t => '<span class="feat" aria-hidden="true">' + t + '</span>').join('') + '</div>').join('');
-  // The window starts just under the line below the buttons, so the graphite fills the first screen behind it.
-  const hero = document.getElementById('hero'), btn = document.querySelector('.intro small');
-  const lift = () => hero.style.setProperty('--ib', (btn.getBoundingClientRect().bottom - hero.getBoundingClientRect().top) + 'px');
-  const live = document.querySelector('.live');
-  const apply = () => { lift(); live.style.setProperty('--ib', hero.style.getPropertyValue('--ib')); };
-  apply(); addEventListener('resize', apply); if (document.fonts) document.fonts.ready.then(apply);
-})();
-
 /* The live editor */
 (() => {
 'use strict';
@@ -1145,6 +1323,11 @@ function placePop(el, rect, under = 4) {
 }
 function scrollToLine(l) {
   const ln = ed.children[l]; if (!ln) return;
+  // The editor scrolls inside its window: bring the line into it first, then into the page.
+  if (ed.scrollHeight > ed.clientHeight + 1) {
+    const er = ed.getBoundingClientRect(), lr = ln.getBoundingClientRect();
+    if (lr.top < er.top + 24 || lr.bottom > er.bottom - 24) ed.scrollTop += lr.top - er.top - ed.clientHeight / 2 + lr.height / 2;
+  }
   const r = ln.getBoundingClientRect();
   if (r.top < 90 || r.bottom > innerHeight - 140) scrollBy({ top: r.top - innerHeight / 2 + r.height / 2, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
@@ -1785,7 +1968,7 @@ $('#rvList').addEventListener('click', e => {
 });
 $('#rv').addEventListener('keydown', e => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); selectBlock(focusBlock + (e.key === 'ArrowDown' ? 1 : -1)); }
-  else if (e.key === 'Enter') { e.preventDefault(); actBlock(focusBlock, 'keep'); }
+  else if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); actBlock(focusBlock, 'keep'); }
   else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); actBlock(focusBlock, 'back'); }
   else if (e.key === 'Escape') { e.preventDefault(); closePanel(); ed.focus({ preventScroll: true }); }
   else if ((e.metaKey || e.ctrlKey) && e.altKey && e.code === 'KeyY') { e.preventDefault(); keepAll(); }
@@ -1865,7 +2048,7 @@ function askNote() {
   pop.style.left = Math.max(12, Math.min(rect.left - wr.left, wr.width - w - 12)) + 'px';
   pop.style.top = (rect.bottom - wr.top + 10) + 'px';
   noteIn.value = ''; noteIn.focus({ preventScroll: true });
-  pop.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  pop.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 function closeNote(add) {
   const v = noteIn.value.trim().replace(/--+/g, '–');
@@ -1912,9 +2095,22 @@ document.querySelectorAll('.chip').forEach(b => {
 });
 
 load(); render();
+// The note on the toolbar line opens beside it once the window has arrived, on the wide layout only.
+ed.addEventListener('scroll', () => { if (notePinned) hideNote(true); }, { passive: true });
+setTimeout(() => {
+  const n0 = ed.querySelector('.nicon');
+  if (n0 && matchMedia('(width >= 82.5rem)').matches && document.activeElement !== ed) showNote(n0, true);
+}, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1050);
 })();
 </script>
 
-<!-- Cloudflare Web Analytics -->
-<script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "381fc0818ffc48ccb177eba26c96ea0e"}'></script>
+<!-- Cloudflare Web Analytics, on plainmac.com only -->
+<script>
+if (/(^|\.)plainmac\.com$/.test(location.hostname)) {
+  const s = document.createElement('script');
+  s.type = 'module'; s.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+  s.setAttribute('data-cf-beacon', '{"token": "381fc0818ffc48ccb177eba26c96ea0e"}');
+  document.body.append(s);
+}
+</script>
 <!-- End Cloudflare Web Analytics -->
