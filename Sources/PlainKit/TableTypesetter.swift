@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 /// Lays out a row of a wrapped table (`TableLayout.WrappedRow`) one piece at a time, each in its
@@ -146,3 +147,139 @@ final class TableTypesetter: NSATSTypesetter {
         return max(NSMaxRange(whole), NSMaxRange(separator))
     }
 }
+
+#endif
+
+#if canImport(UIKit)
+import UIKit
+
+/// The UIKit fallback uses small cell layouts for shaping, then gives their geometry to the
+/// document's layout manager. Source offsets stay in one storage, including pipes and line ends.
+final class PhoneTableLayout {
+    private weak var layout: EditorLayoutManager?
+    private var arranging = false
+    private var lastKey = ""
+    private struct Line {
+        let row: Int
+        let column: Int
+        let range: NSRange
+        let rect: CGRect
+        let stops: [(offset: Int, x: CGFloat)]
+    }
+    private var lines: [Line] = []
+    private(set) var documentBottom: CGFloat = 0
+    func invalidate() { lastKey = "" }
+    func reset() { lastKey="";lines=[];documentBottom=0 }
+
+    func vertical(from offset: Int, down: Bool, count: Int) -> Int? {
+        arrange()
+        guard var current=lines.firstIndex(where: { NSLocationInRange(offset,$0.range) }) else { return nil }
+        let x=lines[current].stops.min(by: { abs($0.offset-offset) < abs($1.offset-offset) })?.x ?? lines[current].rect.minX
+        var result=offset
+        for _ in 0..<count {
+            let line=lines[current]
+            let candidates=lines.indices.filter { lines[$0].column == line.column && (down ? lines[$0].rect.minY > line.rect.minY+1 : lines[$0].rect.minY < line.rect.minY-1) }
+            guard let next=candidates.min(by: { abs(lines[$0].rect.minY-line.rect.minY) < abs(lines[$1].rect.minY-line.rect.minY) }) else { return nil }
+            current=next
+            result=lines[next].stops.min(by: { abs($0.x-x) < abs($1.x-x) })?.offset ?? lines[next].range.location
+        }
+        return result
+    }
+    init(layout: EditorLayoutManager) { self.layout = layout }
+
+    func arrange() {
+        guard !arranging, let layout, let storage=layout.textStorage,
+              let content=storage.delegate as? TextContent,
+              content.isStyled || content.view?.hasMarkedText() == true,
+              let container=layout.textContainers.first else { return }
+        guard content.hasWrappedRows else { reset();return }
+        let reveal=(layout.delegate as? Typesetting)?.revealed
+        let key="\(content.generation):\(content.isStyled):\(container.size.width):\(String(describing:reveal))"
+        guard key != lastKey else { return }
+        arranging=true
+        defer { arranging=false }
+        lastKey=key
+        struct Fragment { let glyphs: NSRange; let chars: NSRange; var rect: CGRect; var used: CGRect }
+        // A partial native relayout must not mix fresh fragments with geometry we moved last time.
+        documentBottom=0
+        layout.invalidateLayout(forCharacterRange:NSRange(location:0,length:storage.length),actualCharacterRange:nil)
+        layout.ensureLayout(for:container)
+        var original: [Fragment]=[]
+        layout.enumerateLineFragments(forGlyphRange:NSRange(location:0,length:layout.numberOfGlyphs)) { rect,used,_,glyphs,_ in
+            original.append(Fragment(glyphs:glyphs,chars:layout.characterRange(forGlyphRange:glyphs,actualGlyphRange:nil),rect:rect,used:used))
+        }
+        lines=[]; documentBottom=0
+        var seen=Set<Int>(), shift:CGFloat=0
+        let text=storage.string as NSString
+        for fragment in original {
+            let line=text.lineRange(for:NSRange(location:min(fragment.chars.location,max(0,text.length-1)),length:0))
+            guard let row=content.wrappedRow(at:line.location) else {
+                if shift != 0 {
+                    layout.setLineFragmentRect(fragment.rect.offsetBy(dx:0,dy:shift),forGlyphRange:fragment.glyphs,usedRect:fragment.used.offsetBy(dx:0,dy:shift))
+                }
+                documentBottom=max(documentBottom,fragment.rect.maxY+shift)
+                continue
+            }
+            guard seen.insert(row.line.location).inserted else { continue }
+            let rowFragments=original.filter { NSIntersectionRange($0.chars,row.line).length > 0 }
+            guard let top=rowFragments.map(\.rect.minY).min(),let oldBottom=rowFragments.map(\.rect.maxY).max() else { continue }
+            let y=top+shift
+            var bottom=y
+            let padding=row.rule ? 0 : Theme.tableRowPadding
+            for (column,cell) in row.cells.enumerated() {
+                guard cell.range.length > 0 else { continue }
+                let piece=NSMutableAttributedString(attributedString:storage.attributedSubstring(from:cell.range))
+                piece.removeAttribute(.kern,range:NSRange(location:0,length:piece.length))
+                let paragraph=Theme.paragraph(headIndent:cell.wrapInset).mutableCopy() as! NSMutableParagraphStyle
+                paragraph.minimumLineHeight=20;paragraph.maximumLineHeight=20
+                piece.addAttribute(.paragraphStyle,value:paragraph,range:NSRange(location:0,length:piece.length))
+                let backing=NSTextStorage(attributedString:piece), cellLayout=NSLayoutManager(), cellContainer=NSTextContainer(size:CGSize(width:max(1,cell.width),height:CGFloat.greatestFiniteMagnitude)), delegate=Typesetting()
+                if reveal.map({ NSIntersectionRange($0,row.line).length > 0 }) == true { delegate.revealed=NSRange(location:0,length:piece.length) }
+                delegate.layingOutCells=true
+                cellContainer.lineFragmentPadding=0
+                cellLayout.delegate=delegate;cellLayout.addTextContainer(cellContainer);backing.addLayoutManager(cellLayout)
+                cellLayout.ensureLayout(for:cellContainer)
+                let cellX=cell.left+container.lineFragmentPadding
+                cellLayout.enumerateLineFragments(forGlyphRange:NSRange(location:0,length:cellLayout.numberOfGlyphs)) { rect,used,_,glyphs,_ in
+                    let chars=cellLayout.characterRange(forGlyphRange:glyphs,actualGlyphRange:nil)
+                    let source=NSRange(location:cell.range.location+chars.location,length:chars.length)
+                    let master=layout.glyphRange(forCharacterRange:source,actualCharacterRange:nil)
+                    guard master.length > 0 else { return }
+                    let height=row.rule ? Shapes.ruleHeight : rect.height
+                    let box=CGRect(x:cellX,y:y+padding+rect.minY,width:cell.width,height:height)
+                    let ink=CGRect(x:cellX+used.minX,y:y+padding+used.minY,width:used.width,height:height)
+                    layout.setTextContainer(container,forGlyphRange:master)
+                    layout.setLineFragmentRect(box,forGlyphRange:master,usedRect:ink)
+                    for local in glyphs.location..<NSMaxRange(glyphs) {
+                        let character=cell.range.location+cellLayout.characterIndexForGlyph(at:local)
+                        let target=layout.glyphIndexForCharacter(at:character)
+                        layout.setLocation(cellLayout.location(forGlyphAt:local),forStartOfGlyphRange:NSRange(location:target,length:1))
+                    }
+                    if cell.content && !row.rule {
+                        var stops: [(offset: Int, x: CGFloat)] = []
+                        var at=chars.location
+                        let string=piece.string as NSString
+                        while at < NSMaxRange(chars) {
+                            let glyph=cellLayout.glyphIndexForCharacter(at:at)
+                            stops.append((cell.range.location+at,cellX+cellLayout.location(forGlyphAt:glyph).x))
+                            at=NSMaxRange(string.rangeOfComposedCharacterSequence(at:at))
+                        }
+                        self.lines.append(Line(row:row.line.location,column:column,range:source,rect:box,stops:stops))
+                    }
+                    bottom=max(bottom,box.maxY)
+                }
+            }
+            bottom += (layout.delegate as? Typesetting)?.phoneConflictRoom?(row.line,container.size.width-2*container.lineFragmentPadding) ?? 0
+            bottom += padding
+            documentBottom=max(documentBottom,bottom)
+            let last=layout.glyphRange(forCharacterRange:NSRange(location:NSMaxRange(row.line)-1,length:1),actualCharacterRange:nil)
+            if last.length > 0 {
+                let rect=layout.lineFragmentRect(forGlyphAt:last.location,effectiveRange:nil)
+                let used=layout.lineFragmentUsedRect(forGlyphAt:last.location,effectiveRange:nil)
+                layout.setLineFragmentRect(CGRect(x:rect.minX,y:rect.minY,width:rect.width,height:max(rect.height,bottom-rect.minY)),forGlyphRange:last,usedRect:used)
+            }
+            shift += bottom-y-(oldBottom-top)
+        }
+    }
+}
+#endif

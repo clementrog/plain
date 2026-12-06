@@ -1,4 +1,7 @@
+import Foundation
+#if os(macOS)
 import AppKit
+#endif
 
 /// Lines where the user's edits and another version of the text (a write on disk) touch, which the
 /// host could not merge. The user's lines stay in the text, with an amber bar left of them and the
@@ -23,6 +26,7 @@ public struct Conflict: Equatable, Sendable {
     }
 }
 
+#if os(macOS)
 /// The open conflicts of one view: kept in step with the text, drawn, clicked, decided.
 package final class ConflictBoxes {
     private weak var view: EditorTextView?
@@ -925,3 +929,5 @@ extension PlainEditorView {
         textView.conflictBoxes?.go(forward: false) ?? NSSound.beep()
     }
 }
+
+#endif

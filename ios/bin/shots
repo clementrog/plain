@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p build
+fixture="$(pwd)/build/fixture-shots-$$"
+mkdir -p "$fixture"
+bin/fixture "$fixture" >build/fixture-shots.log 2>&1 &
+fixture_pid=$!
+trap 'kill "$fixture_pid" 2>/dev/null || true; rm -rf "$fixture"' EXIT INT TERM
+attempt=0
+while [ ! -f "$fixture/ready" ]; do
+  kill -0 "$fixture_pid" 2>/dev/null || { cat build/fixture-shots.log; exit 1; }
+  attempt=$((attempt+1)); [ "$attempt" -lt 60 ] || { echo 'fixture timed out'; exit 1; }
+  sleep 1
+done
+xcodegen generate --quiet
+result="build/shots-$$.xcresult"
+TEST_RUNNER_PLAIN_FIXTURE_PATH="$fixture/plan.md" xcodebuild -project Plain.xcodeproj -scheme PlainShots -destination "${PLAIN_SIMULATOR:-platform=iOS Simulator,name=Plain iphone-core,OS=latest}" -derivedDataPath build/ShotsDerivedData -parallel-testing-enabled NO -resultBundlePath "$result" -only-testing:PlainPhoneUITests/PhoneJourneys/testScreenshots test >build/shots.log 2>&1 || { tail -60 build/shots.log; exit 1; }
+crew=$(git rev-parse --path-format=absolute --git-common-dir)
+output="$crew/crew/iphone-notes/shots"
+exported="$(pwd)/build/shots-export-$$"
+mkdir -p "$exported" "$output"
+xcrun xcresulttool export attachments --path "$result" --output-path "$exported"
+python3 - "$exported" "$output" <<'PYSHOTS'
+import json,shutil,sys
+from pathlib import Path
+source,target=map(Path,sys.argv[1:])
+for test in json.loads((source/'manifest.json').read_text()):
+    for item in test['attachments']:
+        name=item['suggestedHumanReadableName'].split('_')[0]
+        if name in ['recents','reading','dark','editing','editing-dark','contents','unsaved','offline','scrolled','note','note-dark','note-sheet','note-sheet-dark']:
+            shutil.copy2(source/item['exportedFileName'],target/(name+'.png'))
+shutil.copy2(source/'manifest.json',target/'manifest.json')
+PYSHOTS
+echo "screenshots: $output"
+rg 'Executed |TEST SUCCEEDED' build/shots.log | tail -3

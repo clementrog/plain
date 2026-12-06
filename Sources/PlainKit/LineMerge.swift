@@ -1,5 +1,4 @@
 import Foundation
-import PlainKit
 
 /// Three versions of one text merged, as `diff3 -m` does: the version both started from, the
 /// user's, and the one written on disk. Line by line first. Where a change of one side touches a
@@ -10,8 +9,8 @@ import PlainKit
 ///
 /// Lines are compared unit by unit (UTF-16), each with its line end: a line whose end changed
 /// changed. Pure and safe off the main thread.
-enum LineMerge {
-    typealias Edit = (range: NSRange, text: String)
+public enum LineMerge {
+    public typealias Edit = (range: NSRange, text: String)
 
     /// Above this many words on one side, lines both changed are not merged word by word: the
     /// word diff stays quick.
@@ -22,26 +21,29 @@ enum LineMerge {
     /// theirs to add. nil when a change of theirs touches one of the user's: nothing is merged.
     /// `baseline` is what the tab's change marks will be against once merged (the user's text
     /// when nil), `yaml` whether the text is YAML, as the marks read it.
-    static func edits(base: String, mine: String, theirs: String, baseline: String? = nil, yaml: Bool = false) -> [Edit]? {
+    package static func edits(base: String, mine: String, theirs: String, baseline: String? = nil, yaml: Bool = false) -> [Edit]? {
         let found = result(base: base, mine: mine, theirs: theirs, baseline: baseline, yaml: yaml)
         return found.conflicts.isEmpty ? found.edits : nil
     }
 
     /// Lines where a change of theirs touches one of the user's, word by word too: the user's
     /// lines stay, theirs are kept aside.
-    struct Conflict: Equatable {
+    public struct Conflict: Equatable {
+        package init(range: NSRange, theirs: String, theirLines: Range<Int>, base: String) {
+            self.range=range;self.theirs=theirs;self.theirLines=theirLines;self.base=base
+        }
         /// The user's lines, in the merged text (the user's with the edits made).
-        var range: NSRange
+        public var range: NSRange
         /// Their lines there, and where they are in their text, counted in lines.
-        var theirs: String
-        var theirLines: Range<Int>
+        public var theirs: String
+        public var theirLines: Range<Int>
         /// The base's lines there.
-        var base: String
+        public var base: String
     }
 
     /// Everything that can be merged, merged; the rest left as the user's lines, with theirs kept
     /// aside as conflicts. `edits` as above, never touching a conflict's lines.
-    static func result(base: String, mine: String, theirs: String, baseline: String? = nil, yaml: Bool = false)
+    public static func result(base: String, mine: String, theirs: String, baseline: String? = nil, yaml: Bool = false)
         -> (edits: [Edit], conflicts: [Conflict]) {
         // Try a word-by-word merge first. If the marks would attribute the user's words to the disk
         // write, merge by line and leave the overlapping lines as conflicts.
@@ -106,7 +108,7 @@ enum LineMerge {
             edits.reduce(position) { NSMaxRange($1.range) <= position ? $0 + ($1.text as NSString).length - $1.range.length : $0 }
         }
         let placed = his.map { moved($0.lowerBound)..<moved($0.upperBound) }
-        let marked = ChangeMarks.diff(from: Array(baseline.utf16), to: Array((text as String).utf16), yaml: yaml).blocks.flatMap(\.added)
+        let marked = MergeDiff.diff(from: Array(baseline.utf16), to: Array((text as String).utf16), yaml: yaml).blocks.flatMap(\.added)
         return !marked.contains { mark in placed.contains { $0.overlaps(mark.location..<NSMaxRange(mark)) } }
     }
 
@@ -229,7 +231,7 @@ enum LineMerge {
     }
 
     /// The merged text: the user's with the edits made.
-    static func merge(base: String, mine: String, theirs: String) -> String? {
+    package static func merge(base: String, mine: String, theirs: String) -> String? {
         guard let edits = edits(base: base, mine: mine, theirs: theirs) else { return nil }
         let text = NSMutableString(string: mine)
         for edit in edits.reversed() { text.replaceCharacters(in: edit.range, with: edit.text) }
@@ -243,7 +245,7 @@ enum LineMerge {
     }
 
     /// Each line with its line end, the last one without when the text has none.
-    static func lines(_ text: String) -> [[UInt16]] {
+    package static func lines(_ text: String) -> [[UInt16]] {
         var result: [[UInt16]] = [], line: [UInt16] = []
         for unit in text.utf16 {
             line.append(unit)

@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 /// Claude Code's mascot, drawn in its own pixels: a body, two arms, two eyes and four legs, on a grid
@@ -48,3 +49,5 @@ package enum Clawd {
         return image
     }
 }
+
+#endif

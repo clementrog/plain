@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 /// An Excalidraw file, read and drawn natively: no web view, no network. The file is only read.
@@ -1032,3 +1033,5 @@ private struct Piece {
         }
     }
 }
+
+#endif

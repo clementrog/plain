@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 /// Go to a section: ⇧⌘O opens the ⌘K palette on its list of the text's headings, where typing
@@ -75,3 +76,5 @@ extension PlainEditorView {
         textView.showHeadings(nil)
     }
 }
+
+#endif

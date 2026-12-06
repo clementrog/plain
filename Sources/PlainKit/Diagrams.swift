@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -282,3 +283,5 @@ package final class Diagrams {
         }
     }
 }
+
+#endif

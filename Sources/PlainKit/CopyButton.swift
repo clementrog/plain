@@ -1,4 +1,8 @@
+#if canImport(UIKit)
+import UIKit
+#else
 import AppKit
+#endif
 
 /// The copy button of a code block: an icon at the right end of the block's band, level with its
 /// first line of code. A click puts the block's code on the pasteboard, without its fences, and
@@ -10,6 +14,7 @@ package enum CopyButton {
     /// How long the tick shows after a copy.
     package static let tickSeconds = 1.5
 
+#if os(macOS)
     private static func symbol(_ name: String, color: NSColor) -> NSImage? {
         let configuration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
             .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
@@ -31,4 +36,10 @@ package enum CopyButton {
                            width: size.width, height: size.height)
         image.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
+#else
+    static func draw(in rect: CGRect, hovered: Bool, copied: Bool) {
+        let image=UIImage(systemName: copied ? "checkmark" : "doc.on.doc",withConfiguration:UIImage.SymbolConfiguration(pointSize:12))?.withTintColor(.secondaryLabel,renderingMode:.alwaysOriginal)
+        image?.draw(in:rect.insetBy(dx:3,dy:3))
+    }
+#endif
 }

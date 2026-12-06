@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             // View > Show Contents, off until the user turns it on. A check run starts without it.
             PlainEditorView.showsContents = UserDefaults.standard.bool(forKey: Fonts.contentsKey)
         }
+        Notes.restoreMargin(from: Checks.running ? nil : .standard)
         PlainEditorView.onContentsShownChange = { shown in
             if !Checks.running { UserDefaults.standard.set(shown, forKey: Fonts.contentsKey) }
         }
@@ -315,6 +316,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // The contents card over the text, for every tab, remembered: see Contents.swift. Its title
         // says Hide Contents while it shows.
         add(view, "Show Contents", #selector(EditorTextView.toggleContents(_:)), "s", [.control, .command])
+
+        add(view, "Show Notes in Margin", #selector(EditorTextView.toggleNotesMargin(_:)), "m", [.control, .command])
 
         let window = menu("Window")
         add(window, "Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")

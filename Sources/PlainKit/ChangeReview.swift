@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 /// Going through an agent's changes one at a time, as in Rex. At first every change has only its
@@ -863,3 +864,5 @@ extension Theme {
             : NSColor(srgbRed: 0.761, green: 0.208, blue: 0.247, alpha: 1)
     }
 }
+
+#endif

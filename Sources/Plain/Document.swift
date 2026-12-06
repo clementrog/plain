@@ -48,6 +48,10 @@ final class Document: NSDocument {
 
     var editorController: EditorWindowController? { windowControllers.first as? EditorWindowController }
 
+    fileprivate func finishNoteDraft() {
+        editorController?.textView.closeNoteEditor()
+    }
+
     override func makeWindowControllers() {
         let controller = EditorWindowController(content: content)
         addWindowController(controller)
@@ -57,6 +61,14 @@ final class Document: NSDocument {
 
     /// Names this tab to a `Plain --wait` on its file. See Wait.swift.
     let waitToken = UUID().uuidString
+
+    override func shouldCloseWindowController(_ windowController: NSWindowController, delegate: Any?,
+                                              shouldClose shouldCloseSelector: Selector?,
+                                              contextInfo: UnsafeMutableRawPointer?) {
+        finishNoteDraft()
+        super.shouldCloseWindowController(windowController, delegate: delegate, shouldClose: shouldCloseSelector,
+                                          contextInfo: contextInfo)
+    }
 
     override func close() {
         pendingWork = nil
@@ -482,6 +494,7 @@ final class Document: NSDocument {
     /// Save, the Save menu item, and Save in the close and quit dialogs all come through here.
     override func save(withDelegate delegate: Any?, didSave didSaveSelector: Selector?,
                        contextInfo: UnsafeMutableRawPointer?) {
+        finishNoteDraft()
         // A move not seen yet (the disk reported it a moment ago, or its folder was moved): the
         // save goes to where the file is now.
         followIfMoved()
@@ -630,5 +643,13 @@ final class Document: NSDocument {
         typealias Callback = @convention(c) (NSObject, Selector, NSDocument, Bool, UnsafeMutableRawPointer?) -> Void
         let implementation = object.method(for: selector)
         unsafeBitCast(implementation, to: Callback.self)(object, selector, self, didSave, contextInfo)
+    }
+}
+
+extension DocumentController {
+    // AppKit asks this before starting its review of unsaved documents on Quit.
+    override var hasEditedDocuments: Bool {
+        for case let document as Document in documents { document.finishNoteDraft() }
+        return super.hasEditedDocuments
     }
 }

@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 /// Two quick lists of commands. `/` at the start of a line's content opens the blocks to insert
@@ -230,6 +231,7 @@ package enum Commands {
             item("Next Change", #selector(PlainEditorView.nextChange(_:)), "g", [.command, .option]),
             item("Previous Change", #selector(PlainEditorView.previousChange(_:)), "g", [.command, .option, .shift]),
             item("Show Contents", #selector(EditorTextView.toggleContents(_:)), "s", [.control, .command]),
+            item("Show Notes in Margin", #selector(EditorTextView.toggleNotesMargin(_:)), "m", [.control, .command]),
         ]
     }()
 
@@ -351,7 +353,8 @@ package enum Commands {
     @MainActor static func section(of item: NSMenuItem) -> Section {
         if item.action == #selector(EditorTextView.openLinkAtCaret(_:)) { return .text }
         if item.action == #selector(EditorTextView.insertContents(_:)) { return .blocks }
-        if item.action == #selector(EditorTextView.toggleContents(_:)) { return .view }
+        if item.action == #selector(EditorTextView.toggleContents(_:))
+            || item.action == #selector(EditorTextView.toggleNotesMargin(_:)) { return .view }
         if navigateItems.contains(where: { $0.action == item.action }) { return .navigate }
         guard item.action == #selector(EditorTextView.format(_:)), let command = FormatEdit.Command(rawValue: item.tag) else { return .table }
         switch command {
@@ -1728,3 +1731,5 @@ extension PlainEditorView {
         set { textView.hostCommands = newValue }
     }
 }
+
+#endif

@@ -1,4 +1,8 @@
+#if canImport(UIKit)
+import UIKit
+#else
 import AppKit
+#endif
 
 /// What is drawn in place of some characters: a bullet for a list marker, a checkbox for a task
 /// box, lines for the pipes and the `---` row of a table drawn as a grid. The characters stay in
@@ -70,9 +74,17 @@ package enum Shapes {
     }
 
     /// The height of a grid's `---` row: with the lines above and below it, a double line under the header.
+#if canImport(UIKit)
+    package static let ruleHeight: CGFloat = 0
+#else
     package static let ruleHeight: CGFloat = 2
+#endif
     /// The corners of a code block's band.
+#if canImport(UIKit)
+    static let bandRadius: CGFloat = 4
+#else
     static let bandRadius: CGFloat = 6
+#endif
     /// How wide a quote's bar is. Its ends are round where the quote starts and stops.
     static let quoteBarWidth: CGFloat = 2
 
@@ -97,8 +109,15 @@ package enum Shapes {
 
     /// A bullet in the middle of the glyph it stands for, at the height of the middle of a lowercase letter.
     static func drawBullet(level: Int, in glyph: NSRect, lineTop: CGFloat) {
+#if canImport(UIKit)
+        let diameter:CGFloat = 5
+        let font=Theme.font
+        let baseline=((Theme.lineHeight-font.lineHeight)/2+font.ascender).rounded()
+        let center=CGPoint(x:glyph.midX,y:lineTop+baseline-font.xHeight/2)
+#else
         let diameter = Theme.fontSize * 5 / 13
         let center = NSPoint(x: glyph.midX, y: lineTop + Theme.baseline - Theme.mono.xHeight / 2)
+#endif
         let rect = NSRect(x: center.x - diameter / 2, y: center.y - diameter / 2, width: diameter, height: diameter)
         NSColor.secondaryLabelColor.set()
         switch level {
@@ -130,7 +149,11 @@ package enum Shapes {
 
     /// A checkbox in the middle of the three glyphs of `[ ]`, at the height of a capital letter.
     static func drawBox(done: Bool, over glyphs: NSRect, lineTop: CGFloat) {
+#if canImport(UIKit)
+        let side:CGFloat = 15
+#else
         let side = Theme.scaled(12)
+#endif
         let center = NSPoint(x: glyphs.midX, y: lineTop + Theme.baseline - Theme.mono.capHeight / 2)
         let rect = NSRect(x: (center.x - side / 2).rounded(), y: (center.y - side / 2).rounded(), width: side, height: side)
         if done {

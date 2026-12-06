@@ -1,0 +1,94 @@
+name: Plain
+options:
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CODE_SIGN_STYLE: Automatic
+packages:
+  Plain:
+    path: ..
+targets:
+  PlainPhone:
+    type: application
+    platform: iOS
+    sources: [Plain]
+    dependencies:
+      - package: Plain
+        product: PlainKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.clementrog.plain.ios
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: Plain/Info.plist
+      properties:
+        CFBundleDisplayName: Plain
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        LSSupportsOpeningDocumentsInPlace: true
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Markdown
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [net.daringfireball.markdown]
+          - CFBundleTypeName: YAML
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.clementrog.plain.yaml]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: net.daringfireball.markdown
+            UTTypeConformsTo: [public.plain-text]
+            UTTypeTagSpecification:
+              public.filename-extension: [md, markdown]
+          - UTTypeIdentifier: com.clementrog.plain.yaml
+            UTTypeConformsTo: [public.plain-text]
+            UTTypeTagSpecification:
+              public.filename-extension: [yml, yaml]
+  PlainPhoneTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: PlainTests
+      - path: ../samples
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: PlainPhone
+      - package: Plain
+        product: PlainKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.clementrog.plain.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+  PlainPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [PlainUITests]
+    dependencies:
+      - target: PlainPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.clementrog.plain.ios.journeys
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: PlainPhone
+schemes:
+  Plain:
+    build:
+      targets:
+        PlainPhone: all
+    test:
+      targets: [PlainPhoneTests,PlainPhoneUITests]
+  PlainShots:
+    build:
+      targets:
+        PlainPhone: all
+        PlainPhoneUITests: [test]
+    test:
+      config: Debug
+      targets: [PlainPhoneUITests]

@@ -1,0 +1,63 @@
+#!/bin/sh
+# Release app timing without XCTest. The blank baseline is an uncommitted control app.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p build
+xcodegen generate --quiet
+destination="${PLAIN_SIMULATOR:-platform=iOS Simulator,name=Plain iphone-core,OS=latest}"
+if xcodebuild -project Plain.xcodeproj -scheme Plain -configuration Release -destination "$destination" -derivedDataPath build/ProcessDerivedData 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) PLAIN_TESTING' build >build/bench-build.log 2>&1; then :; else tail -60 build/bench-build.log;exit 1;fi
+xcrun simctl list devices --json > build/bench-devices.json
+xcrun simctl list runtimes --json > build/bench-runtimes.json
+PLAIN_SIMULATOR_UDID=$(python3 - "$destination" <<'PYDEVICE'
+import json,re,sys
+from pathlib import Path
+selection=sys.argv[1]
+identifier=re.search(r'(?:^|,)id=([^,]+)',selection)
+name=re.search(r'(?:^|,)name=([^,]+)',selection)
+for devices in json.loads(Path('build/bench-devices.json').read_text())['devices'].values():
+    for device in devices:
+        if (identifier and device['udid'] == identifier.group(1)) or (not identifier and device['name'] == (name.group(1) if name else 'Plain iphone-core')):
+            print(device['udid']);raise SystemExit
+raise SystemExit('Simulator not found')
+PYDEVICE
+)
+export PLAIN_SIMULATOR_UDID
+python3 - "$PLAIN_SIMULATOR_UDID" <<'PYMETA'
+import json,sys
+from pathlib import Path
+runtimes={r['identifier']:r for r in json.loads(Path('build/bench-runtimes.json').read_text())['runtimes']}
+for runtime,devices in json.loads(Path('build/bench-devices.json').read_text())['devices'].items():
+    for device in devices:
+        if device['udid']==sys.argv[1]:
+            info=runtimes[runtime]
+            print('Release,',device['name'],'iOS',info['version'],'OS build',info.get('buildversion','unknown'))
+PYMETA
+fixture=$(mktemp -d "$(pwd)/build/process-fixture-XXXXXX")
+PLAIN_TRACE_OPEN=1 bin/fixture "$fixture" >build/fixture-bench.log 2>&1 &
+fixture_pid=$!
+trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT INT TERM
+attempt=0
+while [ ! -f "$fixture/ready" ]; do
+  kill -0 "$fixture_pid" 2>/dev/null || { cat build/fixture-bench.log;exit 1; }
+  attempt=$((attempt+1));[ "$attempt" -lt 60 ] || { echo 'fixture timed out';exit 1; }
+  sleep 0.1
+done
+xcrun simctl install "$PLAIN_SIMULATOR_UDID" build/ProcessDerivedData/Build/Products/Release-iphonesimulator/PlainPhone.app
+crew=$(git rev-parse --path-format=absolute --git-common-dir)
+output="$crew/crew/iphone-core/plain-process.json"
+python3 bin/measure-process com.clementrog.plain.ios "$output" plain "$fixture/plan.md"
+python3 - "$output" <<'PYRESULT'
+import json,statistics,sys
+from pathlib import Path
+records=json.loads(Path(sys.argv[1]).read_text())
+launch=statistics.mean(r['launch']['launch_ms'] for r in records)
+opened=statistics.mean(r['open']['open_ms'] for r in records)
+print(f'Process start -> first Recents frame: {launch:.2f} ms (target <400 ms)')
+print(f'Open call -> first styled frame: {opened:.2f} ms (target <100 ms)')
+for hit,label in [(False,'Uncached'),(True,'Cached')]:
+    group=[r['open'] for r in records if r['open']['cache_hit']==hit]
+    if group:
+        print(f'{label} open ({len(group)}): {statistics.mean(r["open_ms"] for r in group):.2f} ms')
+        print('  '+', '.join(f'{key}={statistics.mean(r[key] for r in group):.2f} ms' for key in ['read_cache_ms','parse_style_ms','layout_ui_ms','first_frame_ms']))
+if launch>=400 or opened>=100:raise SystemExit('Speed target missed; raw records retained')
+PYRESULT

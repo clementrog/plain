@@ -1,4 +1,8 @@
+#if canImport(UIKit)
+import UIKit
+#else
 import AppKit
+#endif
 
 /// The text of one document. The string in `storage` is always the raw Markdown of the file:
 /// display only ever changes attributes, never characters.
@@ -24,7 +28,28 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
     /// The rows of tables whose cells are laid out each in its own column, as lined up last, by
     /// where their line started then. `TableTypesetter` reads them through `wrappedRow(at:)`.
     private var wrappedRows: [Int: TableLayout.WrappedRow] = [:]
-    package var hasWrappedRows: Bool { !wrappedRows.isEmpty }
+    package var hasWrappedRows: Bool {
+#if canImport(UIKit)
+        if let plan=compositionPlan() { return !plan.wrappedRows.isEmpty }
+#endif
+        return !wrappedRows.isEmpty
+    }
+#if canImport(UIKit)
+    private var compositionKey=""
+    private var compositionGeometry:TableLayout.Plan?
+    /// Composition changes geometry, never the IME's text or attributed range.
+    private func compositionPlan() -> TableLayout.Plan? {
+        guard !isStyled,let view,view.hasMarkedText() else { return nil }
+        let key="\(generation):\(String(describing:view.lineWidth)):\(String(describing:view.revealedLine))"
+        if compositionKey != key {
+            let text=snapshot(),map=Styler.style(text,yaml:isYAML)
+            compositionGeometry=TableLayout.plan(for:map.tables,text:text as NSString,styles:map.styles,revealed:view.revealedLine,available:view.lineWidth)
+            compositionKey=key
+        }
+        return compositionGeometry
+    }
+    package var phoneGrids:[TableLayout.Grid] { compositionPlan()?.grids ?? grids }
+#endif
     /// The text's length when `wrappedRows` was planned, and what edits have touched since: the
     /// characters before `editedFromStart`, and the last `editedFromEnd`, are as they were.
     private var wrappedLength = 0
@@ -36,6 +61,9 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
     /// laid out then, it is already right. A touched row has none until the tables are lined up
     /// again, which lays it out again.
     package func wrappedRow(at location: Int) -> TableLayout.WrappedRow? {
+#if canImport(UIKit)
+        if let plan=compositionPlan() { return plan.wrappedRows[location] }
+#endif
         guard !wrappedRows.isEmpty else { return nil }
         // Strictly before: an edit right at a line's end can make it longer, at the end of the text
         // or when "\n" follows a bare "\r".
@@ -100,9 +128,15 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
     /// A whole new text. `hasBOM` is kept for whoever writes the text back to a file.
     package func load(_ text: String, hasBOM: Bool = false) {
         self.hasBOM = hasBOM
+#if canImport(UIKit)
+        let styleBegan=ProcessInfo.processInfo.systemUptime
+#endif
         let map = Styler.style(text, yaml: isYAML)
         let styled = NSMutableAttributedString(string: text, attributes: Theme.base)
         Self.apply(map.styles, to: styled)
+#if canImport(UIKit)
+        view?.didStyleText((ProcessInfo.processInfo.systemUptime-styleBegan)*1000)
+#endif
         // The view forgets what it revealed before the text changes under it.
         view?.contentWillLoad()
         fitLayout(to: (text as NSString).length)
@@ -224,6 +258,11 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
 
     private func adopt(_ map: StyleMap, for parsed: Int) {
         guard parsed == generation, map.styles.count == storage.length else { return }
+#if canImport(UIKit)
+        let undo=view?.undoManager, registered=undo?.isUndoRegistrationEnabled == true
+        if registered { undo?.disableUndoRegistration() }
+        defer { if registered { undo?.enableUndoRegistration() } }
+#endif
         // Only the runs whose style changed are touched, so layout is redone only there.
         var changes: [(range: NSRange, style: UInt64)] = []
         var hiddenChanged: [NSRange] = []
@@ -266,7 +305,9 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
             // Their lines get their room, or lose it.
             let changed = diagrams.filter { !map.diagrams.contains($0) } + map.diagrams.filter { !diagrams.contains($0) }
             diagrams = map.diagrams
+#if os(macOS)
             view?.diagrams.layOutAgain(changed)
+#endif
         }
         links = map.links
         tables = map.tables
@@ -307,10 +348,14 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
     /// drawn again from its style, and the tables are lined up again for the new widths. Attributes only.
     package func faceChanged() {
         restyleNow()
+#if os(macOS)
         view?.conflictBoxes?.forgetHeights()
+#endif
         view?.typingAttributes = Theme.base
         // The contents card draws its rows in the text's font.
+#if os(macOS)
         MainActor.assumeIsolated { (view?.enclosingScrollView as? PlainEditorView)?.contentsCard?.reload() }
+#endif
         guard styles.count == storage.length else { return }
         storage.beginEditing()
         var index = 0
@@ -452,7 +497,12 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
         // After the attributes below, however this ends.
         defer {
             if let geometry {
-                for layout in storage.layoutManagers { layout.invalidateLayout(forCharacterRange: geometry, actualCharacterRange: nil) }
+                for layout in storage.layoutManagers {
+#if canImport(UIKit)
+                    layout.invalidateGlyphs(forCharacterRange: geometry, changeInLength: 0, actualCharacterRange: nil)
+#endif
+                    layout.invalidateLayout(forCharacterRange: geometry, actualCharacterRange: nil)
+                }
                 view.needsDisplay = true
             }
         }

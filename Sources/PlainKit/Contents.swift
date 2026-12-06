@@ -1,4 +1,7 @@
+import Foundation
+#if os(macOS)
 import AppKit
+#endif
 
 /// A table of contents in the text, and the contents card over it.
 ///
@@ -288,6 +291,7 @@ package enum Contents {
     static let cardChanged = Notification.Name("PlainContentsCardChanged")
 }
 
+#if os(macOS)
 // MARK: In the view
 
 extension EditorTextView {
@@ -673,3 +677,5 @@ extension EditorTextView {
         return layoutManager.characterIndexForGlyph(at: layoutManager.glyphIndex(for: point, in: textContainer))
     }
 }
+
+#endif

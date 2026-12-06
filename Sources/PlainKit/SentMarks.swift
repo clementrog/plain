@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 /// What a send to an agent carried, marked in the margin while the agent is on it: a thin bar beside
@@ -68,9 +69,9 @@ package final class SentMarks {
 
     private func edited(_ edited: NSRange, delta: Int) {
         guard known else { return edits.append((edited, delta)) }
-        invalidateBars()
         ranges = ranges.map { Self.moved($0, edited: edited, delta: delta) }
-        invalidateBars()
+        // Redraw both the old and new bar positions without asking for layout during the edit.
+        if shown, !ranges.isEmpty, let view { view.setNeedsDisplay(view.visibleRect) }
     }
 
     /// A passage after an edit. Text typed at its very start goes before it, so it moves; typed at its
@@ -178,3 +179,5 @@ package final class SentMarks {
         for bar in bars() where bar.intersects(visible) { view.setNeedsDisplay(bar.insetBy(dx: -1, dy: -1)) }
     }
 }
+
+#endif
