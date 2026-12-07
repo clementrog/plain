@@ -1111,3 +1111,8 @@ body { margin:0; color:var(--color-ink); background:#fff; font:14px/20px var(--f
   .loop-art { --cx:250px; }
   .proof-sentence { font-size:17px; }
 }
+/* Keep the send status inside the phone crop, beside its file name. */
+@media (width < 700px) {
+  .send-bar { width:calc((100vw - 60px)/.6); }
+  .send-window .send-count { position:static; }
+}
