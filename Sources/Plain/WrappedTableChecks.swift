@@ -135,5 +135,76 @@ extension StyleChecks {
         record("\(face)two columns too wide, typing in a cell: one character more, the grid holds",
                typed.ok && document.content.snapshot() == string.replacingCharacters(in: NSRange(location: string.range(of: "Short. |").location, length: 0), with: "x"),
                typed.detail)
+
+        // Two-column table where column 1 is wide enough to starve column 2 under the old open path:
+        // column 2's header stays on one line and the table takes fewer lines than before.
+        let brand = "| Mon point (Notes 10:15 et midi) | Dans la Carte Graphique |\n|---|---|\n"
+            + "| \"Extraordinary garden kitchen\" pas prouvé au départ | Toujours vu, 3 fois |\n"
+            + "| Corvel dans 1 an : notre façon de transformer, notre quartier, pas le magasin | Corvel = un outil silencieux et solide pour ranger son bois |\n"
+            + "| Quelle aventure, racontée de l'extérieur | Absente |\n"
+            + "| Être plus dans le travail | Absent |\n"
+        let singleRowHeight = Theme.lineHeight + 2 * Theme.tableRowPadding
+        func tableLines(_ lines: [Dump.Line]) -> Int {
+            lines.enumerated().filter { $0.offset != 1 && !$0.element.gridLines.isEmpty }.reduce(0) { sum, entry in
+                sum + Int(((entry.element.height - 2 * Theme.tableRowPadding) / Theme.lineHeight).rounded())
+            }
+        }
+        // Old-layout totals (column 1 unshrunk at 860 pt; equal split in mono / starved col 2 in sans at 640 pt).
+        let oldBrandLines: [CGFloat: Int] = face.isEmpty ? [860: 16, 640: 9] : [860: 9, 640: 19]
+        for width: CGFloat in [860, 640] {
+            guard let (doc, brandView) = editor(brand, width: width) else { record("\(face)2-column table at \(Int(width)) pt: loads", false, ""); continue }
+            let result = holds(brandView, wrappedRows: 5)
+            let lines = Dump.lines(of: brandView)
+            let total = tableLines(lines)
+            let old = oldBrandLines[width] ?? 0
+            record("\(face)2-column table, \(Int(width)) pt: column 2 header stays on one line and table is shorter than old layout",
+                   result.ok && lines[0].height == singleRowHeight && total < old && doc.content.snapshot() == brand,
+                   "\(result.detail) header h\(lines[0].height) lines \(total) (old \(old)) edges \(lines[0].edges.map { String(format: "%.1f", $0) })")
+        }
+
+        // An asymmetric 4-column table: short columns keep their natural width, and the ~300-char
+        // column gets more width than the ~80-char column.
+        let details1 = "The importer kept dropping the last row of each batch after a restart of the worker on the staging server, and then a second pass duplicated every accented file name because the cursor had moved past the end of the page before the checkpoint was saved to disk by the background flush loop."
+        let details2 = "Moved the validation check into the parser boundary so invalid UTF-8 sequences are refused before the storage is updated, added a regression fixture covering multi-byte accents and combining marks, and verified that saving an untouched file leaves every byte on disk identical to the source."
+        let notes1 = "Checked staging logs, confirmed reproduction on batch 42 and attached the trace."
+        let notes2 = "Merged after review, no follow-up needed on the worker side for this release."
+        let asymmetric = "| ID | Status | Details | Notes |\n|---|---|---|---|\n"
+            + "| 1 | Open | \(details1) | \(notes1) |\n"
+            + "| 2 | Done | \(details2) | \(notes2) |\n"
+        let shortRef = "| ID | Status |\n|---|---|\n| 1 | Open |\n| 2 | Done |\n"
+        if let (_, refView) = editor(shortRef, width: 1200), let (doc, asymView) = editor(asymmetric, width: 1200) {
+            let refEdges = Dump.lines(of: refView)[0].edges
+            let result = holds(asymView, wrappedRows: 3)
+            let edges = Dump.lines(of: asymView)[0].edges
+            let shortKept = edges.count == 5 && refEdges.count == 3
+                && zip(edges.prefix(3), refEdges).allSatisfy { abs($0 - $1) < 0.3 }
+            let detailsWidth = edges.count == 5 ? edges[3] - edges[2] - Theme.advance : 0
+            let notesWidth = edges.count == 5 ? edges[4] - edges[3] - Theme.advance : 0
+            record("\(face)asymmetric 4-column table, 1200 pt: short columns keep natural width, longer column gets more room",
+                   result.ok && shortKept && detailsWidth > notesWidth * 1.4 && doc.content.snapshot() == asymmetric,
+                   "\(result.detail) edges \(edges.map { String(format: "%.1f", $0) }) ref \(refEdges.map { String(format: "%.1f", $0) }) details \(String(format: "%.1f", detailsWidth)) notes \(String(format: "%.1f", notesWidth))")
+        }
+
+        // Typing several characters into a long cell does not move the pipes.
+        if let (doc, stableView) = editor(asymmetric, width: 860) {
+            let before = Dump.lines(of: stableView)[0].edges
+            let at = (asymmetric as NSString).range(of: "staging server").location
+            stableView.textView.arm(caret: at)
+            var moved = false
+            for letter in [" ", "n", "o", "d", "e", " ", "2"] {
+                stableView.textView.insertText(letter, replacementRange: stableView.textView.selectedRange())
+                doc.content.restyleNow()
+                stableView.layoutManager.ensureLayout(for: stableView.container)
+                let after = Dump.lines(of: stableView)[0].edges
+                if after.count != before.count || zip(after, before).contains(where: { abs($0 - $1) > 0.01 }) {
+                    moved = true
+                }
+            }
+            let final = holds(stableView, wrappedRows: 3)
+            let after = Dump.lines(of: stableView)[0].edges
+            record("\(face)typing several characters in a long cell does not move the pipes",
+                   final.ok && !moved,
+                   "\(final.detail) before \(before.map { String(format: "%.1f", $0) }) after \(after.map { String(format: "%.1f", $0) })")
+        }
     }
 }

@@ -1,4 +1,8 @@
+#if canImport(UIKit)
+import UIKit
+#else
 import AppKit
+#endif
 
 extension NSAttributedString.Key {
     /// The `Style` of a character, stored as a number. Drawing reads it. It never changes the text.
@@ -74,6 +78,11 @@ package struct Style: OptionSet, Hashable {
     /// showing its source never moves the drawing.
     static let diagram = Style(rawValue: 1 << 36)
 
+#if canImport(UIKit)
+    /// Phone tables use the compact reader font, including while measuring their columns.
+    static let phoneTable = Style(rawValue: 1 << 37)
+#endif
+
     /// Bits 16 to 21 hold a number, not a flag: how many character cells the wrapped lines of
     /// this source line are indented by.
     package static let indentShift: UInt64 = 16
@@ -115,6 +124,20 @@ package struct Style: OptionSet, Hashable {
         // bold nor italic when its line is revealed.
         attributes[.font] = Theme.font(bold: !hidden && contains(.bold), italic: !hidden && contains(.italic),
                                        mono: !intersection([.mono, .code, .codeBlock]).isEmpty, step: sizeStep)
+#if canImport(UIKit)
+        if contains(.phoneTable) {
+            let font=UIFont.systemFont(ofSize:15,weight:!hidden && contains(.bold) ? .bold : .regular)
+            if !hidden,contains(.italic),let descriptor=font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic)) {
+                attributes[.font]=UIFont(descriptor:descriptor,size:15)
+            } else { attributes[.font]=font }
+        }
+        if contains(.codeBlock) {
+            let paragraph=(attributes[.paragraphStyle] as! NSParagraphStyle).mutableCopy() as! NSMutableParagraphStyle
+            paragraph.minimumLineHeight=20;paragraph.maximumLineHeight=20
+            paragraph.tailIndent = -36 // Keep code clear of the copy target on every wrapped line.
+            attributes[.paragraphStyle]=paragraph
+        }
+#endif
         if hidden || contains(.dim) {
             attributes[.foregroundColor] = NSColor.tertiaryLabelColor
         } else if contains(.link) || contains(.url) {

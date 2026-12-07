@@ -673,6 +673,25 @@ import PlainKit
               Document.sentRanges(path: path + ".none", text: his, yaml: false) == [four]
                 && Document.sentRanges(path: path + ".none", text: his, yaml: true).isEmpty)
 
+        let content = TextContent()
+        // A long document is laid out in pieces, so a bar can need layout during a reload.
+        let padding = String(repeating: "Padding.\n", count: TextContent.immediateLimit / 9 + 1)
+        content.load("First.\nSent.\nLast.\n" + padding)
+        let editor = PlainEditorView(content: content, frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let marks = SentMarks(view: editor.textView)
+        editor.textView.sentMarks = marks
+        let passage = (content.string as NSString).range(of: "Sent.")
+        marks.setRanges([passage])
+        marks.show(tint: .orange)
+        let before = marks.bars().first
+        content.load("Reloaded.\n" + padding)
+        let reloaded = marks.bars().first
+        editor.textView.insertText("Typed.\n", replacementRange: NSRange(location: 0, length: 0))
+        let typed = marks.bars().first
+        check("sent: bars move through a full reload and typing while shown",
+              (reloaded?.minY ?? .infinity) < min(before?.minY ?? 0, typed?.minY ?? 0))
+        marks.remove()
+
         let url = write("sent/live.md", "# Live\n\nOne.\nTwo.\n")
         guard let document = open(url), let view = document.editorController?.editor.textView else { return check("sent: a file opens", false) }
         defer { document.close() }

@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 /// Mention a file: `@` at the start of a word opens a list of the Markdown files near the
@@ -410,3 +411,5 @@ extension PlainEditorView {
     /// The list `@` opened, while it is shown.
     package var mention: Mention? { textView.mention }
 }
+
+#endif

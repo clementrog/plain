@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+# Five cold-process runs; the app records sysctl start to its first drawn frame.
+import json,os,subprocess,sys,time,statistics,hashlib
+from pathlib import Path
+udid=os.environ['PLAIN_SIMULATOR_UDID']  # bin/bench sets it
+bundle=sys.argv[1]
+output=Path(sys.argv[2])
+mode=sys.argv[3] if len(sys.argv)>3 else 'blank'
+fixture=sys.argv[4] if len(sys.argv)>4 else ''
+def call(*args,check=True,env=None):
+ return subprocess.run(['xcrun','simctl',*args],check=check,env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE).stdout.strip()
+container=Path(call('get_app_container',udid,bundle,'data'))
+launch_file=container/'Library/Caches/plain-launch.json'
+open_file=container/'Library/Caches/plain-open.json'
+records=[]
+# Only this synthetic fixture's cache is removed, never other cached documents.
+fixture_cache=container/'Library/Application Support/Plain'/('cache-'+hashlib.sha256(('fixture:'+fixture).encode()).hexdigest()+'.json')
+for n in range(10 if mode=='plain' else 5):
+ call('terminate',udid,bundle,check=False)
+ time.sleep(.2)
+ if mode=='plain' and n<5:fixture_cache.unlink(missing_ok=True)
+ for file in [launch_file,open_file]: file.unlink(missing_ok=True)
+ env=os.environ.copy();env['SIMCTL_CHILD_PLAIN_PROCESS_TIMING']='1'
+ if mode=='plain':
+  env.update(SIMCTL_CHILD_PLAIN_TEST_SCREEN='recents',SIMCTL_CHILD_PLAIN_TEST_BRIDGE_PATH=fixture,SIMCTL_CHILD_PLAIN_LOOPBACK_TEST_LOGIN='owner@example.test',SIMCTL_CHILD_PLAIN_PROCESS_OPEN='1')
+ started=call('launch',udid,bundle,env=env)
+ deadline=time.monotonic()+10
+ while not launch_file.exists() or (mode=='plain' and not open_file.exists()):
+  if time.monotonic()>deadline: raise RuntimeError(f'No drawn-frame record for {started}, launch exists={launch_file.exists()} open exists={open_file.exists()}')
+  time.sleep(.025)
+ record={'iteration':n+1,'launch':json.loads(launch_file.read_text())}
+ if mode=='plain':
+  record['open']=json.loads(open_file.read_text())
+  assert record['open']['cache_hit']==(n>=5),record
+ assert record['launch']['sysctl_status']==0 and record['launch']['process_start']>0,record
+ assert record['launch']['pid']==int(started.rsplit(':',1)[1]),record
+ if mode=='plain':assert record['open']['pid']==record['launch']['pid'],record
+ records.append(record)
+ output.parent.mkdir(parents=True,exist_ok=True)
+ output.write_text(json.dumps(records,indent=2))
+ print(mode,n+1,json.dumps(record),flush=True)
+call('terminate',udid,bundle,check=False)
+print(mode,'mean launch_ms',statistics.mean(r['launch']['launch_ms'] for r in records),flush=True)
+if mode=='plain':
+ for key in ['open_ms','read_cache_ms','parse_style_ms','layout_ui_ms','first_frame_ms']:
+  print('mean',key,statistics.mean(r['open'][key] for r in records),flush=True)

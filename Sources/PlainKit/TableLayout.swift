@@ -1,4 +1,8 @@
+#if canImport(UIKit)
+import UIKit
+#else
 import AppKit
+#endif
 
 extension NSAttributedString.Key {
     /// On a row of a table that is drawn from another place than a plain line, or with its own
@@ -21,12 +25,13 @@ extension NSAttributedString.Key {
 /// - where each tab of a row ends: a tab is as wide as the place it starts from makes it, so
 ///   every tab of a table row gets its own stop, at the place this layout worked out.
 ///
-/// A table whose columns are all lined up, or all but the last, is drawn as a grid: lines in
-/// place of its pipes and between its rows, its `---` row a thin line. Its last column, when it
-/// does not fit, wraps inside itself. A table with another column too wide is a grid too: its
-/// short columns keep their width, its long ones share the rest, and `TableTypesetter` lays each
-/// cell out in its own column, so a row is as tall as its tallest cell. A table whose rows do not
-/// all end alike keeps its pipes, dimmed.
+/// A uniform table is drawn as a grid: lines in place of its pipes and between its rows, its
+/// `---` row a thin line. When every column fits, each keeps its natural width. When a table is
+/// too wide for the window, weighted water-filling decides the widths: short columns keep their
+/// width, long columns share the rest by how much text they hold, above a single-word floor. When
+/// only the last column wraps (or there is one column), it wraps inside itself; otherwise
+/// `TableTypesetter` lays each cell out in its own column, so a row is as tall as its tallest cell.
+/// A table whose rows do not all end alike keeps its pipes, dimmed.
 package enum TableLayout {
     static let gridPipe = 1
     static let gridRule = 2
@@ -169,7 +174,9 @@ package enum TableLayout {
                     // A note's mark has the room of its first character.
                     if styles[position] & Style.noteStart.rawValue != 0 {
                         flush()
+#if os(macOS)
                         x += Notes.markRoom
+#endif
                     }
                     continue
                 }
@@ -197,42 +204,159 @@ package enum TableLayout {
             return (x, last, tabs)
         }
 
-        /// Short columns keep their width; the long ones share what is left of `available`, alike.
-        /// Each piece of each row gets its own space: what comes before the row, each pipe, each cell.
-        func wrap(_ table: TableShape,
-                  _ rows: [(line: NSRange, shown: Bool, hasLeadingPipe: Bool, before: CGFloat,
-                            cells: [(content: Range<Int>, pipe: Int)], tail: Range<Int>, isClosed: Bool)],
-                  origin: CGFloat, anyLeadingPipe: Bool, available: CGFloat) {
-            func contents(_ row: (cells: [(content: Range<Int>, pipe: Int)], tail: Range<Int>, isClosed: Bool)) -> [Range<Int>] {
-                row.cells.map(\.content) + (row.isClosed ? [] : [row.tail])
+        /// Widest single visible word in a cell, plus the cell's leading and trailing blanks.
+        /// Markers are hidden so hidden URLs or emphasis marks do not widen the floor.
+        func widestWord(in range: Range<Int>) -> CGFloat {
+            var start = range.lowerBound, end = range.upperBound
+            while start < end, [9, 32].contains(text.character(at: start)) { start += 1 }
+            while end > start, [9, 32].contains(text.character(at: end - 1)) { end -= 1 }
+            guard start < end else { return 0 }
+            let padding = walk(range.lowerBound..<start, from: 0, shown: false).end
+                + walk(end..<range.upperBound, from: 0, shown: false).end
+            var widest: CGFloat = 0
+            var wordStart: Int?
+            var position = start
+            while position < end {
+                let hidden = styles[position] & marker != 0
+                if !hidden, [9, 32].contains(text.character(at: position)) {
+                    if let from = wordStart {
+                        widest = max(widest, walk(from..<position, from: 0, shown: false).end)
+                        wordStart = nil
+                    }
+                } else if !hidden || styles[position] & Style.noteStart.rawValue != 0 {
+                    if wordStart == nil { wordStart = position }
+                }
+                position += 1
             }
-            let count = rows.map { contents(($0.cells, $0.tail, $0.isClosed)).count }.max() ?? 0
-            guard count > 0 else { return }
+            if let from = wordStart {
+                widest = max(widest, walk(from..<end, from: 0, shown: false).end)
+            }
+            return widest > 0 ? padding + widest : 0
+        }
+
+        // What each row is made of: what comes before it on its line, and its cells. A cell
+        // ends at a pipe. A row may start with a pipe or not: that pipe ends no cell.
+        struct Facts {
+            var line: NSRange
+            var shown: Bool
+            var hasLeadingPipe: Bool
+            /// Width of what is drawn before the row on its line: an indent, the `>` of a quote.
+            var before: CGFloat
+            var beforeTabs: [(at: Int, end: CGFloat)]
+            /// Each cell that a pipe closes, and that pipe.
+            var cells: [(content: Range<Int>, pipe: Int)]
+            /// What comes after the last pipe, up to the end of the line.
+            var tail: Range<Int>
+            /// The last pipe is the last thing on the row, but for blanks.
+            var isClosed: Bool
+            var contents: [Range<Int>] { cells.map(\.content) + (isClosed ? [] : [tail]) }
+        }
+
+        /// Weighted water-filling for a uniform table whose natural widths exceed `available`.
+        /// Short columns keep their natural width; long columns share the rest by quantized
+        /// `sqrt(mean)` cells so typing does not move borders on each keystroke, above a
+        /// single-word floor capped so one long token cannot starve its neighbours.
+        func allocate(_ rows: [Facts], origin: CGFloat, anyLeadingPipe: Bool, available: CGFloat)
+            -> (widths: [CGFloat], demands: [CGFloat], pipeWidth: CGFloat, lead: CGFloat)? {
+            let count = rows.map(\.contents.count).max() ?? 0
+            guard count > 0 else { return nil }
             // What each column needs, its markers hidden, so that moving the caret into a row does
             // not move the columns. The --- row needs nothing: its dashes are not read.
             var demands = Array(repeating: Theme.advance * 2, count: count)
+            var totals = Array(repeating: CGFloat(0), count: count)
+            var minWidths = Array(repeating: CGFloat(0), count: count)
+            var nonRuleRows = 0
             for (index, row) in rows.enumerated() where index != 1 {
-                for (column, content) in contents((row.cells, row.tail, row.isClosed)).enumerated() {
-                    demands[column] = max(demands[column], walk(content, from: 0, shown: false).end)
+                nonRuleRows += 1
+                for (column, content) in row.contents.enumerated() {
+#if canImport(UIKit)
+                    let width = walk(content, from: 0, shown: false).end + 20
+#else
+                    let width = walk(content, from: 0, shown: false).end
+#endif
+                    demands[column] = max(demands[column], width)
+                    totals[column] += width
+#if canImport(UIKit)
+                    minWidths[column] = max(minWidths[column], widestWord(in: content) + 20)
+#else
+                    minWidths[column] = max(minWidths[column], widestWord(in: content))
+#endif
                 }
             }
+            let allClosed = rows.allSatisfy(\.isClosed)
             // A pipe is one cell of the mono font, less in a window too narrow for that.
+#if canImport(UIKit)
+            let pipeWidth:CGFloat = 0
+#else
             let pipeWidth = min(Theme.advance, max(available - origin, 1) / CGFloat(count * 3 + 1))
+#endif
             let lead = anyLeadingPipe ? pipeWidth : 0
-            let budget = max(CGFloat(count), available - origin - lead - CGFloat(count) * pipeWidth)
-            var widths = Array(repeating: CGFloat(0), count: count)
-            var remaining = budget
-            var pending = Array(0..<count)
-            while !pending.isEmpty {
-                let share = remaining / CGFloat(pending.count)
-                let short = pending.filter { demands[$0] <= share }
-                if short.isEmpty {
-                    for column in pending { widths[column] = share }
-                    break
-                }
-                for column in short { widths[column] = demands[column]; remaining -= demands[column] }
-                pending.removeAll { short.contains($0) }
+            let pipeCount = allClosed ? count : count - 1
+            let budget = max(CGFloat(count), available - origin - lead - CGFloat(pipeCount) * pipeWidth)
+            let floorCap = budget / CGFloat(count)
+            for column in 0..<count {
+                minWidths[column] = min(minWidths[column], demands[column], floorCap)
             }
+            let floorSum = minWidths.reduce(0, +)
+            if floorSum > budget, floorSum > 0 {
+                let scale = budget / floorSum
+                for column in 0..<count { minWidths[column] *= scale }
+            }
+            let meanDivisor = CGFloat(max(nonRuleRows, 1)) * max(Theme.advance, 1)
+            let weights = totals.map { max(CGFloat(1), sqrt($0 / meanDivisor).rounded()) }
+
+            if demands.reduce(0, +) <= budget {
+                return (demands, demands, pipeWidth, lead)
+            }
+            if minWidths.reduce(0, +) >= budget {
+                return (minWidths, demands, pipeWidth, lead)
+            }
+
+            // Solve sum_c clamp(lambda * weight[c], minWidths[c], demands[c]) == budget exactly.
+            // Piecewise linear in lambda, with a knot where each column leaves its floor or hits
+            // its demand.
+            var events: [(at: CGFloat, delta: CGFloat)] = []
+            events.reserveCapacity(count * 2)
+            for column in 0..<count {
+                let weight = weights[column]
+                events.append((minWidths[column] / weight, weight))
+                events.append((demands[column] / weight, -weight))
+            }
+            events.sort { $0.at < $1.at }
+
+            var used = minWidths.reduce(0, +)
+            var slope: CGFloat = 0
+            var current: CGFloat = 0
+            var lambda = events.last?.at ?? 0
+            var index = 0
+            while index < events.count {
+                let next = events[index].at
+                if slope > 0, next > current {
+                    let gain = slope * (next - current)
+                    if used + gain >= budget {
+                        lambda = current + (budget - used) / slope
+                        break
+                    }
+                    used += gain
+                }
+                current = next
+                while index < events.count, events[index].at == current {
+                    slope += events[index].delta
+                    index += 1
+                }
+            }
+            let widths = (0..<count).map { column in
+                min(demands[column], max(minWidths[column], lambda * weights[column]))
+            }
+            return (widths, demands, pipeWidth, lead)
+        }
+
+        /// Lays out each piece of each row in its allocated column width: what comes before the
+        /// row, each pipe, each cell.
+        func wrap(_ table: TableShape, _ rows: [Facts], widths: [CGFloat], pipeWidth: CGFloat, lead: CGFloat,
+                  origin: CGFloat, anyLeadingPipe: Bool, available: CGFloat) {
+            let count = widths.count
+            guard count > 0 else { return }
             // Where each column's text starts, and where the pipe after it does.
             var starts: [CGFloat] = [], pipes: [CGFloat] = []
             var x = origin + lead
@@ -255,14 +379,20 @@ package enum TableLayout {
                     var end = range.lowerBound
                     if content { while end < range.upperBound, [9, 32].contains(text.character(at: end)) { end += 1 } }
                     let inset = content ? min(walk(range.lowerBound..<end, from: 0, shown: row.shown).end, width / 2) : 0
+#if canImport(UIKit)
+                    let cellLeft=content ? left+10-inset : left
+                    let cellWidth=content ? width-20+inset : width
+                    cells.append(Cell(range:NSRange(range),left:cellLeft,width:max(cellWidth,1),content:content,wrapInset:inset,leadingLength:end-range.lowerBound))
+#else
                     cells.append(Cell(range: NSRange(range), left: left, width: max(width, 1), content: content,
                                       wrapInset: inset, leadingLength: end - range.lowerBound))
+#endif
                 }
                 let source = table.rows[index]
                 let contentStart = row.hasLeadingPipe ? source.start + 1 : source.start
                 // What comes before the row, and its leading pipe, end where the first column starts.
                 add(row.line.location..<contentStart, origin - row.before, row.before + (row.hasLeadingPipe ? lead : 0))
-                for (column, content) in contents((row.cells, row.tail, row.isClosed)).enumerated() {
+                for (column, content) in row.contents.enumerated() {
                     // What comes after the last pipe holds the line ending too: the caret at the end
                     // of the line is drawn after its text.
                     let open = column == row.cells.count
@@ -289,22 +419,6 @@ package enum TableLayout {
         for table in tables {
             guard table.rows.count > 1, NSMaxRange(table.range) <= text.length, NSMaxRange(table.range) <= styles.count else { continue }
 
-            // What each row is made of: what comes before it on its line, and its cells. A cell
-            // ends at a pipe. A row may start with a pipe or not: that pipe ends no cell.
-            struct Facts {
-                var line: NSRange
-                var shown: Bool
-                var hasLeadingPipe: Bool
-                /// Width of what is drawn before the row on its line: an indent, the `>` of a quote.
-                var before: CGFloat
-                var beforeTabs: [(at: Int, end: CGFloat)]
-                /// Each cell that a pipe closes, and that pipe.
-                var cells: [(content: Range<Int>, pipe: Int)]
-                /// What comes after the last pipe, up to the end of the line.
-                var tail: Range<Int>
-                /// The last pipe is the last thing on the row, but for blanks.
-                var isClosed: Bool
-            }
             var rows: [Facts] = []
             for row in table.rows {
                 let line = text.lineRange(for: NSRange(location: row.start, length: 0))
@@ -325,6 +439,15 @@ package enum TableLayout {
                                   beforeTabs: before.tabs, cells: cells, tail: tail, isClosed: isClosed))
             }
 
+#if canImport(UIKit)
+            // Every phone grid uses the same padded cell layout, including tables that fit naturally.
+            if let available,rows.allSatisfy({ $0.isClosed == rows.first?.isClosed && $0.contents.count == rows.first?.contents.count }),
+               let allocated=allocate(rows,origin:rows.map(\.before).max() ?? 0,anyLeadingPipe:rows.contains { $0.hasLeadingPipe },available:available) {
+                wrap(table,rows,widths:allocated.widths,pipeWidth:allocated.pipeWidth,lead:allocated.lead,
+                     origin:rows.map(\.before).max() ?? 0,anyLeadingPipe:rows.contains { $0.hasLeadingPipe },available:available)
+                continue
+            }
+#endif
             // Every row starts at the same place: the widest of what comes before the rows. A row
             // without a leading pipe starts one pipe further, where the first cell of the others is.
             let origin = rows.map(\.before).max() ?? 0
@@ -345,28 +468,43 @@ package enum TableLayout {
                 edges.append(widest)
                 cellStart = widest + Theme.advance
             }
-            // A grid when every column is lined up, or every column but the last, which then wraps
-            // inside itself. The last column is the last one a pipe closes when every row ends with
-            // a pipe, and what comes after the last pipe when none does.
+            // A grid when every column fits, or for a uniform table too wide for the window.
+            // When the table exceeds `available`, the allocator decides column widths so earlier
+            // columns cannot starve the last one. The lightweight `open` path stays when there is
+            // one column, or when every column before the last keeps its demand under allocation.
             let allClosed = rows.allSatisfy(\.isClosed), noneClosed = !rows.contains(where: \.isClosed)
             let half = Theme.advance / 2
             var open: (start: CGFloat, column: Int?)? // where the last column starts; nil: it is lined up
             var isGrid = false
             if allClosed, columns > 0, edges.count == columns {
                 isGrid = true
-            } else if allClosed, edges.count == columns - 1, let available, available > cellStart + Theme.advance {
-                isGrid = true
-                open = (cellStart, columns - 1)
-            } else if noneClosed, edges.count == columns, let available, available > cellStart + Theme.advance {
-                isGrid = true
-                open = (cellStart, nil)
-            }
-            // A column other than the last does not fit: every cell is laid out in a column of its
-            // own, and wraps there.
-            if !isGrid, allClosed || noneClosed, let available, columns > 0 {
-                wrap(table, rows.map { ($0.line, $0.shown, $0.hasLeadingPipe, $0.before, $0.cells, $0.tail, $0.isClosed) },
-                     origin: origin, anyLeadingPipe: anyLeadingPipe, available: available)
-                continue
+            } else if allClosed || noneClosed, let available {
+                let noneClosedFits = noneClosed && edges.count == columns && available > cellStart + Theme.advance
+                    && rows.enumerated().allSatisfy { $0.offset == 1 || walk($0.element.tail, from: cellStart, shown: $0.element.shown).end <= available }
+                if noneClosedFits {
+                    isGrid = true
+                    open = (cellStart, nil)
+                } else if allClosed, columns == 1, available > cellStart + Theme.advance {
+                    isGrid = true
+                    open = (cellStart, 0)
+                } else if noneClosed, columns == 0, available > cellStart + Theme.advance {
+                    isGrid = true
+                    open = (cellStart, nil)
+                } else if let allocated = allocate(rows, origin: origin, anyLeadingPipe: anyLeadingPipe, available: available) {
+                    let count = allocated.widths.count
+                    let keepsEarlier = count <= 1 || (0..<(count - 1)).allSatisfy { allocated.widths[$0] >= allocated.demands[$0] - 0.01 }
+                    if keepsEarlier, allClosed, edges.count == columns - 1, available > cellStart + Theme.advance {
+                        isGrid = true
+                        open = (cellStart, columns - 1)
+                    } else if keepsEarlier, noneClosed, edges.count == columns, available > cellStart + Theme.advance {
+                        isGrid = true
+                        open = (cellStart, nil)
+                    } else {
+                        wrap(table, rows, widths: allocated.widths, pipeWidth: allocated.pipeWidth, lead: allocated.lead,
+                             origin: origin, anyLeadingPipe: anyLeadingPipe, available: available)
+                        continue
+                    }
+                }
             }
             // Nothing lined up and no grid: the table stays as typed. A table of one column too wide
             // for the window is a grid whose only column wraps.

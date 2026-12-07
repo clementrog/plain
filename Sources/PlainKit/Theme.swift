@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 /// One size for the text (View > Bigger and Smaller), steps larger for level 1 to 3 headings, one line
@@ -153,3 +154,45 @@ package enum Theme {
     package static let textInset = NSSize(width: 16, height: 14)
     package static let defaultWindowSize = NSSize(width: 860, height: 1000)
 }
+
+#else
+import UIKit
+
+package enum Theme {
+    package enum Face: String { case mono, sans }
+    package static var face: Face = .sans
+    package static let actualSize: CGFloat = 17
+    package static let fontSize: CGFloat = 17
+    package static let lineHeight: CGFloat = 26
+    package static let mono = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+    package static let sans = UIFont.systemFont(ofSize: 17)
+    package static var font: UIFont { sans }
+    package static let advance = ("m" as NSString).size(withAttributes: [.font: mono]).width
+    static let baseline: CGFloat = 20
+    static let headingSpace: [CGFloat] = [0,24,32,0]
+    package static let tableRowPadding: CGFloat = 8
+    package static let itemSpace: CGFloat = 6
+    package static let codeInset: CGFloat = 12
+    package static let textInset = CGSize(width:20,height:14)
+    static let columnWidth: CGFloat = 10000
+    static let codeBackground = UIColor.quaternaryLabel
+    static let codeBlockBackground = UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.07) : UIColor(white:0.96,alpha:1) }
+    package static func scaled(_ value: CGFloat) -> CGFloat { value }
+    package static func headingStep(level: Int) -> CGFloat { level == 1 ? 7 : level == 2 ? 3 : 0 }
+    static func font(bold: Bool, italic: Bool, mono: Bool, step: CGFloat = 0) -> UIFont {
+        let base = mono ? UIFont.monospacedSystemFont(ofSize:14,weight:bold ? .bold : .regular) : UIFont.systemFont(ofSize:17+step,weight:bold ? .bold : .regular)
+        guard italic, let d=base.fontDescriptor.withSymbolicTraits(base.fontDescriptor.symbolicTraits.union(.traitItalic)) else { return base }
+        return UIFont(descriptor:d,size:base.pointSize)
+    }
+    static func paragraph(headIndent: CGFloat = 0, firstLineHeadIndent: CGFloat = 0, spaceBefore: CGFloat = 0, spaceAfter: CGFloat = 0, lineBreakMode: NSLineBreakMode = .byWordWrapping) -> NSParagraphStyle {
+        let p=NSMutableParagraphStyle()
+        p.minimumLineHeight=lineHeight;p.maximumLineHeight=lineHeight;p.lineBreakMode=lineBreakMode
+        p.tabStops=[];p.defaultTabInterval=advance*4;p.headIndent=headIndent;p.firstLineHeadIndent=firstLineHeadIndent
+        // UIKit already applies paragraph spacing before its layout delegate. The shared delegate adds it once.
+        p.paragraphSpacingBefore=0;p.paragraphSpacing=spaceAfter
+        return p
+    }
+    static var base: [NSAttributedString.Key:Any] { [.font:font,.foregroundColor:UIColor.label,.paragraphStyle:paragraph()] }
+}
+
+#endif

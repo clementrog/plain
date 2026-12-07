@@ -495,6 +495,65 @@ extension SelfTest {
         check("quit: Cancel keeps Plain running with the tab, the text and the file as they were",
               asked && dismissed && documents.contains { $0 === document } && document.isDocumentEdited
                 && document.content.string == "Zkeep\n" && stamp(url) == before)
+        await closeAll()
+
+        let noteCheck = "quit: ⌘Q on an unedited tab with a note draft asks, and Cancel keeps the edit"
+        let source = "Keep this line.\n"
+        let noteURL = write("quit/note-draft.md", source)
+        guard let noteDocument = await open(noteURL), let noteWindow = window(noteDocument) else {
+            check(noteCheck, false, "could not open the saved fixture")
+            return
+        }
+        let view = textView(noteDocument)
+        let selected = (source as NSString).range(of: "line.")
+        view.arm(caret: selected.location)
+        view.setSelectedRange(selected)
+        await press("m", [.command, .option])
+        var field: Notes.Field? {
+            guard Notes.field?.isShown == true else { return nil }
+            return Notes.field?.contentViewController as? Notes.Field
+        }
+        let openedForQuit = await until(2) { field?.input.window != nil && field?.input.window?.firstResponder === field?.input }
+        let draft = "Draft for quit."
+        if openedForQuit {
+            await pause(0.3)
+            await type(draft)
+        }
+        let fieldBeforeQuit = field?.input.string
+        let textBeforeQuit = noteDocument.content.snapshot()
+        let editedBeforeQuit = noteDocument.isDocumentEdited
+        let onlyDocument = documents.count == 1
+        let ready = openedForQuit && fieldBeforeQuit == draft && textBeforeQuit == source && !editedBeforeQuit && onlyDocument
+        let beforeQuitDetail = "opened \(openedForQuit), field matches \(fieldBeforeQuit == draft), "
+            + "field \(fieldBeforeQuit?.debugDescription ?? "nil"), expected field \(draft.debugDescription), "
+            + "source matches \(textBeforeQuit == source), source \(textBeforeQuit.debugDescription), "
+            + "edited before \(editedBeforeQuit), only document \(onlyDocument)"
+        guard ready else {
+            check(noteCheck, false, beforeQuitDetail)
+            if field != nil { await press(.escape) }
+            await closeAll()
+            return
+        }
+        post(characters: "q", code: 12, [.command])
+        let noteAsked = await until(3) { noteWindow.attachedSheet != nil || NSApp.modalWindow != nil }
+        if noteAsked {
+            await pause(0.4)
+            post(characters: "\u{1B}", code: 53, [])
+        }
+        let noteDismissed = await until(3) { noteWindow.attachedSheet == nil && NSApp.modalWindow == nil }
+        await pause(0.3)
+        await drain()
+        let keptNote = "Keep this line.<!-- note: Draft for quit. -->\n"
+        let noteText = noteDocument.content.snapshot()
+        let noteKept = documents.contains { $0 === noteDocument } && noteWindow.isVisible
+        let diskMatches = bytes(noteURL) == Array(source.utf8)
+        check(noteCheck, noteAsked && noteDismissed && noteKept && noteDocument.isDocumentEdited && noteText == keptNote && diskMatches,
+              beforeQuitDetail + ", question seen \(noteAsked), dismissed \(noteDismissed), window stayed open \(noteKept), "
+              + "edited after \(noteDocument.isDocumentEdited), kept text matches \(noteText == keptNote), "
+              + "text \(noteText.debugDescription), expected text \(keptNote.debugDescription), disk matches \(diskMatches), "
+              + "disk \(text(noteURL)?.debugDescription ?? "nil"), expected disk \(source.debugDescription), "
+              + "field after \(field?.input.string.debugDescription ?? "nil")")
+        await closeAll()
     }
 
     // MARK: open from outside

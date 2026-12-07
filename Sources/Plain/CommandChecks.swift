@@ -128,7 +128,7 @@ extension StyleChecks {
         record("palette: it holds the Format then the Table commands, not itself",
                titles.first == "Bold" && titles.contains("Heading 6") && titles.contains("Code Block") && titles.contains("Insert Table")
                    && titles.contains("Table of Contents") && titles.contains("Line Up Columns") && !titles.contains("Command…")
-                   && Array(titles.suffix(4)) == ["Go to Section…", "Next Change", "Previous Change", "Show Contents"], "\(titles)")
+                   && Array(titles.suffix(5)) == ["Go to Section…", "Next Change", "Previous Change", "Show Contents", "Show Notes in Margin"], "\(titles)")
         record("palette: Link is on ⇧⌘K", link.map { Commands.keys($0.keyEquivalent, $0.keyEquivalentModifierMask) } == "⇧⌘K", "")
         let format = PlainEditorView.formatMenu()
         record("menu: Format > Command… is on ⌘K, first",
@@ -165,6 +165,10 @@ extension StyleChecks {
                agentTitle(.claude) == "Send My Edits to Claude" && agentTitle(.codex) == "Send My Edits to Codex"
                    && agentTitle(nil) == "Send My Edits to Agent…", "")
         let all = Commands.commands(Commands.paletteItems, agent: AgentCommand(writer: .claude, keys: "⇧⌘D") {})
+        let margin = Commands.paletteItems.first { $0.title == "Show Notes in Margin" }
+        record("palette: Show Notes in Margin is in View on ⌃⌘M",
+               all.contains { $0.title == "Show Notes in Margin" && $0.section == .view }
+                   && margin.map { Commands.keys($0.keyEquivalent, $0.keyEquivalentModifierMask) } == "⌃⌘M", "")
         let order = all.map(\.section).reduce(into: [Commands.Section]()) { if $0.last != $1 { $0.append($1) } }
         record("palette: Agent, then Text (Bold to Open Link), Blocks (headings to Table of Contents), Table, Navigate, View, each once",
                order == [.agent, .text, .blocks, .table, .navigate, .view] && all.filter { $0.section == .blocks }.last?.title == "Table of Contents" && all.filter { $0.section == .text }.map(\.title)

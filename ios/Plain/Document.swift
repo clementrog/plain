@@ -1,0 +1,307 @@
+import Foundation
+import Combine
+import PlainKit
+
+@MainActor
+final class Document: ObservableObject {
+    @Published var text=""
+    @Published var current:Recent?
+    @Published var recents:[Recent]=[]
+    @Published var macs:[PairedMac]=[]
+    @Published var offline=false
+    @Published var verified=false
+    @Published var loaded=false
+    @Published var busy=false
+    @Published var error:String?
+    @Published var recentsError:String?
+    @Published var conflicts:[SavedConflict]=[]
+    var base=Data()
+    var hash=""
+    var modified:Double=0
+    var bom=false
+    var selection=0
+    var top=0
+    private(set) var generation=0
+    private var identity=UUID()
+    private var checking:UUID?
+    var pendingAnchor:String?
+    private var readTask:Task<Void,Never>?
+    private var pollTask:Task<Void,Never>?
+    private var persisting:Task<Void,Never>?
+    let store:FileStore
+    let client:BridgeClient
+    weak var undoManager:UndoManager?
+    var applyEdits:(([LineMerge.Edit])->Void)?
+    var bytes:Data { (bom ? Data([0xEF,0xBB,0xBF]) : Data())+Data(text.utf8) }
+    var dirty:Bool { bytes != base }
+    var editable:Bool { verified && !offline }
+    var yaml:Bool { ["yml","yaml"].contains(URL(fileURLWithPath:current?.source.path ?? "").pathExtension.lowercased()) }
+    init(store:FileStore=FileStore(),client:BridgeClient=BridgeClient()) { self.store=store;self.client=client }
+    func start(restored:()->Void = {}) async {
+        #if DEBUG || PLAIN_TESTING
+        if let path=ProcessInfo.processInfo.environment["PLAIN_TEST_BRIDGE_PATH"] {
+            macs=[PairedMac(id:"fixture",name:"Test Mac",address:"http://127.0.0.1:7494",token:"plain-fixture-token")]
+            await refresh()
+            if ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] != "recents" {
+                await open(Recent(source:.mac(id:"fixture",path:path),name:"plan.md",place:"Test Mac › projects",modified:Date().timeIntervalSince1970))
+                if ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] == "offline" { offline=true;verified=false;stopPolling() }
+            }
+            restored();return
+        }
+        #endif
+        do { macs=try await Task.detached { try Keychain.load() }.value } catch { self.error=error.localizedDescription }
+        recents=await store.recents()
+        if let recovery=await store.recovery() {
+            current=recovery.recent;base=recovery.base;hash=recovery.hash;modified=recovery.modified
+            selection=recovery.selection;top=recovery.top;conflicts=recovery.conflicts
+            if let raw=try? RawText(recovery.draft) { text=raw.text;bom=raw.bom;loaded=true }
+            offline=true;verified=false
+        }
+        restored()
+        if current != nil { await verifyCurrent();startPolling() }
+        await refresh()
+    }
+    func refresh() async {
+        recentsError=nil
+        for mac in macs {
+            do {
+                let incoming=try await client.recents(mac).map { Recent(source:.mac(id:mac.id,path:$0.path),name:$0.name,place:mac.name+" › "+$0.place,modified:$0.modified) }
+                recents.removeAll { if case .mac(let id,_)=$0.source { return id == mac.id };return false }
+                recents += incoming
+            } catch { recentsError=error.localizedDescription }
+        }
+        recents.sort { $0.modified > $1.modified }
+        try? await store.recents(recents)
+    }
+    func addMac(_ mac:PairedMac) async throws {
+        _=try await client.recents(mac)
+        var updated=macs;updated.append(mac)
+        try Keychain.save(updated);macs=updated
+        await refresh()
+    }
+    func open(_ recent:Recent) async {
+        FrameMetrics.event("open")
+        stopPolling();identity=UUID()
+        let session=identity
+        // Reserve the open while the cache actor is suspended. Foreground verification must
+        // not claim a read of either no file or the previous file under the new identity.
+        checking=session
+        let cacheBegan=ProcessInfo.processInfo.systemUptime
+        let cached=await store.cached(recent.source)
+        FrameMetrics.event("cache_lookup_done")
+        FrameMetrics.cached((ProcessInfo.processInfo.systemUptime-cacheBegan)*1000,hit:cached != nil)
+        guard identity == session else { return }
+        checking=nil
+        // Do not construct an empty reader while the cache lookup is suspended.
+        generation += 1;loaded=false;pendingAnchor=nil;error=nil
+        current=recent;text="";bom=false;base=Data();hash="";conflicts=[];selection=0;top=0;verified=false;offline=false
+        if let cached {
+            adopt(cached.bytes,hash:cached.hash,modified:cached.modified)
+            offline=true;verified=false
+        }
+        await verifyCurrent()
+        if identity == session { startPolling() }
+    }
+    private func mac(for source:FileSource) -> PairedMac? {
+        guard case .mac(let id,_)=source else { return nil };return macs.first { $0.id == id }
+    }
+    private func adopt(_ bytes:Data,hash:String,modified:Double) {
+        guard let raw=try? RawText(bytes) else { error="This file is not UTF-8.";return }
+        text=raw.text;bom=raw.bom;base=bytes;loaded=true;self.hash=hash;self.modified=modified;generation += 1
+        FrameMetrics.event("text_set")
+    }
+    func edit(_ value:String) {
+        guard Data(value.utf8) != Data(text.utf8) else { return }
+        let old=Array(text.utf16),new=Array(value.utf16)
+        var start=0
+        while start < min(old.count,new.count),old[start] == new[start] { start += 1 }
+        var end=0
+        while end < min(old.count-start,new.count-start),old[old.count-1-end] == new[new.count-1-end] { end += 1 }
+        let replaced=NSRange(location:start,length:old.count-start-end),delta=new.count-old.count
+        for i in conflicts.indices {
+            var c=conflicts[i]
+            if NSMaxRange(replaced) <= c.location { c.location += delta }
+            else if replaced.location < c.location+c.length { let finish=max(c.location+c.length+delta,start+new.count-old.count+replaced.length);c.location=min(c.location,start);c.length=max(0,finish-c.location) }
+            conflicts[i]=c
+        }
+        text=value;generation += 1;persist()
+    }
+    func displayed() {
+        guard let current,loaded else { return }
+        let shown=bytes
+        Task { try? await store.seen(shown,source:current.source) }
+        persist()
+    }
+    func persist() {
+        guard let current else { return }
+        let recovery=Recovery(recent:current,base:base,draft:bytes,hash:hash,modified:modified,conflicts:conflicts,selection:selection,top:top)
+        persisting?.cancel()
+        persisting=Task { if !Task.isCancelled { do { try await store.recovery(recovery) } catch { self.error=error.localizedDescription } } }
+    }
+    func flush() async { persist();await persisting?.value }
+    func verifyCurrent() async {
+        // Foreground activation can arrive while open is awaiting its cache. A no-file task
+        // must not claim this identity and make the real open skip its first read.
+        guard current != nil else { FrameMetrics.event("verify_no_current");return }
+        let checkingIdentity=identity
+        if checking == checkingIdentity {
+            FrameMetrics.event("verify_coalesced")
+            await readTask?.value
+            return
+        }
+        checking=checkingIdentity;defer { if checking == checkingIdentity { checking=nil;readTask=nil } }
+        let task=Task { await readCurrent() };readTask=task
+        await task.value
+    }
+    private func readCurrent() async {
+        guard let recent=current else { FrameMetrics.event("read_no_current");return }
+        let key=recent.id,token=generation,previousHash=hash,session=identity
+        do {
+            let remote:RemoteFile
+            if let mac=mac(for:recent.source) {
+                let initialRead = !loaded,readBegan=ProcessInfo.processInfo.systemUptime
+                remote=try await client.read(mac,path:recent.source.path)
+                if initialRead { FrameMetrics.addRead((ProcessInfo.processInfo.systemUptime-readBegan)*1000) }
+            }
+            else if case .mac=recent.source { throw BridgeFailure.message("Add this Mac again in Settings.") }
+            else { let bytes=try await store.read(recent.source);remote=RemoteFile(bytes:bytes,hash:BridgeClient.hash(bytes),modified:try await store.modificationDate(recent.source)) }
+            guard !Task.isCancelled,current?.id == key,identity == session,generation == token,hash == previousHash else { FrameMetrics.event("read_discarded cancelled=\(Task.isCancelled) generation=\(generation)/\(token) hash=\(hash == previousHash) session=\(identity == session)");return }
+            if dirty { if remote.bytes != base { merge(remote) } }
+            else if !loaded || remote.bytes != base { adopt(remote.bytes,hash:remote.hash,modified:remote.modified) }
+            hash=remote.hash;modified=remote.modified;verified=true;offline=false
+            if case .mac(let id,_)=recent.source,let path=remote.path,path != recent.source.path {
+                recents.removeAll { $0.id == recent.id }
+                current=Recent(source:.mac(id:id,path:path),name:URL(fileURLWithPath:path).lastPathComponent,place:recent.place,modified:remote.modified)
+            }
+            updateRecent(modified:remote.modified)
+            try await store.cache(CachedFile(bytes:remote.bytes,hash:remote.hash,modified:remote.modified),source:current?.source ?? recent.source)
+            persist()
+        } catch { guard !Task.isCancelled,current?.id == key,identity == session,generation == token else { return };offline=true;verified=false;self.error=error.localizedDescription;persist() }
+    }
+    func pollOnce() async {
+        FrameMetrics.event("poll_tick")
+        guard let recent=current,(!dirty || offline),let mac=mac(for:recent.source),!busy,checking != identity else { return }
+        let checkingIdentity=identity
+        checking=checkingIdentity;defer { if checking == checkingIdentity { checking=nil } }
+        let key=recent.id,token=generation,previousHash=hash,session=identity
+        do {
+            let version=try await client.version(mac,path:recent.source.path)
+            guard !Task.isCancelled,current?.id == key,identity == session,generation == token,hash == previousHash else { return }
+            if version.hash != hash || offline { await readCurrent() }
+        } catch { guard !Task.isCancelled,current?.id == key,identity == session,generation == token else { return };offline=true;verified=false;self.error=error.localizedDescription;persist() }
+    }
+    func startPolling() {
+        pollTask?.cancel()
+        guard current != nil else { return }
+        pollTask=Task { while !Task.isCancelled { do { try await Task.sleep(for:.seconds(3)) } catch { return };if !Task.isCancelled { await pollOnce() } } }
+    }
+    func stopPolling() { FrameMetrics.event("stop_polling");pollTask?.cancel();pollTask=nil;readTask?.cancel();readTask=nil }
+    @discardableResult
+    func save() async -> Bool {
+        guard let recent=current,editable,!busy else { return false }
+        let sent=bytes,token=generation,expected=hash,key=recent.id,session=identity
+        busy=true;defer { busy=false }
+        do {
+            let version:RemoteVersion
+            if let mac=mac(for:recent.source) { version=try await client.write(mac,path:recent.source.path,bytes:sent,hash:expected) }
+            else {
+                switch try await store.write(sent,source:recent.source,base:base) {
+                case .saved: version=RemoteVersion(hash:BridgeClient.hash(sent),modified:Date().timeIntervalSince1970)
+                case .changed(let bytes): throw BridgeFailure.conflict(RemoteFile(bytes:bytes,hash:BridgeClient.hash(bytes),modified:Date().timeIntervalSince1970))
+                }
+            }
+            guard current?.id == key,identity == session else { return false }
+            base=sent;hash=version.hash;modified=version.modified
+            updateRecent(modified:version.modified)
+            if generation == token { conflicts=[] }
+            try await store.cache(CachedFile(bytes:sent,hash:hash,modified:modified),source:recent.source)
+            persist();return !dirty
+        } catch BridgeFailure.conflict(let fresh) {
+            guard current?.id == key,identity == session else { return false };merge(fresh);persist();return false
+        } catch { guard current?.id == key,identity == session else { return false };self.error=error.localizedDescription;offline=true;verified=false;persist();return false }
+    }
+    private func merge(_ remote:RemoteFile) {
+        guard let old=try? RawText(base),let theirs=try? RawText(remote.bytes) else { error="This file is not UTF-8.";return }
+        let oldConflicts=conflicts
+        let result=LineMerge.result(base:old.text,mine:text,theirs:theirs.text,yaml:yaml)
+        var merged=text as NSString
+        for edit in result.edits.reversed() { merged=merged.replacingCharacters(in:edit.range,with:edit.text) as NSString }
+        text=merged as String
+        conflicts=result.conflicts.map { SavedConflict(location:$0.range.location,length:$0.range.length,yours:merged.substring(with:$0.range),theirs:$0.theirs,base:$0.base) }
+        base=remote.bytes;hash=remote.hash;modified=remote.modified;generation += 1
+        undoManager?.beginUndoGrouping()
+        registerConflictUndo(oldConflicts)
+        applyEdits?(result.edits)
+        undoManager?.endUndoGrouping()
+        error=conflicts.isEmpty ? "The Mac changed. Review the merged text, then Save again." : "Both versions are kept. Resolve the overlapping lines before saving."
+    }
+    func resolve(_ index:Int,takeMac:Bool) {
+        guard conflicts.indices.contains(index) else { return }
+        undoManager?.beginUndoGrouping()
+        defer { undoManager?.endUndoGrouping() }
+        registerConflictUndo(conflicts)
+        let conflict=conflicts.remove(at:index)
+        if takeMac {
+            let range=NSRange(location:conflict.location,length:conflict.length)
+            let value=(text as NSString).replacingCharacters(in:range,with:conflict.theirs)
+            edit(value);applyEdits?([(range,conflict.theirs)])
+        }
+        generation += 1;persist()
+    }
+    private func registerConflictUndo(_ old:[SavedConflict]) {
+        undoManager?.registerUndo(withTarget:self) { document in
+            MainActor.assumeIsolated {
+                document.registerConflictUndo(document.conflicts)
+                document.conflicts=old;document.persist()
+            }
+        }
+    }
+    func discard() async {
+        if let raw=try? RawText(base) { text=raw.text;bom=raw.bom };conflicts=[];generation += 1
+        current=nil;identity=UUID();stopPolling();persisting?.cancel();await persisting?.value;try? await store.recovery(nil)
+    }
+    func close() async { current=nil;identity=UUID();stopPolling();persisting?.cancel();await persisting?.value;try? await store.recovery(nil) }
+    private func updateRecent(modified:Double) {
+        guard var recent=current else { return };recent.modified=modified;current=recent
+        if let index=recents.firstIndex(where:{ $0.id == recent.id }) { recents[index]=recent }
+        else { recents.append(recent) }
+        recents.sort { $0.modified > $1.modified }
+        let snapshot=recents
+        Task { try? await store.recents(snapshot) }
+    }
+    func openRelative(_ destination:String) async {
+        guard let current else { return }
+        let parts=destination.split(separator:"#",maxSplits:1,omittingEmptySubsequences:false)
+        let name=String(parts[0]).removingPercentEncoding ?? String(parts[0])
+        let url=URL(fileURLWithPath:current.source.path).deletingLastPathComponent().appending(path:name).standardizedFileURL
+        if case .mac(let id,_)=current.source {
+            await open(Recent(source:.mac(id:id,path:url.path),name:url.lastPathComponent,place:current.place,modified:0))
+        } else { _=await importURL(url,inPlace:true) }
+        pendingAnchor=parts.count > 1 ? String(parts[1]).removingPercentEncoding : nil
+        objectWillChange.send()
+    }
+    func importURL(_ url:URL,inPlace:Bool) async -> [Recent] {
+        do {
+            let (source,bytes)=try await store.imported(url,inPlace:inPlace)
+            return await openImported(source:source,bytes:bytes,name:url.lastPathComponent,inPlace:inPlace)
+        } catch { self.error=error.localizedDescription;return [] }
+    }
+    func openImported(source:FileSource,bytes:Data,name:String,inPlace:Bool) async -> [Recent] {
+        do {
+            let modified=try await store.modificationDate(source)
+            let place=inPlace ? try await store.place(source) : "On My iPhone › Plain"
+            let local=Recent(source:source,name:name,place:place,modified:modified)
+            var matches:[Recent]=[]
+            if !inPlace {
+                for candidate in recents where candidate.name == local.name {
+                    guard let mac=mac(for:candidate.source) else { continue }
+                    if let fresh=try? await client.read(mac,path:candidate.source.path),BridgeClient.hash(fresh.bytes) == BridgeClient.hash(bytes) { matches.append(candidate) }
+                }
+            }
+            if matches.count == 1 { await open(matches[0]);return [] }
+            recents.removeAll { $0.id == local.id };recents.append(local);recents.sort { $0.modified > $1.modified };try await store.recents(recents)
+            if matches.count > 1 { return matches+[local] }
+            await open(local);return []
+        } catch { self.error=error.localizedDescription;return [] }
+    }
+}

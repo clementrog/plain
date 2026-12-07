@@ -476,11 +476,14 @@ private struct Walker: MarkupVisitor {
         let content = contentEnd(of: image)
         if let range {
             style(link: range, textEndsAt: content, destination: image.source, bracketAt: 1)
+#if os(macOS)
             diagram(image, range)
+#endif
         }
         return range
     }
 
+#if os(macOS)
     private mutating func diagram(_ image: Image, _ range: Range<Int>) {
         guard let destination = image.source, Diagrams.fileExtension(destination) != nil,
               image.parent is Paragraph, image.parent?.parent is Markdown.Document,
@@ -500,6 +503,7 @@ private struct Walker: MarkupVisitor {
         }
     }
 
+#endif
     /// Visits the children and tells where the last of them ends.
     private mutating func contentEnd(of node: Markup) -> Int? {
         var end: Int?
@@ -624,7 +628,9 @@ private struct Walker: MarkupVisitor {
                 // The marker of a table of contents, alone on its line: hidden, but on the revealed line.
                 let line = source.line(of: start)
                 let whole = String(decoding: units[source.lineStarts[line]..<source.lineEnds[line]], as: UTF16.self)
+#if os(macOS)
                 if Contents.isMarker(whole) { paint([.marker, .tocMarker], start..<index) }
+#endif
                 continue
             }
             paint(.note, start..<index)
@@ -941,6 +947,9 @@ private struct Walker: MarkupVisitor {
 
     private mutating func style(table range: Range<Int>) {
         let covered = lines(range)
+#if canImport(UIKit)
+        paint(.phoneTable, source.lineStarts[covered.lowerBound]..<source.lineLimit(covered.upperBound))
+#endif
         var rows: [TableShape.Row] = []
         for line in covered {
             var index = line == covered.lowerBound ? range.lowerBound : source.lineStarts[line]

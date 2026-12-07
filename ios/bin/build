@@ -1,0 +1,27 @@
+#!/bin/sh
+# Build and test on our own simulator, without opening Simulator.app.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p build
+fixture="$(pwd)/build/fixture-fast-$$"
+mkdir -p "$fixture"
+bin/fixture "$fixture" >build/fixture-fast.log 2>&1 &
+fixture_pid=$!
+trap 'kill "$fixture_pid" 2>/dev/null || true; rm -rf "$fixture"' EXIT INT TERM
+attempt=0
+while [ ! -f "$fixture/ready" ]; do
+  kill -0 "$fixture_pid" 2>/dev/null || { cat build/fixture-fast.log; exit 1; }
+  attempt=$((attempt+1)); [ "$attempt" -lt 60 ] || { echo 'fixture timed out'; exit 1; }
+  sleep 1
+done
+xcodegen generate --quiet
+destination=${PLAIN_SIMULATOR:-"platform=iOS Simulator,name=Plain iphone-core,OS=latest"}
+log=build/build.log
+if TEST_RUNNER_PLAIN_FIXTURE_PATH="$fixture/plan.md" TEST_RUNNER_PLAIN_BRIDGE_FIXTURE_PATH="$fixture/plan.md" TEST_RUNNER_PLAIN_LOOPBACK_TEST_LOGIN="owner@example.test" xcodebuild -project Plain.xcodeproj -scheme Plain -configuration Debug -destination "$destination" -derivedDataPath build/DerivedData -parallel-testing-enabled NO -skip-testing:PlainPhoneUITests/PhoneJourneys/testScreenshots test >"$log" 2>&1; then result=0; else result=$?; fi
+if [ "$result" -ne 0 ]; then
+  rg 'error:|failed|FAILED' "$log" | head -50 || true
+  echo "build or tests failed: $log"
+  exit "$result"
+fi
+rg 'Executed [0-9]+ tests?, with|TEST SUCCEEDED' "$log" | tail -3
+echo "app: $(pwd)/build/DerivedData/Build/Products/Debug-iphonesimulator/PlainPhone.app"

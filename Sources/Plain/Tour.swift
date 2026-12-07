@@ -113,7 +113,7 @@ final class Tour {
     }
 
     /// The window's size in every picture. Another tab of the window takes the size of the one in front.
-    static let size = NSSize(width: 1100, height: 800)
+    nonisolated static let size = NSSize(width: 1100, height: 800)
 
     private func state(_ slug: String, _ what: String, _ reached: Bool, _ why: @autoclosure () -> String,
                        size: NSSize = Tour.size, settle: Double = 0.4) async {
@@ -162,6 +162,145 @@ final class Tour {
         document.updateChangeCount(.changeCleared)
         document.close()
         await driver.drain()
+    }
+
+    private func noteDesigns() async {
+        let words = "Would this fit better in the spring review? Ask the team before we commit, and keep only the questions that help us decide what to ship in March."
+        let comments = [
+            Notes.comment(words),
+            Notes.comment("Add the source and the actual numbers for the last three months. Ask which month readers came back most often, and give one reason why."),
+            Notes.comment("Keep this as the last question."),
+        ]
+        let simple = """
+        # Questions for Thursday
+
+        1. Who should see the first edition, and where do they already spend their mornings?
+
+        2. Which promise in the plan could a reader check for themselves?\(comments[0])
+
+        3. What have readers come back to this year, and why that one?
+        """
+        let withMargin = """
+        # Questions for Thursday
+
+        These questions are for the team to work through before we pick a date for the first edition.
+
+        1. Who should see the first edition, and where do they already spend their mornings?
+
+        2. Which promise in the plan could a reader check for themselves?\(comments[0])
+
+        3. What have readers come back to this year, and why that one?\(comments[1])
+
+        4. What do we plan to publish in the first week, and what can wait until the second?
+
+        5. Who decides if we take on another idea in April?\(comments[2])
+        """
+        let originalFont = PlainEditorView.font, originalSize = PlainEditorView.fontSize
+        PlainEditorView.font = .systemSans
+        PlainEditorView.fontSize = 16
+        defer {
+            Notes.restoreMargin(from: nil)
+            PlainEditorView.font = originalFont
+            PlainEditorView.fontSize = originalSize
+        }
+
+        func prepare(_ document: Document, _ window: NSWindow, size: NSSize) async {
+            await front(document)
+            window.setFrame(NSRect(origin: window.frame.origin, size: size), display: true)
+            await caret(at: 0, in: document)
+        }
+        func capture(_ slug: String, _ description: String, window: NSWindow, size: NSSize,
+                     dark: Bool, reached: @autoclosure () -> Bool, reason: String) async {
+            await driver.pause(0.4)
+            let appearance = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+            guard window.isVisible, window.frame.size == size, appearance == (dark ? .darkAqua : .aqua) else {
+                return miss(slug, "the capture window did not have the requested size or appearance")
+            }
+            if reached() { shoot(slug, description) } else { miss(slug, reason) }
+        }
+        let themes = [(false, "light"), (true, "dark")]
+        let boxSize = NSSize(width: 1200, height: 440)
+        let marginSize = NSSize(width: 1200, height: 580)
+        let file = driver.write("tour/note-box/launch-plan.md", simple)
+        if let document = await driver.open(file), let window = driver.window(document) {
+            await prepare(document, window, size: boxSize)
+            let view = driver.textView(document)
+            for (dark, name) in themes {
+                await appearance(dark)
+                await hover(at: NSPoint(x: 8, y: 30), in: document)
+                if let mark = view.noteMarks.visibleMarks().first?.mark {
+                    let center = view.convert(NSPoint(x: mark.midX, y: mark.midY), to: nil)
+                    await driver.click(at: center, in: window)
+                    await driver.until(2) { Notes.field?.isShown == true }
+                    await capture("edit-a-note-\(name)", "The note open in the box over a dimmed page",
+                                  window: window, size: boxSize, dark: dark,
+                                  reached: Notes.field?.isShown == true
+                                      && (Notes.field?.contentViewController as? Notes.Field)?.input.string == words
+                                      && driver.editor(document).subviews.contains { $0 is NoteDim },
+                                  reason: "the note field or dim view was missing")
+                    await driver.press(.escape)
+                    await driver.until(2) { Notes.field == nil && !self.driver.editor(document).subviews.contains { $0 is NoteDim } }
+                    await hover(at: center, in: document)
+                    await capture("hover-a-note-\(name)", "The read-only card over its note mark",
+                                  window: window, size: boxSize, dark: dark, reached: view.noteMarks.isShowingCard,
+                                  reason: "the hover card was missing")
+                } else {
+                    miss("edit-a-note-\(name)", "no visible note mark")
+                    miss("hover-a-note-\(name)", "no visible note mark")
+                }
+            }
+            await close(document)
+        } else {
+            for (_, name) in themes {
+                miss("edit-a-note-\(name)", "launch-plan.md did not open")
+                miss("hover-a-note-\(name)", "launch-plan.md did not open")
+            }
+        }
+
+        let marginFile = driver.write("tour/note-margin/launch-plan.md", withMargin)
+        if let document = await driver.open(marginFile), let window = driver.window(document) {
+            await prepare(document, window, size: marginSize)
+            let view = driver.textView(document), margin = view.noteMarks.margin
+            await driver.press("m", [.control, .command])
+            for (dark, name) in themes {
+                await appearance(dark)
+                let rowsReady = await driver.until(2) { margin.frames.count == 3 }
+                guard rowsReady, let first = margin.frames.first,
+                      let second = view.noteMarks.visibleMarks().dropFirst().first else {
+                    miss("note-margin-\(name)", "three notes and their marks were not visible")
+                    miss("edit-a-note-in-the-margin-\(name)", "three notes and their marks were not visible")
+                    continue
+                }
+                let mark = view.convert(NSPoint(x: second.mark.midX, y: second.mark.midY), to: nil)
+                await hover(at: mark, in: document)
+                await capture("note-margin-\(name)", "Three margin notes, the second expanded on hover",
+                              window: window, size: marginSize, dark: dark,
+                              reached: view.noteMarks.hasMargin && margin.frames.count == 3
+                                  && margin.isActive(second.note.range.location) && !margin.isTruncated(second.note)
+                                  && margin.frames[1].height > 52 && margin.field == nil,
+                              reason: "the second margin note did not expand beyond two lines")
+
+                await driver.click(at: view.convert(NSPoint(x: first.midX, y: first.minY + 10), to: nil), in: window)
+                await driver.until(2) { margin.field?.input.string == words }
+                await capture("edit-a-note-in-the-margin-\(name)", "The first margin note open in place",
+                              window: window, size: marginSize, dark: dark,
+                              reached: margin.field?.input.string == words && margin.field?.input === window.firstResponder
+                                  && Notes.field == nil && !driver.editor(document).subviews.contains { $0 is NoteDim },
+                              reason: "the in-place editor did not open with focus")
+                if margin.field != nil {
+                    await driver.press(.escape)
+                    await driver.until(2) { margin.field == nil }
+                }
+            }
+            Notes.restoreMargin(from: nil)
+            await close(document)
+        } else {
+            for (_, name) in themes {
+                miss("note-margin-\(name)", "launch-plan.md did not open")
+                miss("edit-a-note-in-the-margin-\(name)", "launch-plan.md did not open")
+            }
+        }
+        await appearance(false)
     }
 
     private func bar(_ document: Document) -> String { document.editorController?.titleView.summary ?? "" }
@@ -300,6 +439,7 @@ final class Tour {
         await state("note-hover", "The pointer over the second note's mark: its card", view.noteMarks.hovered != nil,
                     "no note mark under the pointer")
         await hover(at: NSPoint(x: 5, y: 5), in: handoff)
+        await noteDesigns()
 
         // 6. What changed: a file rewritten on disk after it was seen.
         let statusURL = driver.write("tour/release-notes.md", Self.notesBefore)

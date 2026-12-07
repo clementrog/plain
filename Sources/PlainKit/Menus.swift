@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 /// The Format and Table menus of Plain, ready for a host app's menu bar. Their items have no
@@ -74,3 +75,5 @@ extension PlainEditorView {
         return table
     }
 }
+
+#endif

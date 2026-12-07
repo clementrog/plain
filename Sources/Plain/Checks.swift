@@ -10,9 +10,6 @@ enum Checks {
     static func runHeadless(_ arguments: [String]) -> Int32? {
         guard let command = arguments.first else { return nil }
         let rest = Array(arguments.dropFirst())
-        // For agents, not a check: it reads the store the app uses.
-        if command == "--changes" { return Changes.run(rest) }
-        if command == "--diagram" { return DiagramCommand.run(rest) }
         let check: ([String]) -> Int32
         switch command {
         case "--roundtrip": check = roundTrip

@@ -46,7 +46,7 @@ Your unsaved edits are safe when an agent writes to the same file. If you change
 
 ### Leave notes
 
-Select some text, press <kbd>⌥⌘M</kbd> and type. The note is saved in the file as `<!-- note: … -->`. Then tell your agent "apply my notes".
+Select some text, press <kbd>⌥⌘M</kbd> and type. The note is saved in the file as `<!-- note: … -->`. Click a note's mark to change it or delete it. Turn on View > Show Notes in Margin to read and edit notes beside the text in a wide window. Then tell your agent "apply my notes".
 
 ### Show your edits
 
@@ -90,6 +90,7 @@ An agent can file one for you:
 | <kbd>⇧⌘O</kbd> | Go to a section |
 | <kbd>⇧Return</kbd> | Plain line break |
 | <kbd>⌥⌘M</kbd> | Add a note |
+| <kbd>⌃⌘M</kbd> | Show notes in the right margin |
 | <kbd>⇧⌘D</kbd> | Send to Agent |
 | <kbd>⌥⌘R</kbd> | Review all changes |
 | <kbd>⌥⌘G</kbd> | Next change |
@@ -140,3 +141,13 @@ Contributions are welcome. For anything bigger than a small fix, open an [issue]
 ## License
 
 [MIT](LICENSE)
+
+## iPhone development
+
+The iOS 26 app uses the local PlainKit package. Run `ios/bin/build` with Xcodegen installed. It generates the Xcode project and runs hosted tests headlessly on a simulator named `Plain iphone-core`. Set `PLAIN_SIMULATOR='platform=iOS Simulator,id=UDID'` to use your isolated device. Do not open Simulator.app for these checks.
+
+Build the Mac file bridge with `swift build --product plain-bridge`. It listens only on `127.0.0.1:7493` and accepts files under `~/projects`, `~/clients` and `~/.claude/plans`. Every request checks the Tailscale host, owner login and pairing token. Recents includes up to 5,000 files changed in 14 days. Source files are written only after an explicit Save with a matching content hash.
+
+At landing, explicitly run `scripts/install-bridge.sh` to install the per-user LaunchAgent. Run the installed `~/Library/Application Support/PlainBridge/plain-bridge --token` locally to see its pairing token, or `--new-token` to rotate it. Configure Tailscale Serve with `tailscale serve --bg --https=7492 http://127.0.0.1:7493`, keep Funnel off, then add that Mac's HTTPS tailnet address and token in the phone's Settings. Serve supplies the owner login header.
+
+For the simulator harness only, `plain-bridge --loopback-test owner@example.test` uses the identity `127.0.0.1:7493`. Token and login checks remain enabled. The LaunchAgent never passes this flag. Bridge tests create temporary files and use this loopback identity without reading or writing personal documents.

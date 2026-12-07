@@ -24,6 +24,10 @@ if arguments.first == "--deliver" { exit(Remote.runDeliver(Array(arguments.dropF
 if arguments.first == "--owner" { exit(Remote.runOwner(Array(arguments.dropFirst()))) }
 if arguments.first == "--open-session" { exit(Remote.runOpenSession(Array(arguments.dropFirst()))) }
 
+// Agents also run these from sandboxes or SSH sessions, where AppKit cannot register an app.
+if arguments.first == "--changes" { exit(Changes.run(Array(arguments.dropFirst()))) }
+if arguments.first == "--diagram" { exit(DiagramCommand.run(Array(arguments.dropFirst()))) }
+
 if arguments.first == "--selftest" {
     let unknown = MainActor.assumeIsolated { SelfTest.unknownGroups(in: Array(arguments.dropFirst())) }
     if !unknown.isEmpty {

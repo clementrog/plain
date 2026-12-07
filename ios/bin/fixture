@@ -1,0 +1,7 @@
+#!/bin/sh
+# Private test binary, temporary files and fixture identity. No installed state.
+set -eu
+cd "$(dirname "$0")/../.."
+mkdir -p ios/build
+swiftc -swift-version 5 Sources/PlainBridge/Door.swift Sources/PlainBridge/HTTP.swift Sources/PlainBridge/Files.swift Sources/PlainBridge/AtomicFile.swift ios/Harness/main.swift -o ios/build/bridge-fixture
+exec ios/build/bridge-fixture "$1"

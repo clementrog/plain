@@ -1,9 +1,12 @@
+#if os(macOS)
 import AppKit
+import QuartzCore
 
 /// Notes for an agent: `<!-- note: … -->` in the text, where the parser reads HTML. The styler
 /// finds them (`Walker.findNotes`), hides them like markers, and the layout manager draws a small
-/// mark in place of each one's first character. The pointer over a mark, or a click on it, shows
-/// the note's text on a card. Add Note puts one after the selection, or on a line of its own above
+/// mark in place of each one's first character. The pointer over a mark shows the note's text on a
+/// card; a click on it, or on its comment shown beside the caret, opens it to edit or delete
+/// (`editNote`). Add Note puts one after the selection, or on a line of its own above
 /// a code block or a table, whose mark is then in the right margin. Next and Previous Note go
 /// from one to the next, Delete Note takes the one at the caret out. Each is an ordinary edit.
 package enum Notes {
@@ -11,7 +14,7 @@ package enum Notes {
     package static let markRoom: CGFloat = 18
 
     /// A small speech bubble, soft amber, in the middle of its room at the height of a capital.
-    static func drawMark(over room: NSRect, lineTop: CGFloat, lit: Bool) {
+    static func drawMark(over room: NSRect, lineTop: CGFloat, lit: Bool, opacity: CGFloat? = nil) {
         let width: CGFloat = 13, height: CGFloat = 10
         let center = NSPoint(x: room.minX + markRoom / 2, y: lineTop + Theme.baseline - Theme.mono.capHeight / 2)
         let body = NSRect(x: (center.x - width / 2).rounded(), y: (center.y - height / 2 - 1).rounded(), width: width, height: height)
@@ -23,7 +26,8 @@ package enum Notes {
         tail.line(to: NSPoint(x: body.minX + 7, y: body.maxY - 0.5))
         tail.close()
         bubble.append(tail)
-        (lit ? Theme.noteMarkLit : Theme.noteMark).setFill()
+        let ink = lit || opacity != nil ? Theme.noteMarkLit : Theme.noteMark
+        (opacity.map { ink.withAlphaComponent($0) } ?? ink).setFill()
         bubble.fill()
         // Two short lines of "text" in the bubble.
         Theme.noteMarkLines.setFill()
@@ -34,58 +38,305 @@ package enum Notes {
     /// The field that takes a note, one at a time.
     @MainActor package static var field: NSPopover?
 
+    @MainActor @discardableResult
+    static func closeField() -> Field? {
+        guard let popover = field, popover.isShown else { return nil }
+        let open = popover.contentViewController as? Field
+        // The next note needs the updated text before the closing animation finishes.
+        open?.finish()
+        popover.performClose(nil)
+        return open
+    }
+
     /// A note's text as it goes in the file: on one line, without blanks around it. Nil when
     /// nothing is left, or when it holds `--`, which would end the comment or stop the parser
     /// reading it as one.
-    package static func cleaned(_ typed: String) -> String? {
-        let text = typed.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty, !text.contains("--") else { return nil }
-        return text
+    package static func cleaned(_ typed: String) -> String? { NoteEdit.cleaned(typed) }
+    package static func comment(_ text: String) -> String { NoteEdit.comment(text) }
+
+    static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    static func animate(_ duration: TimeInterval, _ changes: (Bool) -> Void, completion: (() -> Void)? = nil) {
+        guard duration > 0, !reduceMotion else {
+            changes(false)
+            completion?()
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
+            changes(true)
+        } completionHandler: {
+            completion?()
+        }
     }
 
-    /// The comment a note is written as.
-    package static func comment(_ text: String) -> String { "<!-- note: \(text) -->" }
+    static func paragraph(height: CGFloat) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = height
+        style.maximumLineHeight = height
+        return style
+    }
 
-    /// A single-line field. Return adds the note, Escape closes it with nothing changed.
-    package final class Field: NSViewController, NSTextFieldDelegate {
-        package let input = NSTextField()
-        private let done: (String) -> Bool
+    /// The same wrapping editor serves the popover and the in-place card.
+    package final class Field: NSViewController, NSTextViewDelegate, NSPopoverDelegate {
+        package let input = NSTextView(usingTextLayoutManager: false)
+        package private(set) var trashButton: NSButton?
+        private let scroll = NSScrollView()
+        private let placeholder = NSTextField(labelWithString: "Note for the agent")
+        private let draftUndo = UndoManager()
+        private let done: (Field, String) -> Bool
+        private let text: String
+        private let lines: String?
+        private let delete: (() -> Void)?
+        private let inMargin: Bool
+        fileprivate weak var editor: EditorTextView?
+        private weak var popover: NSPopover?
+        private weak var dim: NoteDim?
+        private var finished = false
+        /// The range in the document before this draft was written.
+        var editedRange: NSRange?
+        var onClose: (() -> Void)?
+        var onResize: (() -> Void)?
 
-        /// `done` gets the text typed and answers whether the note went in.
-        init(done: @escaping (String) -> Bool) {
+        /// `done` gets the text typed and answers whether Return may close the field.
+        init(editor: EditorTextView, text: String = "", lines: String? = nil, inMargin: Bool = false,
+             delete: (() -> Void)? = nil, done: @escaping (Field, String) -> Bool) {
+            self.editor = editor
             self.done = done
+            self.text = text
+            self.lines = lines
+            self.inMargin = inMargin
+            self.delete = delete
             super.init(nibName: nil, bundle: nil)
+            if let window = editor.window {
+                NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)),
+                                                       name: NSWindow.willCloseNotification, object: window)
+            }
         }
 
         required init?(coder: NSCoder) { fatalError("not used") }
 
-        package override func loadView() {
-            let root = NSView()
-            input.placeholderString = "Note for the agent"
-            input.font = .systemFont(ofSize: NSFont.systemFontSize)
-            input.usesSingleLineMode = true
-            input.lineBreakMode = .byTruncatingHead
-            input.cell?.isScrollable = true
-            input.bezelStyle = .roundedBezel
-            input.delegate = self
-            input.translatesAutoresizingMaskIntoConstraints = false
-            root.addSubview(input)
-            NSLayoutConstraint.activate([
-                input.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
-                input.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
-                input.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-                input.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-                root.widthAnchor.constraint(equalToConstant: 320),
-            ])
-            view = root
+        private final class Content: NSView {
+            override var isFlipped: Bool { true }
         }
 
-        package func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        /// The opaque popover uses the editor's label ink, including in a vibrant host.
+        private static let popoverInk = NSColor(name: nil) { appearance in
+            let name = appearance.bestMatch(from: [.accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+                                                   .aqua, .darkAqua]) ?? .aqua
+            var ink = NSColor.labelColor
+            NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+                ink = NSColor.labelColor.usingColorSpace(.sRGB) ?? ink
+            }
+            return ink
+        }
+
+        private var width: CGFloat { inMargin ? NoteMargin.width : 340 }
+        private var lineHeight: CGFloat { inMargin ? 18 : 20 }
+        private var bottom: CGFloat { inMargin ? 9 : 12 }
+
+        package override func loadView() {
+            let left: CGFloat = inMargin ? 10 : 14
+            let right: CGFloat = inMargin ? 8 : 12
+            let slot: CGFloat = inMargin ? 18 : 20
+            let font = NSFont.systemFont(ofSize: inMargin ? 13 : 14)
+            let paragraph = Notes.paragraph(height: lineHeight)
+            let surface = NoteCard(radius: inMargin ? 8 : 0)
+            let body: NSView = inMargin ? surface : Content()
+            var y: CGFloat = inMargin ? 8 : 12
+            if let lines {
+                let label = NSTextField(labelWithString: lines)
+                label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+                label.textColor = .secondaryLabelColor
+                label.sizeToFit()
+                label.frame.origin = NSPoint(x: left, y: y)
+                body.addSubview(label)
+                y += label.frame.height + 4
+            }
+            if delete != nil {
+                let image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Delete Note") ?? NSImage()
+                let button = NSButton(image: image, target: self, action: #selector(trash))
+                button.isBordered = false
+                button.contentTintColor = .secondaryLabelColor
+                button.toolTip = "Delete Note"
+                button.frame = NSRect(x: width - right - slot, y: y, width: slot, height: slot)
+                body.addSubview(button)
+                trashButton = button
+            }
+
+            let textWidth = width - left - right - (delete == nil ? 0 : slot + 10)
+            input.frame = NSRect(x: 0, y: 0, width: textWidth, height: lineHeight)
+            input.isRichText = false
+            input.allowsUndo = true
+            input.isVerticallyResizable = true
+            input.isHorizontallyResizable = false
+            input.autoresizingMask = [.width]
+            input.drawsBackground = false
+            input.textContainerInset = .zero
+            input.textContainer?.lineFragmentPadding = 0
+            input.textContainer?.widthTracksTextView = true
+            input.textContainer?.heightTracksTextView = false
+            input.defaultParagraphStyle = paragraph
+            let ink = inMargin ? NSColor.labelColor : Self.popoverInk
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink, .paragraphStyle: paragraph]
+            input.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attributes))
+            input.typingAttributes = attributes
+            input.setAccessibilityLabel(placeholder.stringValue)
+            input.delegate = self
+
+            placeholder.font = font
+            placeholder.textColor = .placeholderTextColor
+            placeholder.setAccessibilityElement(false)
+            placeholder.sizeToFit()
+            placeholder.frame.origin = NSPoint(x: 0, y: (lineHeight - placeholder.frame.height) / 2)
+            input.addSubview(placeholder)
+
+            scroll.frame = NSRect(x: left, y: y, width: textWidth, height: lineHeight)
+            scroll.drawsBackground = false
+            scroll.hasVerticalScroller = true
+            scroll.scrollerStyle = .overlay
+            scroll.autohidesScrollers = true
+            scroll.documentView = input
+            body.addSubview(scroll)
+            if !inMargin {
+                // Paint the window, including the arrow. Keep the controls inside the box.
+                body.translatesAutoresizingMaskIntoConstraints = false
+                surface.addSubview(body)
+                let area = surface.safeAreaLayoutGuide
+                NSLayoutConstraint.activate([
+                    body.leadingAnchor.constraint(equalTo: area.leadingAnchor),
+                    body.trailingAnchor.constraint(equalTo: area.trailingAnchor),
+                    body.topAnchor.constraint(equalTo: area.topAnchor),
+                    body.bottomAnchor.constraint(equalTo: area.bottomAnchor),
+                ])
+            }
+            view = surface
+            resizeEditor()
+            view.frame.size = editorSize
+        }
+
+        var editorSize: NSSize {
+            _ = view // Load the field before measuring its text.
+            return NSSize(width: width, height: scroll.frame.maxY + bottom)
+        }
+
+        /// Full-size popovers count the space around the body in their content size.
+        var popoverSize: NSSize {
+            let body = editorSize
+            let insets = view.safeAreaInsets
+            return NSSize(width: body.width + insets.left + insets.right,
+                          height: body.height + insets.top + insets.bottom)
+        }
+
+        private func resizePopover(animated: Bool) {
+            guard let popover, popover.isShown else { return }
+            let size = popoverSize
+            guard size != popover.contentSize else { return }
+            let animates = popover.animates
+            popover.animates = animated && animates
+            popover.contentSize = size
+            popover.animates = animates
+        }
+
+        func focus() {
+            view.window?.makeFirstResponder(input)
+            let end = NSRange(location: (input.string as NSString).length, length: 0)
+            input.setSelectedRange(end)
+            input.scrollRangeToVisible(end)
+        }
+
+        func show(relativeTo anchor: NSRect, of editor: EditorTextView, mark: Int? = nil) {
+            let popover = NSPopover()
+            popover.behavior = .transient
+            popover.animates = !Notes.reduceMotion
+            popover.hasFullSizeContent = true
+            popover.delegate = self
+            popover.contentViewController = self
+            popover.contentSize = editorSize
+            self.popover = popover
+            Notes.field = popover
+            if let page = editor.enclosingScrollView as? PlainEditorView, !editor.noteMarks.hasMargin {
+                let dim = NoteDim(editor: page, popover: popover, mark: mark)
+                page.addSubview(dim, positioned: .above, relativeTo: nil)
+                self.dim = dim
+                dim.place()
+                dim.fadeIn()
+            }
+            popover.show(relativeTo: anchor, of: editor, preferredEdge: .maxY)
+            if popover.isShown {
+                resizePopover(animated: false)
+                focus()
+            } else {
+                dim?.fadeOut()
+            }
+        }
+
+        package func popoverDidShow(_ notification: Notification) {
+            // AppKit may finish installing the safe area during the opening animation.
+            resizePopover(animated: false)
+        }
+
+        package func popoverWillClose(_ notification: Notification) {
+            finish()
+            dim?.fadeOut()
+        }
+
+        package func popoverDidClose(_ notification: Notification) {
+            if Notes.field === popover { Notes.field = nil }
+        }
+
+        // Draft text has its own undo history, even in a margin editor in the document window.
+        package func undoManager(for view: NSTextView) -> UndoManager? { draftUndo }
+
+        private func resizeEditor() {
+            placeholder.isHidden = !input.string.isEmpty
+            guard let layout = input.layoutManager, let container = input.textContainer else { return }
+            layout.ensureLayout(for: container)
+            let textHeight = max(lineHeight, layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)
+            scroll.frame.size.height = ceil(min(textHeight, 10 * lineHeight))
+        }
+
+        package func textDidChange(_ notification: Notification) {
+            let previousHeight = scroll.frame.height
+            resizeEditor()
+            guard scroll.frame.height != previousHeight else { return }
+            resizePopover(animated: true)
+            onResize?()
+            input.scrollRangeToVisible(input.selectedRange())
+        }
+
+        private func close() {
+            popover?.performClose(nil)
+            onClose?()
+        }
+
+        @objc private func windowWillClose(_ notification: Notification) { finished = true }
+
+        @discardableResult
+        func finish(keepOpenOnFailure: Bool = false) -> Bool {
+            guard !finished, input.window != nil, let editor, editor.window != nil, editor.isEditable else { return true }
+            finished = true
+            if !done(self, input.string), keepOpenOnFailure {
+                finished = false
+                return false
+            }
+            return true
+        }
+
+        @objc private func trash() {
+            finished = true
+            close()
+            delete?()
+        }
+
+        package func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
-                if done(input.stringValue) { Notes.field?.performClose(nil) } else { NSSound.beep() }
+                if finish(keepOpenOnFailure: true) { close() } else { NSSound.beep() }
             case #selector(NSResponder.cancelOperation(_:)):
-                Notes.field?.performClose(nil)
+                finished = true
+                close()
             default:
                 return false
             }
@@ -98,7 +349,7 @@ package enum Notes {
 
 /// Which note's mark the pointer is over, and the card that shows its text.
 package final class NoteMarks {
-    private weak var view: EditorTextView?
+    private(set) weak var view: EditorTextView?
     /// Where the note under the pointer starts.
     package private(set) var hovered: Int?
     private var card: NSView?
@@ -129,19 +380,65 @@ package final class NoteMarks {
                   NSMaxRange(note.range) <= storage.length else { continue }
             let style = Style.of(storage.attribute(.plainStyle, at: start, effectiveRange: nil))
             guard style.contains(.noteStart), !view.typesetting.shows(start, style) else { continue }
-            if style.contains(.blockNote) {
-                if let mark = blockMark(of: note, layout: layout, container: container) {
-                    found.append((note, mark.mark.offsetBy(dx: origin.x, dy: origin.y), mark.line.offsetBy(dx: origin.x, dy: origin.y)))
-                }
-                continue
+            if let placement = placement(of: note, in: view, layout: layout, container: container) {
+                found.append((note, placement.mark, placement.line))
             }
-            let glyph = layout.glyphIndexForCharacter(at: start)
-            let line = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
-            let x = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minX + layout.location(forGlyphAt: glyph).x
-            let mark = NSRect(x: x + origin.x, y: line.minY + origin.y, width: Notes.markRoom, height: Theme.lineHeight)
-            found.append((note, mark, line.offsetBy(dx: origin.x, dy: origin.y)))
         }
         return found
+    }
+
+    private func placement(of note: NoteShape, in view: EditorTextView, layout: NSLayoutManager,
+                           container: NSTextContainer) -> (mark: NSRect, line: NSRect)? {
+        let placed: (mark: NSRect, line: NSRect)
+        if note.block != nil {
+            guard let block = blockMark(of: note, layout: layout, container: container) else { return nil }
+            placed = block
+        } else {
+            let glyph = layout.glyphIndexForCharacter(at: note.range.location)
+            let line = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+            let x = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minX + layout.location(forGlyphAt: glyph).x
+            placed = (NSRect(x: x, y: line.minY, width: Notes.markRoom, height: Theme.lineHeight), line)
+        }
+        let origin = view.textContainerOrigin
+        return (placed.mark.offsetBy(dx: origin.x, dy: origin.y), placed.line.offsetBy(dx: origin.x, dy: origin.y))
+    }
+
+    /// Notes above the viewport take part in collision layout, even when their comments are showing.
+    func marginAnchors(includingPageEnd: Bool) -> [(note: NoteShape, y: CGFloat, mark: NSRect?)] {
+        guard let view, let content = view.content, !content.notes.isEmpty, let layout = view.layoutManager,
+              let container = view.textContainer else { return [] }
+        let storage = content.storage
+        let end: Int
+        if includingPageEnd {
+            // The margin has extended the page below the last glyph. Keep the anchors even
+            // when the visible area contains only the lower notes and blank paper.
+            end = storage.length
+        } else {
+            let origin = view.textContainerOrigin
+            let visible = view.visibleRect.offsetBy(dx: -origin.x, dy: -origin.y)
+            let glyphs = layout.glyphRange(forBoundingRect: visible, in: container)
+            end = NSMaxRange(layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil))
+        }
+        return content.notes.prefix { $0.range.location <= end }.compactMap { note in
+            let start = note.range.location
+            guard NSMaxRange(note.range) <= storage.length, (note.marked?.location ?? start) <= end,
+                  let placed = placement(of: note, in: view, layout: layout, container: container) else { return nil }
+            let style = Style.of(storage.attribute(.plainStyle, at: start, effectiveRange: nil))
+            let mark = style.contains(.noteStart) && !view.typesetting.shows(start, style) ? placed.mark : nil
+            return (note, placed.line.minY, mark)
+        }.sorted { ($0.y, $0.note.range.location) < ($1.y, $1.note.range.location) }
+    }
+
+    package lazy var margin = NoteMargin(marks: self)
+    package var hasMargin: Bool { (view?.textContainer as? ColumnContainer)?.notesLeft != nil && view?.content?.isYAML == false }
+
+    func drawTextMark(_ start: Int, over room: NSRect, lineTop: CGFloat) {
+        if hasMargin {
+            guard !margin.drawsMark(start, at: lineTop) else { return }
+            Notes.drawMark(over: room, lineTop: lineTop, lit: true, opacity: margin.isActive(start) ? 1 : 0.55)
+        } else {
+            Notes.drawMark(over: room, lineTop: lineTop, lit: hovered == start || cardNote == start)
+        }
     }
 
     /// The mark of a note on a block, in the container's coordinates: in the right margin, just
@@ -153,12 +450,16 @@ package final class NoteMarks {
         let line = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
         let column = (container as? ColumnContainer).map { $0.columnLeft + Theme.columnWidth + 2 * container.lineFragmentPadding }
             ?? container.size.width
-        let x = min(max(column, line.maxX) + 6, container.size.width - Notes.markRoom)
+        let right = ((container as? ColumnContainer)?.notesLeft ?? container.size.width)
+        let x = min(max(column, line.maxX) + 6, right - Notes.markRoom)
         return (NSRect(x: x, y: line.minY, width: Notes.markRoom, height: Theme.lineHeight), line)
     }
 
     /// Whether a note's mark is lit: the pointer is over it, or its card is open.
-    private func isLit(_ note: NoteShape) -> Bool { hovered == note.range.location || cardNote == note.range.location }
+    private func isLit(_ note: NoteShape) -> Bool {
+        let start = note.range.location
+        return hasMargin ? margin.isActive(start) : hovered == start || cardNote == start
+    }
 
     /// The marks of the notes on blocks, and the thin amber line under the text each one marks: always
     /// for named lines, for a whole block only while its mark is lit.
@@ -173,7 +474,7 @@ package final class NoteMarks {
         NSBezierPath(rect: dirtyRect.intersection(view.bounds)).setClip()
         for (note, mark, _) in marks {
             if !note.isOnWholeBlock || isLit(note) { underline(note) }
-            Notes.drawMark(over: mark, lineTop: mark.minY, lit: isLit(note))
+            drawTextMark(note.range.location, over: mark, lineTop: mark.minY)
         }
     }
 
@@ -232,6 +533,14 @@ package final class NoteMarks {
 
     /// The pointer moved, or left the view (nil). True when it is over a mark: its note shows.
     func hover(at point: NSPoint?) -> Bool {
+        if hasMargin {
+            let note = point.flatMap { point in
+                margin.note(at: point) ?? visibleMarks().first { $0.mark.contains(point) }?.note
+            }
+            hovered = note?.range.location
+            margin.hover(hovered)
+            return hovered != nil
+        }
         let hit = point.flatMap { point in visibleMarks().first { $0.mark.contains(point) } }
         guard let hit else {
             if hovered != nil {
@@ -251,25 +560,42 @@ package final class NoteMarks {
         return true
     }
 
-    /// A click. True when it was on a mark: its note shows, and stays.
+    /// A click. True when it was on a mark: its note opens in the field, to edit. In a view that
+    /// cannot be edited, its card shows, and stays.
     func click(at point: NSPoint) -> Bool {
-        guard let hit = visibleMarks().first(where: { $0.mark.contains(point) }) else {
+        if hasMargin, let view, let note = margin.note(at: point) {
+            if view.isEditable { view.editNote(note, at: .zero) }
+            return true
+        }
+        guard let view, let hit = visibleMarks().first(where: { $0.mark.contains(point) }) else {
             dismiss()
             return false
         }
-        showCard(for: hit.note, mark: hit.mark, line: hit.line)
-        pinned = true
+        guard view.isEditable else {
+            if hasMargin { return true }
+            showCard(for: hit.note, mark: hit.mark, line: hit.line)
+            pinned = true
+            return true
+        }
+        dismiss()
+        view.editNote(hit.note, at: hit.mark)
         return true
     }
 
     /// A key, a click elsewhere, an edit: the card goes.
+    func resetHover() {
+        let old = hovered
+        hovered = nil
+        redraw(old)
+    }
+
     func dismiss() {
         guard card != nil else { return }
         pinned = false
         hideCard()
     }
 
-    private func redraw(_ start: Int?) {
+    func redraw(_ start: Int?) {
         guard let start, let view, let layout = view.layoutManager, let storage = view.textStorage, start < storage.length else { return }
         // A note on a block: its mark in the margin, and the line under its block.
         if view.content?.notes.contains(where: { $0.range.location == start && $0.block != nil }) == true {
@@ -295,29 +621,23 @@ package final class NoteMarks {
         hideCard()
         cardNote = note.range.location
         redraw(cardNote)
-        let said = note.said
-        let text = NSTextField(wrappingLabelWithString: said.isEmpty ? "An empty note" : said)
-        text.font = .systemFont(ofSize: NSFont.systemFontSize)
-        text.textColor = said.isEmpty ? .tertiaryLabelColor : .labelColor
-        text.preferredMaxLayoutWidth = 340
-        text.isSelectable = false
-        var views: [NSView] = [text]
-        // The lines it names, above its text.
+        let content = NoteText(note.said.isEmpty ? "An empty note" : note.said, width: 276)
+        let box = NoteCard(radius: 10)
+        var top: CGFloat = 10
+        var width = content.textWidth
         if let lines = note.lines {
             let label = NSTextField(labelWithString: lines.count == 1 ? "Line \(lines.lowerBound)" : "Lines \(lines.lowerBound)–\(lines.upperBound)")
             label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             label.textColor = .secondaryLabelColor
-            views.insert(label, at: 0)
+            label.sizeToFit()
+            label.frame.origin = NSPoint(x: 12, y: top)
+            box.addSubview(label)
+            top += label.frame.height + 2
+            width = max(width, label.frame.width)
         }
-        let stack = NSStackView(views: views)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 2
-        stack.edgeInsets = NSEdgeInsets(top: 7, left: 10, bottom: 8, right: 10)
-        let box = NoteCard()
-        stack.frame.size = NSSize(width: ceil(stack.fittingSize.width) + 4, height: ceil(stack.fittingSize.height))
-        box.addSubview(stack)
-        let size = stack.frame.size
+        content.frame = NSRect(x: 12, y: top, width: width, height: content.fullHeight)
+        box.addSubview(content)
+        let size = NSSize(width: width + 24, height: top + content.fullHeight + 11)
         let visible = view.visibleRect
         let x = min(max(mark.midX - 16, visible.minX + 4), visible.maxX - size.width - 4)
         var y = line.minY - size.height - 4
@@ -337,19 +657,93 @@ package final class NoteMarks {
     }
 }
 
-/// A note's text, on a card over the text, with a soft amber edge.
-private final class NoteCard: NSView {
+/// The solid surface shared by the note cards and popover.
+final class NoteCard: NSView {
+    private let radius: CGFloat
     override var isFlipped: Bool { true }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let card = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-        NSColor.windowBackgroundColor.setFill()
-        card.fill()
-        Theme.noteMark.setFill()
-        NSRect(x: 0, y: 6, width: 3, height: bounds.height - 12).fill(using: .sourceOver)
-        NSColor.separatorColor.setStroke()
-        card.lineWidth = 1
-        card.stroke()
+    init(radius: CGFloat) {
+        self.radius = radius
+        super.init(frame: .zero)
+        wantsLayer = true
+        if radius > 0 {
+            layer?.cornerRadius = radius
+            layer?.borderWidth = 0.5
+            layer?.shadowColor = NSColor.black.cgColor
+            clipsToBounds = false
+        }
+        paint()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        paint()
+    }
+
+    private func paint() {
+        guard let layer else { return }
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        layer.backgroundColor = (dark ? NSColor(srgbRed: 44/255, green: 44/255, blue: 46/255, alpha: 1) : .white).cgColor
+        guard radius > 0 else { return }
+        layer.borderColor = (dark ? NSColor.white : .black).withAlphaComponent(0.14).cgColor
+        layer.shadowOffset = CGSize(width: 0, height: dark ? 12 : 8)
+        layer.shadowRadius = dark ? 16 : 11
+        layer.shadowOpacity = dark ? 0.45 : 0.10
+    }
+}
+
+/// A viewport-sized scrim above the clip view, below the popover's own window.
+package final class NoteDim: NSView {
+    private weak var editor: PlainEditorView?
+    private weak var popover: NSPopover?
+    private let mark: Int?
+    private var closing = false
+    override package var isFlipped: Bool { true }
+
+    init(editor: PlainEditorView, popover: NSPopover, mark: Int?) {
+        self.editor = editor
+        self.popover = popover
+        self.mark = mark
+        super.init(frame: .zero)
+        wantsLayer = true
+        alphaValue = 0
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func place() {
+        guard let editor else { return }
+        frame = editor.contentView.frame
+        needsDisplay = true
+    }
+
+    func fadeIn() {
+        Notes.animate(0.15) { ($0 ? animator() : self).alphaValue = 1 }
+    }
+
+    func fadeOut() {
+        guard !closing else { return }
+        closing = true
+        Notes.animate(0.12) { ($0 ? animator() : self).alphaValue = 0 } completion: { [weak self] in
+            self?.removeFromSuperview()
+        }
+    }
+
+    override package func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override package func mouseDown(with event: NSEvent) { popover?.performClose(nil) }
+
+    override package func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        NSColor.black.withAlphaComponent(dark ? 0.18 : 0.06).setFill()
+        dirtyRect.fill()
+        guard let mark, let view = editor?.textView,
+              let hit = view.noteMarks.visibleMarks().first(where: { $0.note.range.location == mark }) else { return }
+        let room = convert(hit.mark, from: view)
+        Notes.drawMark(over: room, lineTop: room.minY, lit: true, opacity: 1)
     }
 }
 
@@ -380,46 +774,34 @@ extension Theme {
 
 // MARK: The commands
 
-/// Where Add Note puts a note, and how.
-package struct NotePlace: Equatable {
-    /// Where the comment goes: in the line, or at the start of the block's first line.
-    package var spot: Int
-    /// A note on a block: on a line of its own, with this indent and `>` before the comment. Nil in the line.
-    package var lead: String?
-    /// The lines of code it names, `line 2:` or `lines 2-3:`.
-    package var lines: ClosedRange<Int>?
-
-    package init(spot: Int, lead: String? = nil, lines: ClosedRange<Int>? = nil) {
-        self.spot = spot
-        self.lead = lead
-        self.lines = lines
-    }
-}
-
 extension EditorTextView {
-    /// Notes > Add Note…: a field at the end of the selection, or at the caret. Return puts
+    package func closeNoteEditor() {
+        noteMarks.margin.closeEditor()
+        if let field = Notes.field?.contentViewController as? Notes.Field, field.editor === self {
+            Notes.closeField()
+        }
+    }
+
+    /// Notes > Add Note…: a field at the end of the selection, or at the caret. Closing puts
     /// `<!-- note: what was typed -->` there, one undo step; Escape changes nothing. In a fenced code
     /// block or a table, or on whole blocks, the note goes on a line of its own above the block.
     /// Beeps where a note would only be text: in YAML, indented code, front matter.
     @objc package func addNote(_ sender: Any?) {
-        if let shown = Notes.field, shown.isShown { shown.performClose(nil) }
+        noteMarks.margin.closeEditor()
+        Notes.closeField()
         guard let place = noteSpot(), window != nil else { return NSSound.beep() }
         let spot = place.spot
         scrollRangeToVisible(NSRange(location: spot, length: 0))
-        let popover = NSPopover()
-        popover.behavior = .transient
         let generation = content?.generation
-        let field = Notes.Field { [weak self] typed in
+        let field = Notes.Field(editor: self) { [weak self] field, typed in
             guard let self, let text = Notes.cleaned(typed) else { return typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             // The text changed while the field was open (a reload): the spot is found again.
             guard let place = self.content?.generation == generation ? place : self.noteSpot() else { return false }
+            field.editedRange = NSRange(location: place.spot, length: 0)
             self.insertNote(text, at: place)
             return true
         }
-        popover.contentViewController = field
-        Notes.field = popover
-        popover.show(relativeTo: rect(at: spot), of: self, preferredEdge: .maxY)
-        popover.contentViewController?.view.window?.makeFirstResponder(field.input)
+        field.show(relativeTo: rect(at: spot), of: self)
     }
 
     /// Where Add Note puts a note: after the selection, or at the caret. Nil where it cannot go.
@@ -432,110 +814,8 @@ extension EditorTextView {
     package func noteSpot() -> NotePlace? {
         guard isEditable, !hasMarkedText(), let content, !content.isYAML,
               let styled = content.styledTables() else { return nil }
-        let text = string as NSString
-        let selection = selectedRange()
-        var spot = min(NSMaxRange(selection), text.length)
-        func isBreak(_ index: Int) -> Bool { index >= 0 && index < text.length && (text.character(at: index) == 10 || text.character(at: index) == 13) }
-        if selection.length > 0, spot > selection.location, isBreak(spot - 1) {
-            spot -= 1
-            if spot > selection.location, text.character(at: spot) == 10, isBreak(spot - 1), text.character(at: spot - 1) == 13 { spot -= 1 }
-        }
-        if let place = blockNotePlace(first: min(selection.location, text.length), end: spot, selected: selection.length > 0,
-                                      tables: styled.tables, styles: styled.styles, text: text) {
-            return place.spot >= styled.body || styled.body == 0 ? place : nil
-        }
-        if let inside = content.notes.first(where: { $0.range.location < spot && spot < NSMaxRange($0.range) }) {
-            spot = NSMaxRange(inside.range)
-        }
-        let styles = styled.styles
-        guard spot >= styled.body || styled.body == 0 else { return nil }
-        // Not in code: a code block's line, or between the backticks of inline code.
-        let line = text.lineRange(for: NSRange(location: spot, length: 0))
-        let block = Style([.codeBlock]).rawValue | Style.fence.rawValue
-        if (line.location..<NSMaxRange(line)).contains(where: { $0 < styles.count && styles[$0] & block != 0 }) { return nil }
-        let code = Style.code.rawValue
-        if spot > 0, spot < styles.count, styles[spot - 1] & code != 0, styles[spot] & code != 0 { return nil }
-        // At the start of a line's text: the end of that line instead.
-        var start = 0, end = 0, contentsEnd = 0
-        text.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: spot, length: 0))
-        let before = text.substring(with: NSRange(start..<spot))
-        let after = text.substring(with: NSRange(spot..<contentsEnd))
-        if !after.trimmingCharacters(in: .whitespaces).isEmpty,
-           before.range(of: #"^[ \t]*((>[ \t]?)|([-*+][ \t]+)|([0-9]{1,9}[.)][ \t]+)|(\[[ xX]\][ \t]*))*$"#, options: .regularExpression) != nil {
-            spot = contentsEnd
-        }
-        return NotePlace(spot: spot)
-    }
-
-    /// A note on a block, or nil for one in the line. `first` is where the selection starts, `end`
-    /// where its text ends, without a last line break.
-    ///
-    /// In a fenced code block or a table: above its opening fence or its header row. A selection of
-    /// lines of code names them, counted from the first line after the fence. From a block's start
-    /// to another's end over several lines, after a blank line and before one: above the first.
-    /// The note's line takes the indent and `>` of the block's first line.
-    private func blockNotePlace(first: Int, end: Int, selected: Bool, tables: [TableShape], styles: [UInt64],
-                                text: NSString) -> NotePlace? {
-        guard let content else { return nil }
-        let last = selected ? max(first, end - 1) : first
-        func lineStart(_ index: Int) -> Int { text.lineRange(for: NSRange(location: min(index, text.length), length: 0)).location }
-        func isBreak(_ index: Int) -> Bool { index >= 0 && index < text.length && (text.character(at: index) == 10 || text.character(at: index) == 13) }
-        /// Only blanks and `>` from `start` up to `end`.
-        func isBlank(_ start: Int, _ end: Int) -> Bool {
-            (start..<max(start, end)).allSatisfy { [32, 9, 62].contains(text.character(at: $0)) }
-        }
-        func lead(_ start: Int) -> String {
-            var index = start
-            while index < text.length, [32, 9, 62].contains(text.character(at: index)) { index += 1 }
-            return text.substring(with: NSRange(start..<index))
-        }
-        func contentsEnd(_ index: Int) -> Int {
-            var contentsEnd = 0
-            text.getLineStart(nil, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: min(index, text.length), length: 0))
-            return contentsEnd
-        }
-        // A fenced code block or a table the selection starts in. A table's range ends before its last line break.
-        func holds(_ range: NSRange) -> Bool {
-            range.location <= first && (first < NSMaxRange(range) || (first == NSMaxRange(range) && !isBreak(first - 1)))
-        }
-        if let code = content.codeBlocks.first(where: { $0.fenced && holds($0.range) }) {
-            let start = code.range.location
-            var lines: ClosedRange<Int>?
-            if selected, last < NSMaxRange(code.range) {
-                // Lines of the block from its fence, 0; the code is on lines 1 to `count`.
-                func number(_ index: Int) -> Int {
-                    var count = 0
-                    for at in start..<min(index, text.length) where text.character(at: at) == 10 { count += 1 }
-                    return count
-                }
-                var total = number(NSMaxRange(code.range))
-                if NSMaxRange(code.range) == text.length, !isBreak(text.length - 1) { total += 1 }
-                let count = total - 1 - (code.closed ? 1 : 0)
-                let from = max(number(first), 1), to = min(number(last), count)
-                // From the opening fence to the closing one, or to the end of an unclosed block: the whole block.
-                let whole = number(first) == 0 && number(last) >= count + (code.closed ? 1 : 0)
-                if from <= to, !whole { lines = from...to }
-            }
-            return NotePlace(spot: start, lead: lead(start), lines: lines)
-        }
-        if let table = tables.first(where: { holds(NSRange(lineStart($0.range.location)..<NSMaxRange($0.range))) }) {
-            let start = lineStart(table.range.location)
-            return NotePlace(spot: start, lead: lead(start), lines: nil)
-        }
-        // Whole blocks over several lines.
-        let start = lineStart(first)
-        guard selected, start != lineStart(last) else { return nil }
-        let before = text.substring(with: NSRange(start..<first))
-        guard before.range(of: #"^[ \t]*((>[ \t]?)|([-*+][ \t]+)|([0-9]{1,9}[.)][ \t]+)|(\[[ xX]\][ \t]*))*$"#, options: .regularExpression) != nil,
-              start == 0 || start == content.body || isBlank(lineStart(start - 1), contentsEnd(start - 1)),
-              text.substring(with: NSRange(end..<contentsEnd(end))).trimmingCharacters(in: .whitespaces).isEmpty
-        else { return nil }
-        let next = NSMaxRange(text.lineRange(for: NSRange(location: min(end, text.length), length: 0)))
-        guard next >= text.length || isBlank(next, contentsEnd(next)) else { return nil }
-        // Not in indented code: a note there is code.
-        let codeBlock = Style([.codeBlock]).rawValue
-        guard start >= styles.count || styles[start] & codeBlock == 0 else { return nil }
-        return NotePlace(spot: start, lead: lead(start), lines: nil)
+        return NoteEdit.place(selection: selectedRange(), text: string as NSString, notes: content.notes,
+            codeBlocks: content.codeBlocks, tables: styled.tables, styles: styled.styles, body: styled.body)
     }
 
     /// Where a character is drawn, as a thin rect, in the view's coordinates.
@@ -561,32 +841,28 @@ extension EditorTextView {
     /// after it; after a note on a block, the selection stays on what it was on.
     package func insertNote(_ text: String, at place: NotePlace) {
         guard let storage = textStorage, place.spot <= storage.length else { return }
-        let named = place.lines.map { $0.count == 1 ? "line \($0.lowerBound): " : "lines \($0.lowerBound)-\($0.upperBound): " } ?? ""
-        let comment = Notes.comment(named + text)
+        let change = NoteEdit.insertion(text, at: place, source: storage.string as NSString, selection: selectedRange())
         window?.makeFirstResponder(self)
-        guard let lead = place.lead else {
-            replace(NSRange(location: place.spot, length: 0), with: comment, named: "Add Note")
-            arm(caret: place.spot + (comment as NSString).length)
-            scrollRangeToVisible(selectedRange())
-            return
-        }
-        // Its own line, ended as the block's first line is.
-        let source = storage.string as NSString
-        var end = 0, contentsEnd = 0
-        source.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: place.spot, length: 0))
-        let ending = end > contentsEnd ? source.substring(with: NSRange(contentsEnd..<end)) : "\n"
-        let inserted = lead + comment + ending
-        let selection = selectedRange()
-        replace(NSRange(location: place.spot, length: 0), with: inserted, named: "Add Note")
-        let shift = selection.location >= place.spot ? (inserted as NSString).length : 0
-        arm(caret: selection.location + shift)
-        setSelectedRange(NSRange(location: selection.location + shift, length: selection.length))
+        replace(change.range, with: change.text, named: "Add Note")
+        arm(caret: change.selection.location)
+        setSelectedRange(change.selection)
         scrollRangeToVisible(selectedRange())
     }
 
     private func replace(_ range: NSRange, with text: String, named name: String) {
-        guard let storage = textStorage else { return }
+        guard isEditable, let storage = textStorage else { return }
         breakUndoCoalescing()
+        // Save, Close and Quit can check for edits in this same event. Own the group from the
+        // start so closing it updates the edit count now and leaves AppKit's event grouping alone.
+        let group = undoManager.flatMap {
+            allowsUndo && $0.isUndoRegistrationEnabled && $0.groupsByEvent && $0.groupingLevel == 0 ? $0 : nil
+        }
+        group?.groupsByEvent = false
+        group?.beginUndoGrouping()
+        defer {
+            group?.endUndoGrouping()
+            group?.groupsByEvent = true
+        }
         guard shouldChangeText(in: range, replacementString: text) else { return }
         storage.replaceCharacters(in: range, with: text)
         didChangeText()
@@ -606,15 +882,118 @@ extension EditorTextView {
     /// Notes > Delete Note: the note at the caret goes, and its line with it when nothing else is on it.
     @objc package func deleteNote(_ sender: Any?) {
         guard isEditable, !hasMarkedText(), let note = noteAtCaret() else { return NSSound.beep() }
-        let text = string as NSString
-        var start = 0, end = 0, contentsEnd = 0
-        text.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: note.range.location, length: 0))
-        let rest = text.substring(with: NSRange(start..<note.range.location)) + text.substring(with: NSRange(NSMaxRange(note.range)..<contentsEnd))
-        // Only blanks and the `>` of a quote left: the line goes.
-        let range = rest.trimmingCharacters(in: CharacterSet(charactersIn: " \t>")).isEmpty ? NSRange(start..<end) : note.range
-        replace(range, with: "", named: "Delete Note")
+        let range = remove(note)
         arm(caret: range.location)
         scrollRangeToVisible(selectedRange())
+    }
+
+    /// Takes a note out, and its line with it when nothing else is on it: one undo step, "Delete
+    /// Note". Answers what was taken out.
+    @discardableResult
+    private func remove(_ note: NoteShape) -> NSRange {
+        let range = NoteEdit.removal(note, text: string as NSString)
+        replace(range, with: "", named: "Delete Note")
+        return range
+    }
+
+    /// A click on a note: the field at its mark, holding its words, the caret at their end. Closing
+    /// writes the edit into the same comment, one undo step, "Edit Note", keeping the lines it names;
+    /// nothing typed leaves it as it was. Escape changes nothing. The trash icon
+    /// takes it out as Delete Note does. The selection stays where it was.
+    package func editNote(_ clicked: NoteShape, at anchor: NSRect) {
+        guard isEditable, window != nil, let content else { return NSSound.beep() }
+        let before = content.generation
+        let length = content.storage.length
+        let marginField = noteMarks.margin.field
+        noteMarks.margin.closeEditor()
+        let box = Notes.closeField()
+        let inMargin = noteMarks.hasMargin
+        let note: NoteShape
+        var anchor = anchor
+        if content.generation == before {
+            note = clicked
+        } else {
+            // The previous draft can move this note. Use the actual edit range so two notes with
+            // the same words still open the one that was clicked.
+            let edit = marginField?.editedRange ?? box?.editedRange
+            var start = clicked.range.location
+            if let edit, NSMaxRange(edit) <= start { start += content.storage.length - length }
+            guard let moved = content.styledNotes().first(where: {
+                $0.range.location == start && ($0.text == clicked.text || edit == clicked.range)
+            }) else { return }
+            note = moved
+            if !inMargin {
+                anchor = noteMarks.visibleMarks().first { $0.note.range == note.range }?.mark ?? rect(at: start)
+            }
+        }
+        noteMarks.dismiss()
+        let generation = content.generation
+        // The note when the field closes: the same, or after an edit from elsewhere (the disk), the
+        // one with the same text nearest to where it was.
+        let current: () -> NoteShape? = { [weak self] in
+            guard let self, let content = self.content else { return nil }
+            if content.generation == generation { return note }
+            return content.styledNotes().filter { $0.text == note.text }
+                .min { abs($0.range.location - note.range.location) < abs($1.range.location - note.range.location) }
+        }
+        // The lines it names stay; the field holds only its words.
+        let lines = note.lines.map { $0.count == 1 ? "Line \($0.lowerBound)" : "Lines \($0.lowerBound)–\($0.upperBound)" }
+        let field = Notes.Field(editor: self, text: note.said, lines: lines, inMargin: inMargin, delete: { [weak self] in
+            guard let self, self.window != nil, let target = current() else { return NSSound.beep() }
+            self.window?.makeFirstResponder(self)
+            let selection = self.selectedRange()
+            let range = self.remove(target)
+            self.keep(selection, around: range, becoming: 0)
+        }) { [weak self] field, typed in
+            guard let self else { return true }
+            // Nothing typed: the note as it was. `--` also keeps the field open on Return.
+            guard let text = Notes.cleaned(typed) else { return typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            guard text != note.said else { return true }
+            guard let target = current() else {
+                NSSound.beep()
+                return true
+            }
+            var original = note
+            original.range = target.range
+            guard let change = NoteEdit.replacement(original, typed: text, selection: self.selectedRange()) else { return true }
+            self.window?.makeFirstResponder(self)
+            field.editedRange = target.range
+            self.replace(change.range, with: change.text, named: "Edit Note")
+            self.setSelectedRange(change.selection)
+            return true
+        }
+        if inMargin {
+            guard content.styledGeneration == generation else { return }
+            noteMarks.margin.edit(note, with: field)
+        } else {
+            field.show(relativeTo: anchor, of: self, mark: note.range.location)
+        }
+    }
+
+    /// The selection as it was before `range` became `length` characters: moved with the text after
+    /// it, and after the new text when it was inside.
+    private func keep(_ selection: NSRange, around range: NSRange, becoming length: Int) {
+        setSelectedRange(NoteEdit.keeping(selection, around: range, becoming: length))
+    }
+
+    /// The note whose comment is drawn as text under a point, its source shown with the caret next
+    /// to it, and where the character clicked is drawn. Nil anywhere else.
+    func revealedNote(at point: NSPoint) -> (note: NoteShape, rect: NSRect)? {
+        guard isEditable, let content, !content.notes.isEmpty, let layoutManager, let textContainer,
+              let storage = textStorage, storage.length > 0 else { return nil }
+        let origin = textContainerOrigin
+        let inContainer = NSPoint(x: point.x - origin.x, y: point.y - origin.y)
+        let glyph = layoutManager.glyphIndex(for: inContainer, in: textContainer, fractionOfDistanceThroughGlyph: nil)
+        guard glyph < layoutManager.numberOfGlyphs else { return nil }
+        let character = layoutManager.characterIndexForGlyph(at: glyph)
+        guard character < storage.length,
+              Style.of(storage.attribute(.plainStyle, at: character, effectiveRange: nil)).contains(.note),
+              let note = content.styledNotes().first(where: { NSLocationInRange(character, $0.range) }) else { return nil }
+        let style = Style.of(storage.attribute(.plainStyle, at: note.range.location, effectiveRange: nil))
+        guard style.contains(.noteStart), typesetting.shows(note.range.location, style) else { return nil }
+        let box = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
+        guard box.contains(inContainer) else { return nil }
+        return (note, box.offsetBy(dx: origin.x, dy: origin.y))
     }
 
     /// Notes > Next Note: the caret to the start of the next note, round to the first after the last.
@@ -680,3 +1059,5 @@ extension PlainEditorView {
     /// The text of each note, in order: `<!-- note: … -->` where the text reads HTML.
     public var notes: [String] { content.styledNotes().map(\.text) }
 }
+
+#endif
