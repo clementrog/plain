@@ -37,7 +37,6 @@
       !element.closest("[data-stage][inert], .accordion__fold[inert]");
     if (element.classList.contains("is-live") === playing) return;
     element.classList.toggle("is-live", playing);
-    if (playing && element.classList.contains("notes-art")) element.classList.add("has-arrived");
     if (element instanceof HTMLVideoElement) {
       if (playing) element.play().catch(() => {});
       else element.pause();
@@ -59,67 +58,18 @@
   document.addEventListener("visibilitychange", refreshLive);
   reducedMotion.addEventListener("change", refreshLive);
 
-  const accordion = document.querySelector(".loop-row");
-  if (accordion) {
-    const buttons = [...accordion.querySelectorAll("button[aria-controls]")];
-    const art = accordion.querySelector(".loop-art");
-    const send = accordion.querySelector(".send-window");
-    const stage = accordion.querySelector(".loop-stage");
-    const replay = accordion.querySelector(".motion-replay");
-    const card = art.querySelector("#p-loop-card");
-    const result = accordion.querySelector(".stage-result");
-    let step = "keep";
-    function select(button) {
-      step = button.id.slice(4);
-      buttons.forEach(b => {
-        const active = b === button;
-        b.setAttribute("aria-expanded", String(active));
-        document.getElementById(b.getAttribute("aria-controls")).inert = !active;
-      });
-      art.hidden = step === "send";
-      send.hidden = step !== "send";
-      replay.hidden = step !== "send";
-      art.dataset.step = step;
-      card.hidden = step !== "keep";
-      result.textContent = "";
-      art.querySelector(".p-oldf").hidden = false;
-      art.querySelector(".p-newf").style.removeProperty("background");
-      art.querySelector(".p-newf").textContent = "Now every note shows when it last synced, and what you write offline waits, in order, until you are back.";
-      accordion.querySelector(".review-note").hidden = step !== "note";
-      if (!reducedMotion.matches) art.querySelector(".p-rig").animate([{opacity:0},{opacity:1}], {duration:400,easing:"cubic-bezier(.23,1,.32,1)"});
-      refreshLive();
-    }
-    buttons.forEach((b,i) => {
-      b.addEventListener("click", () => select(b));
-      b.addEventListener("keydown", e => {
-        let next;
-        if(e.key === "ArrowDown") next=(i+1)%buttons.length;
-        if(e.key === "ArrowUp") next=(i+buttons.length-1)%buttons.length;
-        if(e.key === "Home") next=0;
-        if(e.key === "End") next=buttons.length-1;
-        if(next !== undefined) { e.preventDefault(); buttons[next].focus(); select(buttons[next]); }
-      });
-    });
-    function decide(keep) {
-      if(step !== "keep" || card.hidden) return;
-      const old = art.querySelector(".p-oldf");
-      const fresh = art.querySelector(".p-newf");
-      if(!keep) fresh.textContent = old.textContent;
-      old.hidden = true;
-      fresh.style.background = "transparent";
-      card.hidden = true;
-      result.textContent = keep ? "Change kept" : "Original words put back";
-    }
-    const actions=card.querySelectorAll(".p-row");
-    actions.forEach((row,i) => {
-      row.setAttribute("role","button"); row.tabIndex=0;
-      row.addEventListener("click",()=>decide(i===0));
-      row.addEventListener("keydown",e=> { if(e.key==="Enter" || e.key===" ") {e.preventDefault();e.stopPropagation();decide(i===0);} });
-    });
-    stage.addEventListener("keydown",e=> { if(e.key==="Enter" || e.key==="Delete" || e.key==="Backspace") {e.preventDefault();decide(e.key==="Enter");} });
-    replay.addEventListener("click", () => send.getAnimations({subtree:true}).forEach(a=>a.currentTime=0));
-    select(buttons[3]);
-  }
+  // A one-pass motion starts when 40% of it is in view, and never again.
+  document.querySelectorAll("[data-once]").forEach((element) => {
+    if (reducedMotion.matches) return;
+    element.classList.add("is-armed");
+    const once = new IntersectionObserver(([entry]) => {
+      if (entry.intersectionRatio < .4) return;
+      element.classList.add("is-played");
+      once.disconnect();
+    }, { threshold: .4 });
+    once.observe(element);
+  });
+
   const tryEditor=document.querySelector(".live-try");
   if(location.hash === "#try") tryEditor.open=true;
   window.addEventListener("hashchange",()=>{ if(location.hash === "#try") tryEditor.open=true; });
