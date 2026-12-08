@@ -16,6 +16,26 @@ package struct NotePlace: Equatable {
 }
 
 package enum NoteEdit {
+    /// Follow an untouched note across a rewrite. A changed span containing the note cannot
+    /// identify it safely, especially when another note has the same words.
+    package static func reloadedRange(_ range: NSRange, before: String, after: String) -> NSRange? {
+        guard before != after else { return range }
+        let old = Array(before.utf16), new = Array(after.utf16)
+        guard NSMaxRange(range) <= old.count else { return nil }
+        let comment = (before as NSString).substring(with: range)
+        guard before.components(separatedBy: comment).count == 2,
+              after.components(separatedBy: comment).count == 2 else { return nil }
+        var prefix = 0, suffix = 0
+        while prefix < min(old.count, new.count), old[prefix] == new[prefix] { prefix += 1 }
+        while suffix < min(old.count, new.count) - prefix,
+              old[old.count - suffix - 1] == new[new.count - suffix - 1] { suffix += 1 }
+        if NSMaxRange(range) <= prefix { return range }
+        if range.location >= old.count - suffix {
+            return NSRange(location: range.location + new.count - old.count, length: range.length)
+        }
+        return nil
+    }
+
     package static func cleaned(_ typed: String) -> String? {
         let text = typed.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty, !text.contains("--") else { return nil }

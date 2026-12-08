@@ -259,12 +259,29 @@ extension StyleChecks {
         view.content.restyleNow()
         record("diagram: deleted, its room goes", view.content.diagrams.isEmpty && top(view, of: "after") - top(view, of: "gone") == 2 * Theme.lineHeight,
                "\(top(view, of: "after") - top(view, of: "gone"))")
-        // A wide one is made smaller, and stays in the window.
+        // A wide one fits the text column, with or without the notes margin.
         let wide = file(box.replacingOccurrences(of: #""width":200"#, with: #""width":4000"#))
-        for width in [CGFloat(320), 860, 1600] {
-            let view = editor(text, width: width, files: ["a.excalidraw": wide]).1
-            let rect = view.textView.diagrams.rects(in: NSRect(x: 0, y: 0, width: width, height: 2000)).first?.rect ?? .zero
-            record("diagram: a wide one in \(Int(width))", rect.minX >= 0 && rect.maxX <= width && rect.width > width * 0.8, "\(rect)")
+        let fontSize = Theme.fontSize
+        let defaults = UserDefaults(suiteName: "PlainDiagramMarginCheck.\(UUID().uuidString)")!
+        defer {
+            Theme.use(size: fontSize)
+            MainActor.assumeIsolated { Notes.restoreMargin(from: nil) }
+            defaults.removeObject(forKey: "PlainShowNotesInMargin")
+        }
+        for margin in [false, true] {
+            defaults.set(margin, forKey: "PlainShowNotesInMargin")
+            MainActor.assumeIsolated { Notes.restoreMargin(from: defaults) }
+            for size in Theme.sizes {
+                Theme.use(size: size)
+                for width in [CGFloat(320), 860, 1600] {
+                    let view = editor(text, width: width, files: ["a.excalidraw": wide]).1
+                    let rect = view.textView.diagrams.rects(in: NSRect(x: 0, y: 0, width: width, height: 2000)).first?.rect ?? .zero
+                    let left = view.textView.textContainerOrigin.x + ConflictBoxes.columnLeft(view.container)
+                    let column = ConflictBoxes.columnWidth(view.container)
+                    record("diagram: a wide one in \(Int(width)), \(Int(size)) pt, notes margin \(margin)",
+                           abs(rect.minX - left) < 1 && abs(rect.width - column) < 1, "\(rect), column \(left) + \(column)")
+                }
+            }
         }
         // Missing or broken: one line says so.
         for name in ["none.excalidraw", "broken.excalidraw"] {
@@ -276,8 +293,8 @@ extension StyleChecks {
 
     // MARK: Pictures
 
-    private static func png(height: Int) -> Data {
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 80, pixelsHigh: height, bitsPerSample: 8,
+    private static func png(width: Int = 80, height: Int) -> Data {
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
                                       samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
                                       bytesPerRow: 0, bitsPerPixel: 0)!
         bitmap.bitmapData?.initialize(repeating: 120, count: bitmap.bytesPerPlane)
@@ -293,6 +310,12 @@ extension StyleChecks {
         let place = picture.textView.diagrams.rects(in: bounds).first
         record("picture: alone, drawn at its size and its line hidden",
                place?.rect.size == CGSize(width: 80, height: 60) && shown.visible.isEmpty && place?.label == nil, "\(String(describing: place)) \(shown.visible)")
+        let wide = editor("![Wide](wide.png)\n\nafter\n", files: ["wide.png": png(width: 2000, height: 600)]).1
+        let wideRect = wide.textView.diagrams.rects(in: bounds).first?.rect ?? .zero
+        let left = wide.textView.textContainerOrigin.x + ConflictBoxes.columnLeft(wide.container)
+        let column = ConflictBoxes.columnWidth(wide.container)
+        record("picture: a wide one fits the text column",
+               abs(wideRect.minX - left) < 1 && abs(wideRect.width - column) < 1, "\(wideRect), column \(left) + \(column)")
         let after = top(picture, of: "after")
         picture.textView.arm(caret: 12)
         let source = Dump.lines(of: picture)[2]

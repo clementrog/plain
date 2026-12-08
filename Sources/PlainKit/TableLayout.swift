@@ -17,7 +17,7 @@ extension NSAttributedString.Key {
 ///
 /// A cell is as wide as what is drawn of it: a marker that is hidden takes no room, so widths
 /// come from the visible characters in the font each is drawn in, not from a count of characters. When the caret is in a
-/// row, that row shows its markers and is measured with them.
+/// row, that row is measured as it is drawn: with its pipes, and the markers the caret shows.
 ///
 /// Three things are drawn differently, all of them attributes:
 /// - extra space after a cell (`.kern` on its last drawn character);
@@ -117,6 +117,23 @@ package enum TableLayout {
         }
     }
 
+    /// The column widths a table was drawn with. Kept while the selection is in the table, they
+    /// are the least each column is drawn with: typing in a cell moves no column line, and a column
+    /// that must grow grows by a few characters at once (`slack`). See `TextContent`.
+    package struct Hold: Equatable {
+        /// Where the table starts, as its `TableShape` says.
+        var start: Int
+        /// Its columns, the open one after the last pipe included.
+        var columns: Int
+        /// Each lined-up column, from where its text starts to where the pipe after it is drawn.
+        var widths: [CGFloat]
+        /// Laid out by `wrap`, each cell in its own column.
+        var wrapped: Bool
+    }
+
+    /// How much a held column grows by, past what its text needs.
+    static var slack: CGFloat { Theme.advance * 3 }
+
     struct Plan {
         /// Keyed by the position of the character the space goes after.
         var pads: [Int: Pad] = [:]
@@ -127,7 +144,19 @@ package enum TableLayout {
         var wrappedRows: [Int: WrappedRow] = [:]
         /// What each character drawn as part of a grid is: `gridPipe` or `gridRule`.
         var gridCharacters: [Int: Int] = [:]
+        /// The widths each table is drawn with, by where it starts.
+        var drawn: [Int: Hold] = [:]
         var isEmpty: Bool { pads.isEmpty && rows.isEmpty && grids.isEmpty }
+    }
+
+    /// Which hidden markers a stretch of text is measured with.
+    enum Shown {
+        /// None: they take no room.
+        case none
+        /// Every one.
+        case all
+        /// Those the revealed line draws: see `Typesetting.shows`. A folded address takes the room of its `…`.
+        case drawn
     }
 
     private static var measured: [String: CGFloat] = [:]
@@ -141,14 +170,23 @@ package enum TableLayout {
     /// `available` is the width a line can take. Columns are lined up from the left for as long
     /// as their right edge fits in it. From the first column that would not fit, cells are left
     /// as typed: padding them would push every row past the edge of the window and wrap them all.
+    ///
+    /// The revealed line is measured as it is drawn: with `inlineMarkers`, the markers of the
+    /// inline elements it shows, and `folded`, the addresses drawn as `…` (nil: every marker shows).
+    /// `hold` gives the widths of the table the selection is in: see `Hold`.
     static func plan(for tables: [TableShape], text: NSString, styles: [UInt64], revealed: NSRange?,
+                     inlineMarkers: [NSRange]? = nil, folded: [NSRange] = [], hold: Hold? = nil,
                      available: CGFloat?) -> Plan {
         var plan = Plan()
         let marker = Style.marker.rawValue
+        let foldStarts = Set(folded.map(\.location))
 
         /// Walks what is drawn of a stretch of text, from a place on the line.
         /// Answers where it ends, the last character drawn, and where each tab ends.
         func walk(_ range: Range<Int>, from start: CGFloat, shown: Bool) -> (end: CGFloat, last: Int?, tabs: [(at: Int, end: CGFloat)]) {
+            walk(range, from: start, shown ? .all : .none)
+        }
+        func walk(_ range: Range<Int>, from start: CGFloat, _ shown: Shown) -> (end: CGFloat, last: Int?, tabs: [(at: Int, end: CGFloat)]) {
             var x = start
             var last: Int?
             var tabs: [(at: Int, end: CGFloat)] = []
@@ -170,9 +208,20 @@ package enum TableLayout {
                 let character = first >= 0x20 && first <= 0x7E && (position + 1 == text.length || text.character(at: position + 1) < 0x300)
                     ? NSRange(location: position, length: 1) : text.rangeOfComposedCharacterSequence(at: position)
                 defer { position = max(NSMaxRange(character), position + 1) }
-                guard shown || styles[position] & marker == 0 else {
-                    // A note's mark has the room of its first character.
-                    if styles[position] & Style.noteStart.rawValue != 0 {
+                let hidden: Bool
+                switch shown {
+                case .all: hidden = false
+                case .none: hidden = styles[position] & marker != 0
+                case .drawn: hidden = styles[position] & marker != 0
+                    && !Typesetting.shows(position, Style(rawValue: styles[position]), revealed, inlineMarkers)
+                }
+                guard !hidden else {
+                    if shown == .drawn, foldStarts.contains(position) {
+                        // A folded address: its first character takes the room of the `…`.
+                        flush()
+                        x += Typesetting.ellipsisWidth(Style(rawValue: styles[position]).font)
+                    } else if styles[position] & Style.noteStart.rawValue != 0 {
+                        // A note's mark has the room of its first character.
                         flush()
 #if os(macOS)
                         x += Notes.markRoom
@@ -239,6 +288,8 @@ package enum TableLayout {
         struct Facts {
             var line: NSRange
             var shown: Bool
+            /// What of its markers it is measured with: as drawn, on the revealed line.
+            var measure: Shown
             var hasLeadingPipe: Bool
             /// Width of what is drawn before the row on its line: an indent, the `>` of a quote.
             var before: CGFloat
@@ -250,6 +301,11 @@ package enum TableLayout {
             /// The last pipe is the last thing on the row, but for blanks.
             var isClosed: Bool
             var contents: [Range<Int>] { cells.map(\.content) + (isClosed ? [] : [tail]) }
+        }
+
+        /// A pipe is one cell of the mono font, less in a window too narrow for that.
+        func pipeRoom(_ count: Int, origin: CGFloat, available: CGFloat) -> CGFloat {
+            min(Theme.advance, max(available - origin, 1) / CGFloat(count * 3 + 1))
         }
 
         /// Weighted water-filling for a uniform table whose natural widths exceed `available`.
@@ -284,11 +340,10 @@ package enum TableLayout {
                 }
             }
             let allClosed = rows.allSatisfy(\.isClosed)
-            // A pipe is one cell of the mono font, less in a window too narrow for that.
 #if canImport(UIKit)
             let pipeWidth:CGFloat = 0
 #else
-            let pipeWidth = min(Theme.advance, max(available - origin, 1) / CGFloat(count * 3 + 1))
+            let pipeWidth = pipeRoom(count, origin: origin, available: available)
 #endif
             let lead = anyLeadingPipe ? pipeWidth : 0
             let pipeCount = allClosed ? count : count - 1
@@ -378,7 +433,7 @@ package enum TableLayout {
                     guard !range.isEmpty else { return }
                     var end = range.lowerBound
                     if content { while end < range.upperBound, [9, 32].contains(text.character(at: end)) { end += 1 } }
-                    let inset = content ? min(walk(range.lowerBound..<end, from: 0, shown: row.shown).end, width / 2) : 0
+                    let inset = content ? min(walk(range.lowerBound..<end, from: 0, row.measure).end, width / 2) : 0
 #if canImport(UIKit)
                     let cellLeft=content ? left+10-inset : left
                     let cellWidth=content ? width-20+inset : width
@@ -435,7 +490,8 @@ package enum TableLayout {
                 while contentsEnd > cellStart, [10, 13].contains(text.character(at: contentsEnd - 1)) { contentsEnd -= 1 }
                 let tail = cellStart..<max(cellStart, contentsEnd)
                 let isClosed = tail.allSatisfy { [9, 32].contains(text.character(at: $0)) }
-                rows.append(Facts(line: line, shown: shown, hasLeadingPipe: hasLeadingPipe, before: before.end,
+                let measure: Shown = !shown ? .none : inlineMarkers == nil && folded.isEmpty ? .all : .drawn
+                rows.append(Facts(line: line, shown: shown, measure: measure, hasLeadingPipe: hasLeadingPipe, before: before.end,
                                   beforeTabs: before.tabs, cells: cells, tail: tail, isClosed: isClosed))
             }
 
@@ -453,26 +509,82 @@ package enum TableLayout {
             let origin = rows.map(\.before).max() ?? 0
             let anyLeadingPipe = rows.contains { $0.hasLeadingPipe }
             let firstCell = origin + (anyLeadingPipe ? Theme.advance : 0)
+            let allClosed = rows.allSatisfy(\.isClosed), noneClosed = !rows.contains(where: \.isClosed)
+            let count = rows.map(\.contents.count).max() ?? 0
+            let held = hold.flatMap { $0.start == table.range.location && $0.columns == count ? $0 : nil }
+
+            // Held after being laid out cell by cell: the same widths again, whatever the text now
+            // holds. A cell that grew wraps inside its column.
+            if let held, held.wrapped, allClosed || noneClosed, let available {
+                let pipeWidth = pipeRoom(count, origin: origin, available: available)
+                wrap(table, rows, widths: held.widths, pipeWidth: pipeWidth, lead: anyLeadingPipe ? pipeWidth : 0,
+                     origin: origin, anyLeadingPipe: anyLeadingPipe, available: available)
+                plan.drawn[table.range.location] = held
+                continue
+            }
 
             // Columns, from the left. A cell is walked from where its column starts, because that
-            // decides how wide its tabs are.
+            // decides how wide its tabs are. A held column is never narrower than it was drawn, and
+            // one that must grow grows by `grow` more than its text needs.
             let columns = rows.map(\.cells.count).max() ?? 0
-            var edges: [CGFloat] = [] // where the pipe that closes each column is drawn
-            var cellStart = firstCell
-            for column in 0..<columns {
-                var widest = cellStart
-                for row in rows where column < row.cells.count {
-                    widest = max(widest, walk(row.cells[column].content, from: cellStart, shown: row.shown).end)
+            let keep = held?.widths
+            func lineUp(_ grow: CGFloat) -> (edges: [CGFloat], widths: [CGFloat], next: CGFloat, grew: Bool) {
+                var edges: [CGFloat] = [], widths: [CGFloat] = [] // where the pipe that closes each column is drawn
+                var cellStart = firstCell, grew = false
+                for column in 0..<columns {
+                    var widest = cellStart
+                    for row in rows where column < row.cells.count {
+                        widest = max(widest, walk(row.cells[column].content, from: cellStart, row.measure).end)
+                    }
+                    if let keep, column < keep.count {
+                        if widest <= cellStart + keep[column] + 0.01 {
+                            widest = cellStart + keep[column]
+                        } else {
+                            widest += grow
+                            grew = true
+                        }
+                    }
+                    if let available, widest + Theme.advance > available { break }
+                    edges.append(widest)
+                    widths.append(widest - cellStart)
+                    cellStart = widest + Theme.advance
                 }
-                if let available, widest + Theme.advance > available { break }
-                edges.append(widest)
-                cellStart = widest + Theme.advance
+                return (edges, widths, cellStart, grew)
+            }
+            var lined = lineUp(keep == nil ? 0 : Self.slack)
+            // The few characters more would push a column out of the window: a held grid is laid out
+            // cell by cell below; any other table grows by only what its text needs.
+            let wrapsHeld = keep?.count == columns && allClosed && columns > 0 && available != nil
+            if let keep, lined.grew, lined.edges.count < min(columns, keep.count), !wrapsHeld { lined = lineUp(0) }
+            let edges = lined.edges
+            let cellStart = lined.next
+
+            // A held grid that no longer fits: its columns keep their widths, those that grew take
+            // a few characters more than they need, or what is left of the window, and their cells
+            // wrap inside them. They move at most once, and then no more while held.
+            if let keep, let available, wrapsHeld, edges.count < columns {
+                let pipeWidth = pipeRoom(count, origin: origin, available: available), lead = anyLeadingPipe ? pipeWidth : 0
+                var widths = keep
+                var room = available - origin - lead - CGFloat(columns) * pipeWidth - keep.reduce(0, +)
+                if room >= 0 {
+                    for column in 0..<columns where room > 0 {
+                        let needs = rows.filter { column < $0.cells.count }
+                            .map { walk($0.cells[column].content, from: 0, $0.measure).end }.max() ?? 0
+                        guard needs > widths[column] + 0.01 else { continue }
+                        let grow = min(needs + Self.slack - widths[column], room)
+                        widths[column] += grow
+                        room -= grow
+                    }
+                    wrap(table, rows, widths: widths, pipeWidth: pipeWidth, lead: lead,
+                         origin: origin, anyLeadingPipe: anyLeadingPipe, available: available)
+                    plan.drawn[table.range.location] = Hold(start: table.range.location, columns: count, widths: widths, wrapped: true)
+                    continue
+                }
             }
             // A grid when every column fits, or for a uniform table too wide for the window.
             // When the table exceeds `available`, the allocator decides column widths so earlier
             // columns cannot starve the last one. The lightweight `open` path stays when there is
             // one column, or when every column before the last keeps its demand under allocation.
-            let allClosed = rows.allSatisfy(\.isClosed), noneClosed = !rows.contains(where: \.isClosed)
             let half = Theme.advance / 2
             var open: (start: CGFloat, column: Int?)? // where the last column starts; nil: it is lined up
             var isGrid = false
@@ -480,7 +592,7 @@ package enum TableLayout {
                 isGrid = true
             } else if allClosed || noneClosed, let available {
                 let noneClosedFits = noneClosed && edges.count == columns && available > cellStart + Theme.advance
-                    && rows.enumerated().allSatisfy { $0.offset == 1 || walk($0.element.tail, from: cellStart, shown: $0.element.shown).end <= available }
+                    && rows.enumerated().allSatisfy { $0.offset == 1 || walk($0.element.tail, from: cellStart, $0.element.measure).end <= available }
                 if noneClosedFits {
                     isGrid = true
                     open = (cellStart, nil)
@@ -502,6 +614,8 @@ package enum TableLayout {
                     } else {
                         wrap(table, rows, widths: allocated.widths, pipeWidth: allocated.pipeWidth, lead: allocated.lead,
                              origin: origin, anyLeadingPipe: anyLeadingPipe, available: available)
+                        plan.drawn[table.range.location] = Hold(start: table.range.location, columns: count,
+                                                                widths: allocated.widths, wrapped: true)
                         continue
                     }
                 }
@@ -509,6 +623,7 @@ package enum TableLayout {
             // Nothing lined up and no grid: the table stays as typed. A table of one column too wide
             // for the window is a grid whose only column wraps.
             guard !edges.isEmpty || isGrid else { continue }
+            plan.drawn[table.range.location] = Hold(start: table.range.location, columns: count, widths: lined.widths, wrapped: false)
             if isGrid {
                 // The lines between columns are in the middle of their pipes. The outer ones are at
                 // the outer edge of the first and last pipes: the grid starts at the left edge of
@@ -542,7 +657,7 @@ package enum TableLayout {
                 var tabs = row.beforeTabs.map { $0.end + shift }
                 var start = firstCell
                 for (column, cell) in row.cells.enumerated() where column < edges.count {
-                    let drawn = walk(cell.content, from: start, shown: row.shown)
+                    let drawn = walk(cell.content, from: start, row.measure)
                     let missing = edges[column] - drawn.end
                     var ends = drawn.tabs.map(\.end)
                     if let last = drawn.last, text.character(at: last) == 9 {
@@ -575,7 +690,7 @@ package enum TableLayout {
                     let content: Range<Int>? = open.column.map { $0 < row.cells.count ? row.cells[$0].content : nil } ?? row.tail
                     var blanks = content?.lowerBound ?? 0
                     if let content { while blanks < content.upperBound, [9, 32].contains(text.character(at: blanks)) { blanks += 1 } }
-                    wrapIndent = content.map { walk($0.lowerBound..<blanks, from: open.start, shown: row.shown).end } ?? open.start
+                    wrapIndent = content.map { walk($0.lowerBound..<blanks, from: open.start, row.measure).end } ?? open.start
                     if open.column != nil { rightIndent = Theme.advance }
                 }
                 // The rows of a grid are taller than a line of text; its --- row is a thin line.

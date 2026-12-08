@@ -23,6 +23,8 @@ if arguments.first == "--wait-turn" { exit(Turns.runWait(Array(arguments.dropFir
 if arguments.first == "--deliver" { exit(Remote.runDeliver(Array(arguments.dropFirst()))) }
 if arguments.first == "--owner" { exit(Remote.runOwner(Array(arguments.dropFirst()))) }
 if arguments.first == "--open-session" { exit(Remote.runOpenSession(Array(arguments.dropFirst()))) }
+// `Plain --send`, which the phone bridge runs for Send to Agent from the iPhone (see HandoffPhone.swift): no app.
+if arguments.first == "--send" { exit(PhoneSend.run(Array(arguments.dropFirst()))) }
 
 // Agents also run these from sandboxes or SSH sessions, where AppKit cannot register an app.
 if arguments.first == "--changes" { exit(Changes.run(Array(arguments.dropFirst()))) }
@@ -50,7 +52,7 @@ if let status = Checks.runHeadless(arguments) {
 
 // A check command that is not known must not open the app in its place.
 if let first = arguments.first, first.hasPrefix("--"), !["--selftest", "--bench", "--tour", "--film"].contains(first) {
-    print("Plain: unknown command \(first). Known: --roundtrip --render --render-shortcuts --dump --check-files --check-styles --check-changes --check-seen --check-merge --check-handoff --changes --diagram --wait --owner --deliver --open-session --record-write --record-stop --wait-turn --bench --selftest --tour --film --feedback")
+    print("Plain: unknown command \(first). Known: --roundtrip --render --render-shortcuts --dump --check-files --check-styles --check-changes --check-seen --check-merge --check-handoff --changes --diagram --wait --owner --deliver --open-session --send --record-write --record-stop --wait-turn --bench --selftest --tour --film --feedback")
     exit(2)
 }
 

@@ -271,12 +271,13 @@ final class Document: NSDocument {
                 guard !self.isDocumentEdited, self.content.generation == began,
                       self.editorController?.textView.hasMarkedText() != true else { return self.fileMayHaveChanged() }
                 let place = self.editorController?.place()
+                let selection = self.editorController?.textView.selectedRanges
                 let before = self.content.snapshot()
                 guard (try? self.load(data, name: url.lastPathComponent)) != nil else { return }
                 self.updateChangeCount(.changeCleared)
                 self.adoptFileDate()
                 self.noteWrittenElsewhere(before: before)
-                if let place { self.editorController?.restore(place) }
+                if let place { self.editorController?.restore(place, selection: selection) }
                 self.agentWrote()
             }
         }

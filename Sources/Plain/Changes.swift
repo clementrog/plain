@@ -50,7 +50,7 @@ enum Changes {
     }
 
     /// This build of Plain, running as the app: the same bundle id, another process.
-    private static func isPlainRunning() -> Bool {
+    static func isPlainRunning() -> Bool {
         guard let id = Bundle.main.bundleIdentifier else { return false }
         return NSRunningApplication.runningApplications(withBundleIdentifier: id)
             .contains { $0.processIdentifier != getpid() }

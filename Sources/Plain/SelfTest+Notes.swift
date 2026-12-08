@@ -389,6 +389,111 @@ extension SelfTest {
         check("note edit: and Escape leaves the table as it was", tableDocument.content.snapshot() == table)
     }
 
+    /// Outside writes while typing a note, then while working in another tab and window.
+    /// Real focus and keys are exercised only by the test Mac runner.
+    func testNoteReloadFocus() async {
+        guard let defaults = UserDefaults(suiteName: "PlainNoteReloadCheck.\(UUID().uuidString)") else { return }
+        let wasShown = Notes.marginShown
+        defer {
+            defaults.set(wasShown, forKey: "PlainShowNotesInMargin")
+            Notes.restoreMargin(from: defaults)
+        }
+        for inMargin in [false, true] {
+            let kind = inMargin ? "margin" : "popover"
+            defaults.set(inMargin, forKey: "PlainShowNotesInMargin")
+            Notes.restoreMargin(from: defaults)
+            let source = "First <!-- note: same words -->\n\nSecond <!-- note: same words -->\n\nEnd\n"
+            let url = write("notes/reload-\(kind).md", source)
+            let otherURL = write("notes/reload-other-\(kind).md", "Working in the other document\n")
+            guard let document = await open(url), let notedWindow = window(document),
+                  let other = await open(otherURL), let otherWindow = window(other) else {
+                check("note reload \(kind): two files open", false)
+                continue
+            }
+            notedWindow.makeKeyAndOrderFront(nil)
+            notedWindow.setFrame(NSRect(origin: notedWindow.frame.origin, size: NSSize(width: 1200, height: 700)),
+                                 display: true)
+            guard await keysArrive(in: document, "note reload \(kind)") else { return }
+            let view = textView(document), page = editor(document)
+            view.setSelectedRange(NSRange(location: 2, length: 3))
+            await drain()
+            if inMargin {
+                let shown = await until(2) { view.noteMarks.hasMargin && view.noteMarks.margin.frames.count == 2 }
+                check("note reload margin: the margin is shown", shown,
+                      "window width \(notedWindow.frame.width), has margin \(view.noteMarks.hasMargin), rows \(view.noteMarks.margin.frames.count)")
+                guard shown else { continue }
+            }
+            guard let note = document.content.styledNotes().first else { return }
+            view.editNote(note, at: view.noteMarks.visibleMarks().first?.mark ?? .zero)
+            await pause(0.35)
+            let field = inMargin ? view.noteMarks.margin.field : Notes.field?.contentViewController as? Notes.Field
+            guard let field else {
+                check("note reload \(kind): note opens", false)
+                continue
+            }
+            await type(" unfinished")
+            let draft = field.input.string
+            let key = NSApp.keyWindow, responder = key?.firstResponder
+            let selected = view.selectedRanges, draftSelection = field.input.selectedRanges
+            let top = page.contentView.bounds.origin
+            let front = frontTab(notedWindow)
+            func unchanged() -> Bool {
+                NSApp.keyWindow === key && key?.firstResponder === responder && frontTab(notedWindow) === front
+                    && view.selectedRanges == selected && field.input.selectedRanges == draftSelection
+                    && page.contentView.bounds.origin == top && field.input.string == draft
+            }
+            // Another tab, a same-byte rewrite, then removal of the note being edited.
+            try? Data("Other document changed on disk\n".utf8).write(to: otherURL, options: .atomic)
+            await until(3) { other.content.string == "Other document changed on disk\n" && !other.isReloadPending }
+            check("note reload \(kind): another tab's write leaves typing untouched", unchanged())
+            try? Data(source.utf8).write(to: url, options: .atomic)
+            document.fileMayHaveChanged()
+            await pause(0.4)
+            check("note reload \(kind): identical bytes leave typing untouched", unchanged())
+            let rewritten = "Second <!-- note: same words -->\n\nEnd changed on disk\n"
+            try? Data(rewritten.utf8).write(to: url, options: .atomic)
+            await until(3) { document.content.string == rewritten && !document.isReloadPending }
+            await pause(0.3)
+            let openField = inMargin ? view.noteMarks.margin.field : Notes.field?.contentViewController as? Notes.Field
+            check("note reload \(kind): the noted file reloads with the same draft, focus and selection",
+                  document.content.string == rewritten && openField === field && unchanged())
+            await type(" continues")
+            check("note reload \(kind): the next keys still reach the draft", field.input.string == draft + " continues")
+            await press(.returnKey)
+            await drain()
+            check("note reload \(kind): Return never writes the draft into the surviving twin",
+                  document.content.string == rewritten && field.input.window != nil)
+            await press(.escape)
+            await drain()
+
+            // Work in the other tab, then give the noted file a separate background window.
+            otherWindow.makeKeyAndOrderFront(nil)
+            otherWindow.makeFirstResponder(textView(other))
+            textView(other).setSelectedRange(NSRange(location: 3, length: 5))
+            await drain()
+            let otherSelection = textView(other).selectedRanges
+            let otherTop = editor(other).contentView.bounds.origin
+            func otherUnchanged() -> Bool {
+                NSApp.keyWindow === otherWindow && frontTab(otherWindow) === otherWindow
+                    && otherWindow.firstResponder === textView(other) && textView(other).selectedRanges == otherSelection
+                    && editor(other).contentView.bounds.origin == otherTop
+            }
+            let next = rewritten + "Agent added a line\n"
+            try? Data(next.utf8).write(to: url, options: .atomic)
+            await until(3) { document.content.string == next && !document.isReloadPending }
+            check("note reload \(kind): background tab reload leaves the front tab alone", otherUnchanged())
+            Tabs.group(of: notedWindow)?.takeOut(notedWindow as! TabWindow, frame: notedWindow.frame)
+            otherWindow.makeKeyAndOrderFront(nil)
+            otherWindow.makeFirstResponder(textView(other))
+            view.insertText("My unsaved line\n", replacementRange: NSRange(location: (view.string as NSString).length, length: 0))
+            let merged = "Agent changed the start\n" + next
+            try? Data(merged.utf8).write(to: url, options: .atomic)
+            await until(3) { document.content.string.contains("Agent changed the start") && !document.isReloadPending }
+            check("note reload \(kind): background window merges unsaved text without taking focus",
+                  otherUnchanged() && document.content.string == merged + "My unsaved line\n" && document.isDocumentEdited)
+        }
+    }
+
     func testNoteMargin() async {
         let words = "Check the next train from the smaller station. If it stops there on Sundays, leave enough time to collect the tickets, pick up coffee, and find the right platform before we board."
         let second = "Confirm which platform we need."

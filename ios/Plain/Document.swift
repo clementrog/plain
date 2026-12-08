@@ -15,6 +15,13 @@ final class Document: ObservableObject {
     @Published var error:String?
     @Published var recentsError:String?
     @Published var conflicts:[SavedConflict]=[]
+    /// The last Send to Agent's outcome, in one line.
+    @Published var notice:String?
+    @Published var sending=false
+    /// A send that ended without a sure answer: the next tap on the same file and version retries with its id,
+    /// and the Mac answers what it did the first time instead of sending again.
+    struct PendingSend: Equatable { let id:String;let key:String;let hash:String }
+    private(set) var pendingSend:PendingSend?
     var base=Data()
     var hash=""
     var modified:Double=0
@@ -43,7 +50,17 @@ final class Document: ObservableObject {
             macs=[PairedMac(id:"fixture",name:"Test Mac",address:"http://127.0.0.1:7494",token:"plain-fixture-token")]
             await refresh()
             if ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] != "recents" {
+                if ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] == "files" {
+                    // Exercise the same incoming in-place path as Files, using synthetic bytes.
+                    do {
+                        let fresh=try await client.read(macs[0],path:path)
+                        let url=FileManager.default.temporaryDirectory.appending(path:"files-note.md")
+                        try fresh.bytes.write(to:url,options:.atomic)
+                        IncomingFiles.shared.receive(url,inPlace:true)
+                    } catch { self.error=error.localizedDescription }
+                } else {
                 await open(Recent(source:.mac(id:"fixture",path:path),name:"plan.md",place:"Test Mac › projects",modified:Date().timeIntervalSince1970))
+                }
                 if ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] == "offline" { offline=true;verified=false;stopPolling() }
             }
             restored();return
@@ -94,7 +111,7 @@ final class Document: ObservableObject {
         checking=nil
         // Do not construct an empty reader while the cache lookup is suspended.
         generation += 1;loaded=false;pendingAnchor=nil;error=nil
-        current=recent;text="";bom=false;base=Data();hash="";conflicts=[];selection=0;top=0;verified=false;offline=false
+        current=recent;text="";bom=false;base=Data();hash="";conflicts=[];selection=0;top=0;verified=false;offline=false;notice=nil
         if let cached {
             adopt(cached.bytes,hash:cached.hash,modified:cached.modified)
             offline=true;verified=false
@@ -220,6 +237,37 @@ final class Document: ObservableObject {
             guard current?.id == key,identity == session else { return false };merge(fresh);persist();return false
         } catch { guard current?.id == key,identity == session else { return false };self.error=error.localizedDescription;offline=true;verified=false;persist();return false }
     }
+    /// Send to Agent is the Mac's: only a file from a Mac has it, never one from Files or a copy on the phone.
+    static func canSendToAgent(_ source:FileSource) -> Bool { if case .mac=source { return true };return false }
+    static func sendID(pending:PendingSend?,key:String,hash:String,new:()->String) -> String {
+        if let pending,pending.key == key,pending.hash == hash { return pending.id };return new()
+    }
+    /// As ⇧⌘D on the Mac: saves first, then the Mac's Plain sends the file as saved to the session that wrote it.
+    func sendToAgent() async {
+        guard let recent=current,Self.canSendToAgent(recent.source),!sending else { return }
+        sending=true;defer { sending=false }
+        let key=recent.id
+        func show(_ words:String) { if current?.id == key { notice=words } }
+        guard conflicts.isEmpty else { return show("Conflicts are still open. Nothing sent.") }
+        guard let mac=mac(for:recent.source) else { return show("Add this Mac again in Settings. Nothing sent.") }
+        guard editable else { return show(offline ? "The Mac is offline. Nothing sent." : "The file is not checked with the Mac yet. Nothing sent.") }
+        if dirty { guard await save(),current?.id == key else { return show("Not saved, so nothing sent.") } }
+        let saved=hash,id=Self.sendID(pending:pendingSend,key:key,hash:saved) { UUID().uuidString }
+        show("Sending…")
+        do {
+            let answer=try await client.send(mac,path:recent.source.path,hash:saved,id:id)
+            pendingSend=answer.uncertain == true ? PendingSend(id:id,key:key,hash:saved) : nil
+            show(answer.outcome == "sent" ? [answer.words,answer.detail ?? ""].filter { !$0.isEmpty }.joined(separator:" · ") : answer.words)
+        } catch let error as URLError where [.cannotConnectToHost,.cannotFindHost,.dnsLookupFailed,.notConnectedToInternet].contains(error.code) {
+            show("Couldn't reach the Mac. Nothing sent.")
+        } catch BridgeFailure.message(let words) {
+            show(words)
+        } catch {
+            // The request may have reached the Mac: the next tap asks for that answer, never a second send.
+            pendingSend=PendingSend(id:id,key:key,hash:saved)
+            show("The Mac did not answer: the session may have got it. Look there before you send again.")
+        }
+    }
     private func merge(_ remote:RemoteFile) {
         guard let old=try? RawText(base),let theirs=try? RawText(remote.bytes) else { error="This file is not UTF-8.";return }
         let oldConflicts=conflicts
@@ -272,8 +320,29 @@ final class Document: ObservableObject {
     func openRelative(_ destination:String) async {
         guard let current else { return }
         let parts=destination.split(separator:"#",maxSplits:1,omittingEmptySubsequences:false)
-        let name=String(parts[0]).removingPercentEncoding ?? String(parts[0])
-        let url=URL(fileURLWithPath:current.source.path).deletingLastPathComponent().appending(path:name).standardizedFileURL
+        var name=String(parts[0])
+        // Decode nested escapes before checking the path, never after it has been approved.
+        while let decoded=name.removingPercentEncoding,decoded != name { name=decoded }
+        let refused="Open a Markdown or YAML file in this note's folder."
+        guard !name.isEmpty,!name.hasPrefix("/"),!name.hasPrefix("~"),!name.contains("\0"),
+              URLComponents(string:name)?.scheme == nil,!name.split(separator:"/").contains("..") else {
+            error=refused;return
+        }
+        var folder=URL(fileURLWithPath:current.source.path).deletingLastPathComponent().standardizedFileURL
+        var url=folder.appending(path:name).standardizedFileURL
+        let extensions=["md","markdown","yml","yaml"]
+        guard url.path.hasPrefix(folder.path+"/"),extensions.contains(url.pathExtension.lowercased()) else {
+            error=refused;return
+        }
+        if case .mac=current.source {
+            // Only the bridge can resolve a Mac's symlinks. Do not inspect that path on the phone.
+        } else {
+            folder=folder.resolvingSymlinksInPath()
+            url=url.resolvingSymlinksInPath()
+            guard url.path.hasPrefix(folder.path+"/"),extensions.contains(url.pathExtension.lowercased()) else {
+                error=refused;return
+            }
+        }
         if case .mac(let id,_)=current.source {
             await open(Recent(source:.mac(id:id,path:url.path),name:url.lastPathComponent,place:current.place,modified:0))
         } else { _=await importURL(url,inPlace:true) }

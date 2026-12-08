@@ -162,25 +162,31 @@ package enum Theme {
     package enum Face: String { case mono, sans }
     package static var face: Face = .sans
     package static let actualSize: CGFloat = 17
-    package static let fontSize: CGFloat = 17
-    package static let lineHeight: CGFloat = 26
-    package static let mono = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
-    package static let sans = UIFont.systemFont(ofSize: 17)
+    package private(set) static var fontSize: CGFloat = 17
+    package static func use(traits:UITraitCollection) {
+        let size=UIFontMetrics(forTextStyle:.body).scaledValue(for:actualSize,compatibleWith:traits)
+        guard size != fontSize else { return }
+        fontSize=size
+        Style.forgetAttributes()
+    }
+    package static var lineHeight: CGFloat { scaled(26) }
+    package static var mono:UIFont { UIFont.monospacedSystemFont(ofSize:scaled(14),weight:.regular) }
+    package static var sans:UIFont { UIFont.systemFont(ofSize:fontSize) }
     package static var font: UIFont { sans }
-    package static let advance = ("m" as NSString).size(withAttributes: [.font: mono]).width
-    static let baseline: CGFloat = 20
-    static let headingSpace: [CGFloat] = [0,24,32,0]
-    package static let tableRowPadding: CGFloat = 8
-    package static let itemSpace: CGFloat = 6
-    package static let codeInset: CGFloat = 12
+    package static var advance:CGFloat { ("m" as NSString).size(withAttributes:[.font:mono]).width }
+    static var baseline: CGFloat { scaled(20) }
+    static var headingSpace: [CGFloat] { [0,24,32,0].map(scaled) }
+    package static var tableRowPadding: CGFloat { scaled(8) }
+    package static var itemSpace: CGFloat { scaled(6) }
+    package static var codeInset: CGFloat { scaled(12) }
     package static let textInset = CGSize(width:20,height:14)
     static let columnWidth: CGFloat = 10000
     static let codeBackground = UIColor.quaternaryLabel
     static let codeBlockBackground = UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.07) : UIColor(white:0.96,alpha:1) }
-    package static func scaled(_ value: CGFloat) -> CGFloat { value }
-    package static func headingStep(level: Int) -> CGFloat { level == 1 ? 7 : level == 2 ? 3 : 0 }
+    package static func scaled(_ value: CGFloat) -> CGFloat { value * fontSize / actualSize }
+    package static func headingStep(level: Int) -> CGFloat { scaled(level == 1 ? 7 : level == 2 ? 3 : 0) }
     static func font(bold: Bool, italic: Bool, mono: Bool, step: CGFloat = 0) -> UIFont {
-        let base = mono ? UIFont.monospacedSystemFont(ofSize:14,weight:bold ? .bold : .regular) : UIFont.systemFont(ofSize:17+step,weight:bold ? .bold : .regular)
+        let base = mono ? UIFont.monospacedSystemFont(ofSize:scaled(14),weight:bold ? .bold : .regular) : UIFont.systemFont(ofSize:fontSize+step,weight:bold ? .bold : .regular)
         guard italic, let d=base.fontDescriptor.withSymbolicTraits(base.fontDescriptor.symbolicTraits.union(.traitItalic)) else { return base }
         return UIFont(descriptor:d,size:base.pointSize)
     }

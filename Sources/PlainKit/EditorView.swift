@@ -445,7 +445,7 @@ package final class EditorTextView: NSTextView {
         typesetting.folded = []
         typesetting.typedBox = nil
         shownInlines = nil
-        Commands.closePalette(of: self)
+        Commands.closePalette(of: self, giveBack: false)
         mention?.close()
         slash?.close()
     }
@@ -456,7 +456,7 @@ package final class EditorTextView: NSTextView {
     func contentDidEdit(_ editedRange: NSRange) {
         mention?.edited(editedRange, newLength: textStorage?.length ?? 0)
         slash?.edited(editedRange, newLength: textStorage?.length ?? 0)
-        Commands.closePalette(of: self)
+        Commands.closePalette(of: self, giveBack: changeMarks?.isPuttingBack != true)
         // The lists may follow a user edit. The first since the text came in checks them once.
         // After that, a heading change checks them again.
         if !contentsRefreshing {
@@ -663,10 +663,12 @@ package final class EditorTextView: NSTextView {
             layoutManager.invalidateGlyphs(forCharacterRange: clamped, changeInLength: 0, actualCharacterRange: nil)
             layoutManager.invalidateLayout(forCharacterRange: clamped, actualCharacterRange: nil)
         }
-        if old != line { content?.revealChanged(from: old, to: line) }
+        // A row of a table is measured as drawn: what it shows changes where its pipes go.
+        if old != line || oldMarkers != markers || oldFolded != folded { content?.revealChanged(from: old, to: line) }
         needsDisplay = true
         // What opens: the markers the same line did not show before, the `…` of a folded address too.
-        guard slide, let line, old == line, let markers, let oldMarkers else { return }
+        // Not in a table: its columns are lined up for the markers' full room, at once.
+        guard slide, let line, old == line, let markers, let oldMarkers, content?.isInTable(line.location) != true else { return }
         var opening = folded.map(\.location).filter { !oldFolded.map(\.location).contains($0) }
         for range in markers {
             for index in range.location..<NSMaxRange(range) where !oldMarkers.contains(where: { NSLocationInRange(index, $0) }) {
@@ -682,8 +684,9 @@ package final class EditorTextView: NSTextView {
         conflictBoxes?.release()
         mention?.refresh()
         slash?.refresh()
-        // What is revealed never changes while the mouse button is down.
+        // What is revealed never changes while the mouse button is down, nor the widths of a table.
         if !mouseIsDown && !stillSelecting {
+            content?.selectionSettled(selectedRange())
             updateReveal()
             followContents()
         }
@@ -809,8 +812,17 @@ package final class EditorTextView: NSTextView {
         mouseIsDown = true
         super.mouseDown(with: event) // returns when the button is released
         mouseIsDown = false
+        content?.selectionSettled(selectedRange())
         if event.clickCount == 2 { selectWordWithoutMarkers() }
         updateReveal()
+    }
+
+    /// A triple click in a cell of a table selects the text of that cell, not its whole row.
+    /// A selection across cells or rows, and any other paragraph, are the text system's.
+    package override func selectionRange(forProposedRange proposedCharRange: NSRange,
+                                         granularity: NSSelectionGranularity) -> NSRange {
+        if granularity == .selectByParagraph, let cell = content?.tableCell(around: proposedCharRange) { return cell }
+        return super.selectionRange(forProposedRange: proposedCharRange, granularity: granularity)
     }
 
     /// A double click selects a word. The text system counts hidden markers next to the word

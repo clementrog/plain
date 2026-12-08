@@ -126,14 +126,14 @@ package struct Style: OptionSet, Hashable {
                                        mono: !intersection([.mono, .code, .codeBlock]).isEmpty, step: sizeStep)
 #if canImport(UIKit)
         if contains(.phoneTable) {
-            let font=UIFont.systemFont(ofSize:15,weight:!hidden && contains(.bold) ? .bold : .regular)
+            let font=UIFont.systemFont(ofSize:Theme.scaled(15),weight:!hidden && contains(.bold) ? .bold : .regular)
             if !hidden,contains(.italic),let descriptor=font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic)) {
-                attributes[.font]=UIFont(descriptor:descriptor,size:15)
+                attributes[.font]=UIFont(descriptor:descriptor,size:Theme.scaled(15))
             } else { attributes[.font]=font }
         }
         if contains(.codeBlock) {
             let paragraph=(attributes[.paragraphStyle] as! NSParagraphStyle).mutableCopy() as! NSMutableParagraphStyle
-            paragraph.minimumLineHeight=20;paragraph.maximumLineHeight=20
+            paragraph.minimumLineHeight=Theme.scaled(20);paragraph.maximumLineHeight=Theme.scaled(20)
             paragraph.tailIndent = -36 // Keep code clear of the copy target on every wrapped line.
             attributes[.paragraphStyle]=paragraph
         }

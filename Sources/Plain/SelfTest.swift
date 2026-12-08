@@ -79,6 +79,7 @@ final class SelfTest {
             ("block notes", SelfTest.testBlockNotes),
             ("note edit", SelfTest.testNoteEdit),
             ("note margin", SelfTest.testNoteMargin),
+            ("note reload", SelfTest.testNoteReloadFocus),
             ("seen", SelfTest.testSeen),
             ("merge", SelfTest.testMerge),
             ("conflicts", SelfTest.testConflicts),

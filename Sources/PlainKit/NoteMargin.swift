@@ -220,11 +220,9 @@ package final class NoteMargin {
             clear()
             return
         }
-        // The note may simply have scrolled below the viewport. Keep the editor at its line
-        // until the user clicks elsewhere, unless the note itself has gone away.
-        if let editing, view.content?.notes.contains(where: { $0.range.location == editing }) == false {
-            closeEditor(relayout: false)
-        }
+        // Disk writes must not finish the draft and take the keys back to the document. Follow
+        // an unchanged note; if its identity is lost, leave the draft at its last position.
+        if let field { editing = field.currentNote?()?.range.location }
         let anchors = marks.marginAnchors(includingPageEnd: ordinaryMinHeight != nil)
         let visible = view.visibleRect
         let x = left + view.textContainerOrigin.x

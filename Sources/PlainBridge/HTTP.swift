@@ -96,7 +96,8 @@ final class HTTPConnection: @unchecked Sendable {
         let body=bytes
         reading = false
         let received=Date().timeIntervalSince1970
-        let workQueue=URLComponents(string:head.path)?.path == "/v1/recents" ? DispatchQueue.global(qos:.userInitiated) : bridge.queue
+        let endpoint=URLComponents(string:head.path)?.path
+        let workQueue=endpoint == "/v1/recents" ? DispatchQueue.global(qos:.userInitiated) : endpoint == "/v1/send" ? bridge.send.queue : bridge.queue
         workQueue.async {
             let started=Date().timeIntervalSince1970
             var response:BridgeResponse
@@ -127,6 +128,7 @@ final class HTTPConnection: @unchecked Sendable {
         case 401: reason="Unauthorized"
         case 403: reason="Forbidden"
         case 404: reason="Not Found"
+        case 405: reason="Method Not Allowed"
         case 409: reason="Conflict"
         case 413: reason="Content Too Large"
         case 415: reason="Unsupported Media Type"

@@ -108,7 +108,8 @@ final class ReviewPanel: NSView {
     func changesChanged() {
         guard !acting else { return }
         reload()
-        if shown.isEmpty { onClose?() }
+        // A disk rewrite may remove every change. Leave the panel and its keyboard focus in
+        // place; explicit Keep and Put Back still close it when the last change is decided.
     }
 
     /// The panel shows exactly the changes there are now: what an action acts on.
@@ -258,6 +259,10 @@ final class ReviewPanel: NSView {
     func playKeepAll() {
         guard let editor else { return }
         TextMotion(editor: editor, keep: true).keepAll()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.shown.isEmpty else { return }
+            self.onClose?()
+        }
     }
 }
 

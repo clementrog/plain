@@ -160,6 +160,7 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
         hasPads = false
         grids = []
         wrappedRows = [:]
+        hold = nil
         alignTables()
     }
 
@@ -187,6 +188,7 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
         guard editedMask.contains(.editedCharacters), !isLoading else { return }
         editedFromStart = min(editedFromStart, editedRange.location)
         editedFromEnd = min(editedFromEnd, textStorage.length - NSMaxRange(editedRange))
+        holdEdited(editedRange, delta)
         moveDiagrams(editedRange, delta)
         generation += 1
         lastEditTime = DispatchTime.now().uptimeNanoseconds
@@ -332,7 +334,10 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
         body = map.body
         styledGeneration = parsed
         // The inline elements moved with the edit: the markers shown for the caret follow them.
+        // The tables are lined up once, after.
+        adopting = true
         view?.updateReveal()
+        adopting = false
         alignTables()
         lastStyledTime = DispatchTime.now().uptimeNanoseconds
         let waiting = whenStyled
@@ -371,6 +376,7 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
         hasPads = false
         grids = []
         wrappedRows = [:]
+        hold = nil
         alignTables()
     }
 
@@ -394,13 +400,16 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
 
     /// The inline elements to show on the caret's line: those the selection is in or next to. A
     /// link's or an image's address is folded unless the selection is inside its parentheses. Nil
-    /// for all of them: on a row of a table, or while the styles are behind the text, so that no
-    /// stale range hides what was just typed.
+    /// for all of them while the styles are behind the text, so that no stale range hides what was
+    /// just typed, and on the phone on a row of a table. On the Mac a row of a table is measured
+    /// as it is drawn, so it shows what any other line does (8 Dec 2026).
     func revealedInlines(on line: NSRange, for selection: NSRange) -> [RevealedInline]? {
         guard isStyled, styles.count == storage.length else { return nil }
+#if canImport(UIKit)
         if tables.contains(where: { NSLocationInRange(line.location, $0.range) || NSLocationInRange($0.range.location, line) }) {
             return nil
         }
+#endif
         var shown: [RevealedInline] = []
         for inline in inlines {
             if inline.range.location > NSMaxRange(line) { break }
@@ -427,15 +436,82 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
         return shown
     }
 
-    /// The revealed line changed. A table row is wider with its markers shown, so if the line
-    /// is in a table, or was, the table is lined up again.
+    /// The revealed line changed, or what it shows. A table row is wider with its markers shown, so
+    /// if the line is in a table, or was, the table is lined up again.
     func revealChanged(from old: NSRange?, to new: NSRange?) {
-        guard isStyled, !tables.isEmpty else { return }
+        guard isStyled, !tables.isEmpty, !adopting else { return }
         let touched = [old, new].contains { line in
             guard let line else { return false }
             return tables.contains { NSLocationInRange(line.location, $0.range) || NSLocationInRange($0.range.location, line) }
         }
         if touched { alignTables() }
+    }
+
+    /// True while styling catches up with an edit: the tables are lined up right after.
+    private var adopting = false
+
+    /// While the selection is in a table: the widths it was drawn with, and its lines, kept in
+    /// step with edits inside it. Typing then moves no column line, and moving the caret over a
+    /// link or bold grows a column at most once. Let go, the table goes back to the widths its
+    /// text asks for: when the selection leaves it (`selectionSettled`), on an edit outside it,
+    /// a new text, a new font or size, another window width.
+    private var hold: TableLayout.Hold?
+    private var holdLines = NSRange(location: 0, length: 0)
+    private var holdWidth: CGFloat?
+
+    private func holdEdited(_ edited: NSRange, _ delta: Int) {
+        guard hold != nil else { return }
+        let old = NSRange(location: edited.location, length: edited.length - delta)
+        if old.location >= holdLines.location, NSMaxRange(old) <= NSMaxRange(holdLines) {
+            holdLines.length += delta
+        } else {
+            hold = nil
+        }
+    }
+
+    /// Whether a selection is on the lines of a table.
+    private func touches(_ selection: NSRange, _ lines: NSRange) -> Bool {
+        if NSIntersectionRange(selection, lines).length > 0 || NSLocationInRange(selection.location, lines) { return true }
+        // The caret after the last character of a text that ends on a row.
+        let text = storage.string as NSString
+        return selection.location == NSMaxRange(lines) && selection.location == text.length && text.length > 0
+            && ![10, 13].contains(text.character(at: text.length - 1))
+    }
+
+    /// The selection came to rest, the mouse button up: a table it left goes back to its own widths.
+    func selectionSettled(_ selection: NSRange) {
+        guard hold != nil, !touches(selection, holdLines) else { return }
+        hold = nil
+        alignTables()
+    }
+
+    /// The text of the cell of a table a range lies inside, without the blanks around it. Nil when
+    /// the range is not inside one cell, or is on a `---` row.
+    func tableCell(around range: NSRange) -> NSRange? {
+        guard isStyled, styles.count == storage.length else { return nil }
+        let text = storage.string as NSString
+        for table in tables where NSMaxRange(table.range) <= text.length {
+            for (index, row) in table.rows.enumerated() where index != 1 {
+                let line = text.lineRange(for: NSRange(location: row.start, length: 0))
+                guard range.location >= row.start, range.location < NSMaxRange(line) else { continue }
+                var end = NSMaxRange(line)
+                while end > row.start, [10, 13].contains(text.character(at: end - 1)) { end -= 1 }
+                let leading = row.pipes.first == row.start
+                var start = leading ? row.start + 1 : row.start
+                var cells: [Range<Int>] = []
+                for pipe in row.pipes where !(leading && pipe == row.start) {
+                    cells.append(start..<pipe)
+                    start = pipe + 1
+                }
+                if start < end { cells.append(start..<end) }
+                guard let cell = cells.first(where: { range.location >= $0.lowerBound && NSMaxRange(range) <= $0.upperBound }) else { return nil }
+                var from = cell.lowerBound, to = cell.upperBound
+                while from < to, [9, 32].contains(text.character(at: from)) { from += 1 }
+                while to > from, [9, 32].contains(text.character(at: to - 1)) { to -= 1 }
+                return NSRange(location: from, length: to - from)
+            }
+        }
+        return nil
     }
 
     /// The lines of each table, sorted: laid out from the left edge of the column to the right margin
@@ -475,8 +551,33 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
     package func alignTables() {
         // Needs a view: how far columns can be lined up depends on how wide a line can be.
         guard let view, isStyled, styles.count == storage.length, !tables.isEmpty || hasPads else { return }
+#if os(macOS)
+        let text = storage.string as NSString
+        func lines(of table: TableShape) -> NSRange? {
+            guard NSMaxRange(table.range) <= text.length else { return nil }
+            return text.lineRange(for: table.range)
+        }
+        if let held = hold, holdWidth != view.lineWidth || !tables.contains(where: { $0.range.location == held.start }) {
+            hold = nil
+        }
+        let wanted = TableLayout.plan(for: tables, text: text, styles: styles, revealed: view.revealedLine,
+                                      inlineMarkers: view.typesetting.inlineMarkers, folded: view.typesetting.folded,
+                                      hold: hold, available: view.lineWidth)
+        // The table the selection is in keeps the widths it is drawn with now.
+        let selection = view.selectedRange()
+        if view.isArmed, let table = tables.first(where: { lines(of: $0).map { touches(selection, $0) } ?? false }),
+           let drawn = wanted.drawn[table.range.location], let tableLines = lines(of: table) {
+            hold = drawn
+            holdLines = tableLines
+            holdWidth = view.lineWidth
+        } else if let held = hold, let table = tables.first(where: { $0.range.location == held.start }) {
+            hold = wanted.drawn[table.range.location]
+            holdLines = lines(of: table) ?? holdLines
+        }
+#else
         let wanted = TableLayout.plan(for: tables, text: storage.string as NSString, styles: styles,
                                       revealed: view.revealedLine, available: view.lineWidth)
+#endif
         // A wrapped row's geometry is not in its attributes: a row whose cells changed is laid out
         // again here. A row before the first edit kept its place; one after the last edit moved with
         // the text, and its layout with it. Either keeps its layout if its cells are the same.

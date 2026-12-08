@@ -54,7 +54,11 @@ private struct PlainScreen: View {
                     }
                     ToolbarItem(placement:.topBarTrailing) {
                         if document.dirty && document.editable { Button("Save") { save() }.disabled(document.busy).fontWeight(.semibold) }
-                        else { Menu { Button("Share",systemImage:"square.and.arrow.up") { share=true };Button("Settings",systemImage:"gearshape") { settings=true } } label: { Image(systemName:"ellipsis") }.accessibilityLabel("More") }
+                    }
+                    ToolbarItem(placement:.topBarTrailing) {
+                        Menu {
+                            Button("Share",systemImage:"square.and.arrow.up") { share=true }
+                        } label: { Image(systemName:"ellipsis") }.accessibilityLabel("More")
                     }
                 }
             }
@@ -75,7 +79,7 @@ private struct PlainScreen: View {
             }
         }
         .onReceive(incoming.$request) { request in if started,let request { receive(request) } }
-        .onChange(of:document.current?.id) { _,_ in editor=nil;selected=false;compact=false;scrollAnchor=0;contents=false }
+        .onChange(of:document.current?.id) { _,_ in selected=false;compact=false;scrollAnchor=0;contents=false }
         .onChange(of:phase) { _,value in
             if value == .active { document.startPolling();Task { await document.verifyCurrent();await document.refresh() } }
             else { document.stopPolling();Task { await document.flush() } }
@@ -110,17 +114,21 @@ private struct PlainScreen: View {
             HStack {
                 Text("Plain").font(.system(size:34,weight:.bold)).tracking(-0.85)
                 Spacer()
-                Button { files=true } label: { Image(systemName:"folder").font(.system(size:22)).frame(width:46,height:46).glassEffect(.regular,in:.circle) }.accessibilityLabel("Open from Files").contextMenu { Button("Settings",systemImage:"gearshape") { settings=true } }
+                Button { files=true } label: { Image(systemName:"folder").font(.system(size:22)).frame(width:46,height:46).glassEffect(.regular,in:.circle) }.accessibilityLabel("Open from Files")
+                Button { settings=true } label: { Image(systemName:"gearshape").font(.system(size:22)).frame(width:46,height:46).glassEffect(.regular,in:.circle) }.accessibilityLabel("Settings")
             }.foregroundStyle(.primary).frame(height:52).padding(.horizontal,20).padding(.top,5)
             HStack(spacing:8) {
                 Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search",text:$search).accessibilityIdentifier("Search")
+                TextField("Search file names",text:$search).accessibilityIdentifier("Search")
             }.font(.system(size:17)).padding(.horizontal,12).frame(height:44).background(Color(.systemGray6),in:.capsule).padding(.horizontal,20).padding(.top,13)
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {
                     Text("Recents").font(.system(size:20,weight:.bold)).padding(.horizontal,20).padding(.bottom,11)
                     if document.recents.isEmpty {
                         ContentUnavailableView { Label("No recent files",systemImage:"doc.text") } actions: { Button("Open from Files") { files=true };Button("Add a Mac") { settings=true } }
+                    }
+                    if !search.isEmpty && !document.recents.contains(where:{ $0.name.localizedCaseInsensitiveContains(search) }) {
+                        ContentUnavailableView("No results for \"\(search)\"",systemImage:"magnifyingglass")
                     }
                     ForEach(document.recents.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { recent in
                         Button { FrameMetrics.beginOpen();Task { await document.open(recent) } } label: {
@@ -129,13 +137,13 @@ private struct PlainScreen: View {
                                 Image(systemName:"doc.text").font(.system(size:20)).foregroundStyle(.secondary).frame(width:34,alignment:.leading)
                                 HStack(spacing:8) {
                                     VStack(alignment:.leading,spacing:2) {
-                                        Text(recent.name).font(.system(size:17,weight:.semibold)).foregroundStyle(.primary).lineLimit(1)
-                                        Text(recent.place).font(.system(size:15)).foregroundStyle(.secondary).lineLimit(1)
+                                        Text(recent.name).font(.body.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                                        Text(recent.place).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                     Spacer(minLength:0)
-                                    Text(recentTime(recent.modified)).font(.system(size:15)).foregroundStyle(.secondary).fixedSize()
+                                    Text(recentTime(recent.modified)).font(.subheadline).foregroundStyle(.secondary).fixedSize()
                                     Image(systemName:"chevron.right").font(.system(size:11)).foregroundStyle(.tertiary)
-                                }.frame(height:63).overlay(alignment:.bottom) { Color(.separator).frame(height:0.5) }
+                                }.padding(.vertical,8).frame(minHeight:63).overlay(alignment:.bottom) { Color(.separator).frame(height:0.5) }
                             }.padding(.horizontal,20).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
@@ -152,12 +160,6 @@ private struct PlainScreen: View {
             #endif
         }
     }
-    private func recentTime(_ seconds:Double) -> String {
-        let date=Date(timeIntervalSince1970:seconds),calendar=Calendar.current
-        if calendar.isDateInToday(date) { return date.formatted(date:.omitted,time:.shortened) }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(.dateTime.weekday(.wide))
-    }
     private func openForProcessMeasurement() {
         #if targetEnvironment(simulator) && (DEBUG || PLAIN_TESTING)
         guard ProcessTiming.hasDrawn,!processOpened,ProcessInfo.processInfo.environment["PLAIN_PROCESS_OPEN"] == "1",let recent=document.recents.first else { return }
@@ -167,14 +169,27 @@ private struct PlainScreen: View {
     }
     private func reader(_ recent:Recent) -> some View {
         VStack(spacing:0) {
-            if document.offline && document.loaded {
-                HStack { Image(systemName:"wifi.slash");Text("Offline · last copy \(Date(timeIntervalSince1970:document.modified).formatted(date:.abbreviated,time:.shortened))").font(.caption);Spacer() }.foregroundStyle(.secondary).padding(.horizontal,20).padding(.vertical,10)
+            if !document.editable && document.loaded {
+                HStack {
+                    Image(systemName:document.offline ? "wifi.slash" : "lock")
+                    Text(document.offline ? "Read-only: Mac offline" : "Read-only: file not yet verified").font(.caption)
+                    Spacer()
+                }.foregroundStyle(.secondary).padding(.horizontal,20).padding(.vertical,10)
             }
             if let message=document.error,!document.offline,document.loaded {
                 HStack { Text(message).font(.caption);Spacer();Button("Dismiss",systemImage:"xmark") { document.error=nil }.labelStyle(.iconOnly) }.padding(.horizontal,20).padding(.vertical,8).background(.quaternary)
             }
+            if let notice=document.notice,document.loaded {
+                HStack { Text(notice).font(.caption);Spacer();Button("Dismiss",systemImage:"xmark") { document.notice=nil }.labelStyle(.iconOnly).disabled(document.sending) }.padding(.horizontal,20).padding(.vertical,8).background(.quaternary)
+                    .accessibilityElement(children:.combine).accessibilityIdentifier("SendNotice")
+            }
             if document.loaded {
-            EditorSurface(document:document,onReady:{ editor=$0;selected=$0.selectedRange.length > 0;$0.onSelectionChange={ selected=$0 } },onLink:{ destination in
+            EditorSurface(document:document,onReady:{ view in
+                editor=view;selected=view.selectedRange.length > 0
+                view.onSelectionChange={ hasSelection in
+                    selected=hasSelection
+                }
+            },onLink:{ destination in
                 if destination.hasPrefix("#") { editor?.jump(toAnchor:String(destination.dropFirst())) }
                 else if let url=URL(string:destination),["http","https","mailto"].contains(url.scheme ?? "") { UIApplication.shared.open(url) }
                 else { leaving { Task { await document.openRelative(destination) } } }
@@ -189,41 +204,39 @@ private struct PlainScreen: View {
         }
         .background(Color.phoneBackground.ignoresSafeArea(edges:.bottom))
         .overlay(alignment:.bottom) {
-            if selected {
-                HStack(spacing:0) {
-                    HStack(spacing:0) {
-                        formatButton("Bold","bold") { editor?.bold() }
-                        formatButton("Italic","italic") { editor?.italic() }
-                        formatButton("Strikethrough","strikethrough") { editor?.strikethrough() }
-                        formatButton("Link","link") { editor?.makeLink() }
-                    }.foregroundStyle(.primary).glassEffect(.regular,in:.capsule)
-                    Spacer(minLength:12)
-                    formatButton("Note","text.bubble.fill") { editor?.addNote() }
-                        .foregroundStyle(Color(uiColor:UIColor { $0.userInterfaceStyle == .dark ? UIColor(red:1,green:0.78,blue:0.30,alpha:0.95) : UIColor(red:0.96,green:0.64,blue:0.05,alpha:0.90) })).glassEffect(.regular,in:.circle)
-                        .disabled(editor?.canAddNote != true)
-                }.padding(.horizontal,21).padding(.bottom,8)
-            } else if !keyboardVisible {
+            if !selected && !keyboardVisible && editor?.findInteraction?.isFindNavigatorVisible != true {
             Group {
-                if compact {
-                    HStack(spacing:16) {
-                        barButton("Contents","list.bullet") { contents=true }.glassEffect(.regular,in:.circle)
-                        barButton("Find","magnifyingglass") { editor?.findInteraction?.presentFindNavigator(showingReplace:false) }.glassEffect(.regular,in:.circle)
-                    }.frame(height:48)
-                } else {
-                    HStack(spacing:6) {
-                        barButton("Contents","list.bullet") { contents=true }
-                        barButton("Find","magnifyingglass") { editor?.findInteraction?.presentFindNavigator(showingReplace:false) }
-                        barButton("Share","square.and.arrow.up") { share=true }
-                    }.padding(.horizontal,12).frame(height:56).glassEffect(.regular,in:.capsule)
+                HStack(alignment:.bottom,spacing:0) {
+                    if compact {
+                        HStack(spacing:16) {
+                            barButton("Contents","list.bullet") { contents=true }.glassEffect(.regular,in:.circle)
+                            barButton("Find","magnifyingglass") { editor?.findInteraction?.presentFindNavigator(showingReplace:false) }.glassEffect(.regular,in:.circle)
+                        }.frame(height:48)
+                    } else {
+                        HStack(spacing:6) {
+                            barButton("Contents","list.bullet") { contents=true }
+                            barButton("Find","magnifyingglass") { editor?.findInteraction?.presentFindNavigator(showingReplace:false) }
+                        }.padding(.horizontal,12).frame(height:56).glassEffect(.regular,in:.capsule)
+                    }
+                    Spacer(minLength:12)
+                    if Document.canSendToAgent(recent.source) { sendButton }
                 }
             }.transition(.opacity).padding(.horizontal,20).padding(.bottom,8).frame(maxWidth:.infinity,alignment:.leading).frame(height:64,alignment:.bottom)
                 .background(alignment:.bottom) { LinearGradient(colors:[Color.phoneBackground.opacity(0),Color.phoneBackground],startPoint:.top,endPoint:.bottom).frame(height:110).allowsHitTesting(false) }
             }
         }
     }
-    private func formatButton(_ title:String,_ symbol:String,action:@escaping()->Void) -> some View {
-        Button(action:action) { Image(systemName:symbol).font(.system(size:22)).frame(width:56,height:56) }
-            .accessibilityLabel(title)
+    /// Sends the file's notes to the Claude session that wrote it (saving first), like ⇧⌘D on the Mac.
+    private var sendButton: some View {
+        Button { Task { await document.sendToAgent() } } label: {
+            HStack(spacing:8) {
+                if document.sending { ProgressView().frame(width:22,height:19) } else { ClawdMark().frame(width:22,height:19) }
+                if !compact { Text("Send").font(.system(size:17,weight:.semibold)) }
+            }.padding(.horizontal,compact ? 0 : 18).frame(minWidth:compact ? 48 : nil,minHeight:compact ? 48 : 56)
+        }
+        .foregroundStyle(.primary).disabled(document.sending)
+        .glassEffect(.regular,in:compact ? AnyShape(.circle) : AnyShape(.capsule))
+        .accessibilityLabel("Send notes to Claude")
     }
     private func barButton(_ title:String,_ symbol:String,action:@escaping()->Void) -> some View {
         Button(action:action) { Image(systemName:symbol).font(.system(size:22)).frame(minWidth:compact ? 48 : 44,minHeight:compact ? 48 : 44) }.foregroundStyle(.primary).accessibilityLabel(title)
@@ -252,7 +265,7 @@ private struct EditorSurface: UIViewRepresentable {
         let view=PlainPhoneEditor()
         view.onStyleTiming={ FrameMetrics.addStyle($0) }
         view.accessibilityIdentifier="document-editor"
-        view.isYAML=document.yaml;view.source=document.text;view.isEditable=document.editable
+        view.isYAML=document.yaml;view.source=document.text;view.isEditable=document.editable;view.readOnlyReason=document.offline ? "Read-only: Mac offline" : "Read-only: file not yet verified"
         view.onLink=onLink
         view.onTextChange={ [weak view,weak document] in if let view { document?.edit(view.source) } }
         view.onSelection={ [weak document,weak coordinator=context.coordinator] selection,top in
@@ -277,7 +290,7 @@ private struct EditorSurface: UIViewRepresentable {
     }
     func updateUIView(_ view:PlainPhoneEditor,context:Context) {
         document.undoManager=view.undoManager
-        view.isEditable=document.editable
+        view.isEditable=document.editable;view.readOnlyReason=document.offline ? "Read-only: Mac offline" : "Read-only: file not yet verified"
         if !document.editable,view.isFirstResponder { view.resignFirstResponder() }
         if Data(view.source.utf8) != Data(document.text.utf8) {
             let selection=view.selectedRange,top=view.topSourcePosition
@@ -347,11 +360,28 @@ private struct MacSettings: View {
                     TextField("Name",text:$name)
                     TextField("HTTPS tailnet address",text:$address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("Pairing token",text:$token).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button(adding ? "Connecting…" : "Add Mac") { adding=true;Task { do { try await document.addMac(PairedMac(name:name.trimmingCharacters(in:.whitespacesAndNewlines),address:address.trimmingCharacters(in:.whitespacesAndNewlines),token:token.trimmingCharacters(in:.whitespacesAndNewlines)));dismiss() } catch { self.error=error.localizedDescription };adding=false } }.disabled(adding || name.isEmpty || address.isEmpty || token.isEmpty)
+                    Button(adding ? "Connecting…" : "Add Mac") { adding=true;Task { do { try await document.addMac(PairedMac(name:name.trimmingCharacters(in:.whitespacesAndNewlines),address:address.trimmingCharacters(in:.whitespacesAndNewlines),token:token.trimmingCharacters(in:.whitespacesAndNewlines)));dismiss() } catch { self.error=error.localizedDescription };adding=false } }.buttonStyle(.borderedProminent).frame(maxWidth:.infinity).disabled(adding || [name,address,token].contains { $0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty })
                 }
                 if let error { Text(error).foregroundStyle(.red) }
             }.navigationTitle("Settings").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
         }
+    }
+}
+
+/// Claude Code's mascot on the grid the Mac draws it on (PlainKit's Clawd.swift): 14 wide, 12 high.
+private struct ClawdMark: View {
+    var body: some View {
+        Canvas { context,size in
+            let unit=min(size.width/14,size.height/12),left=(size.width-14*unit)/2,top=(size.height-12*unit)/2
+            func cell(_ x:CGFloat,_ y:CGFloat,_ w:CGFloat,_ h:CGFloat) -> Path { Path(CGRect(x:left+x*unit,y:top+y*unit,width:w*unit,height:h*unit)) }
+            let orange=Color(red:0.851,green:0.467,blue:0.341),eyes=Color(red:0.114,green:0.114,blue:0.122)
+            for x in [CGFloat(3),5,8,10] { context.fill(cell(x,8,1,3),with:.color(orange)) }
+            context.fill(cell(2,1,10,7),with:.color(orange))
+            context.fill(cell(0,4,2,2),with:.color(orange))
+            context.fill(cell(12,4,2,2),with:.color(orange))
+            context.fill(cell(4,3,1,2),with:.color(eyes))
+            context.fill(cell(9,3,1,2),with:.color(eyes))
+        }.accessibilityHidden(true)
     }
 }
 

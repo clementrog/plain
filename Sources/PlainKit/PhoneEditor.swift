@@ -4,13 +4,12 @@ import UIKit
 package typealias EditorTextView = PlainPhoneEditor
 
 /// TextKit 1 editor. Its storage is the original Markdown, never a rendered substitute.
-public final class PlainPhoneEditor: UITextView, UITextViewDelegate, UIGestureRecognizerDelegate {
+public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
     package var activeNote: Int?
     package let content: TextContent
     package let typesetting: Typesetting
     package let editorLayout: EditorLayoutManager
     private var pendingLink:(destination:String,generation:Int)?
-    private var selectionBarActive=false
     private var applyingEdits=false
     private var observedSelectionGestures=Set<ObjectIdentifier>()
     private var selectingGestures=Set<ObjectIdentifier>()
@@ -19,7 +18,9 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate, UIGestureRe
     private var calmWork:DispatchWorkItem?
     private var calmSelection:NSRange?
 
-    private var previousWidth: CGFloat = 0
+    private let tapDelegate=PhoneTapDelegate()
+    private var previousSize: CGSize = .zero
+    public var readOnlyReason="Read-only: file not yet verified"
     public var onTextChange: (() -> Void)?
     public var onLink: ((String) -> Void)?
     public var onScroll: ((CGFloat) -> Void)?
@@ -33,6 +34,19 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate, UIGestureRe
     private var conflictViews:[(conflict:Conflict,view:UIStackView,height:CGFloat)]=[]
     private var conflictWidth:CGFloat=0
     private var decideConflict:((Int,Bool)->Void)?
+
+    #if DEBUG
+    // Headless journeys read scroll/selection without changing touch handling.
+    public override var accessibilityValue:String? {
+        get {
+            if ProcessInfo.processInfo.environment["PLAIN_TEST_SCROLL"] == "1" {
+                return "scroll=\(contentOffset.y);selection=\(selectedRange.location),\(selectedRange.length)"
+            }
+            return super.accessibilityValue
+        }
+        set { super.accessibilityValue=newValue }
+    }
+    #endif
 
     public var topSourcePosition:Int {
         guard let position=closestPosition(to:CGPoint(x:textContainerInset.left,y:contentOffset.y+adjustedContentInset.top+textContainerInset.top)) else { return 0 }
@@ -65,7 +79,17 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate, UIGestureRe
         content.view=self;delegate=self
         textContainerInset=UIEdgeInsets(top:11,left:20,bottom:100,right:20)
         backgroundColor = .textBackgroundColor
+        Theme.use(traits:traitCollection)
         typingAttributes=Theme.base
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view:PlainPhoneEditor, _:UITraitCollection) in
+            Theme.use(traits:view.traitCollection)
+            let undo=view.undoManager,registered=undo?.isUndoRegistrationEnabled == true
+            if registered { undo?.disableUndoRegistration() }
+            view.content.faceChanged()
+            if registered { undo?.enableUndoRegistration() }
+            view.editorLayout.phoneTables.invalidate()
+            view.setNeedsLayout()
+        }
         autocorrectionType = .no;spellCheckingType = .no;autocapitalizationType = .none
         inlinePredictionType = .no
         mathExpressionCompletionType = .no
@@ -75,13 +99,13 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate, UIGestureRe
         isFindInteractionEnabled=true
         alwaysBounceVertical=true
         let tap=UITapGestureRecognizer(target:self,action:#selector(tapped(_:)))
-        tap.cancelsTouchesInView=false;tap.delegate=self
+        tap.cancelsTouchesInView=false;tapDelegate.editor=self;tap.delegate=tapDelegate
         addGestureRecognizer(tap)
 
 
     }
     public override func becomeFirstResponder() -> Bool {
-        if isEditable,selectedRange.length == 0,inputAccessoryView == nil { inputAccessoryView=makeAccessory() }
+        if isEditable,inputAccessoryView == nil { inputAccessoryView=makeAccessory() }
         return super.becomeFirstResponder()
     }
     private func makeAccessory() -> UIInputView {
@@ -153,9 +177,12 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate, UIGestureRe
     public override func layoutSubviews() {
         super.layoutSubviews()
         observeSelectionGestures()
-        if bounds.width != previousWidth { previousWidth=bounds.width;content.alignTables() }
+        let resized=bounds.size != previousSize
+        if bounds.width != previousSize.width { content.alignTables() }
+        previousSize=bounds.size
         updateTableSize()
-        if isFirstResponder { revealTableCaret() }
+        // Follow a table caret when the keyboard changes the viewport, not on each pan frame.
+        if resized,isFirstResponder { revealTableCaret() }
         layoutCodeButtons()
         layoutConflictViews()
     }
@@ -164,11 +191,22 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate, UIGestureRe
     private func updateSelectionBar() {
         let selected=selectedRange.length > 0
         onSelectionChange?(selected)
-        guard selectionBarActive != selected else { return }
-        selectionBarActive=selected
-        inputAccessoryView=selected ? nil : makeAccessory()
-        if isFirstResponder { reloadInputViews() }
     }
+    public func textView(_ textView:UITextView, editMenuForTextIn range:NSRange, suggestedActions:[UIMenuElement]) -> UIMenu? {
+        guard isEditable else {
+            return UIMenu(children:[UIAction(title:readOnlyReason,attributes:.disabled) { _ in }] + suggestedActions)
+        }
+        guard !isYAML else { return UIMenu(children:suggestedActions) }
+        var actions:[UIMenuElement]=[
+            UIAction(title:"Bold",image:UIImage(systemName:"bold")) { [weak self] _ in self?.bold() },
+            UIAction(title:"Italic",image:UIImage(systemName:"italic")) { [weak self] _ in self?.italic() },
+            UIAction(title:"Link",image:UIImage(systemName:"link")) { [weak self] _ in self?.makeLink() }
+        ]
+        if canAddNote { actions.append(UIAction(title:"Add Note",image:UIImage(systemName:"text.bubble")) { [weak self] _ in self?.addNote() }) }
+        actions.append(UIAction(title:"Strikethrough",image:UIImage(systemName:"strikethrough")) { [weak self] _ in self?.strikethrough() })
+        return UIMenu(children:[UIMenu(options:.displayInline,children:actions)] + suggestedActions)
+    }
+
     public func textViewDidEndEditing(_ textView:UITextView) { armed=false;updateReveal(immediate:true) }
     public func scrollViewDidScroll(_ scrollView: UIScrollView) { onScroll?(contentOffset.y) }
     public func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
@@ -218,7 +256,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate, UIGestureRe
     private func observeSelectionGestures() {
         var gestures=gestureRecognizers ?? []
         for interaction in interactions.compactMap({ $0 as? UITextInteraction }) { gestures += interaction.gesturesForFailureRequirements }
-        for gesture in gestures where gesture is UILongPressGestureRecognizer || gesture is UIPanGestureRecognizer {
+        for gesture in gestures where gesture !== panGestureRecognizer && (gesture is UILongPressGestureRecognizer || gesture is UIPanGestureRecognizer) {
             if observedSelectionGestures.insert(ObjectIdentifier(gesture)).inserted { gesture.addTarget(self,action:#selector(selectionGestureChanged(_:))) }
         }
     }
@@ -253,8 +291,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate, UIGestureRe
         let style=Style.of(textStorage.attribute(.plainStyle,at:character,effectiveRange:nil))
         if isEditable,style.contains(.box) { selectedRange=NSRange(location:character,length:0);run(.tickTask);return }
     }
-    public func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith other:UIGestureRecognizer) -> Bool { true }
-    public func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
+    fileprivate func receivesActionTap(_ touch:UITouch) -> Bool {
         pendingLink=nil
         var target=touch.view
         while let view=target,view !== self {
@@ -280,9 +317,6 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate, UIGestureRe
             pendingLink=(destination,content.generation);return true
         }
         return Style.of(textStorage.attribute(.plainStyle,at:character,effectiveRange:nil)).contains(.box)
-    }
-    public func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRequireFailureOf other:UIGestureRecognizer) -> Bool {
-        (other as? UITapGestureRecognizer).map { $0.numberOfTapsRequired > 1 } ?? false
     }
     package func apply(_ change: FormatEdit.Change) {
         guard isEditable, change.range.location >= 0, NSMaxRange(change.range) <= textStorage.length else { return }
@@ -414,7 +448,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate, UIGestureRe
     }
     private func revealTableCaret(at range:NSRange?=nil) {
         let target=range ?? selectedRange
-        guard !scrollingTable, content.wrappedRow(at:(source as NSString).lineRange(for:NSRange(location:min(target.location,textStorage.length),length:0)).location) != nil,
+        guard !scrollingTable,!isTracking,!isDragging,!isDecelerating, content.wrappedRow(at:(source as NSString).lineRange(for:NSRange(location:min(target.location,textStorage.length),length:0)).location) != nil,
               let end=position(from:beginningOfDocument,offset:min(NSMaxRange(target),textStorage.length)) else { return }
         scrollingTable=true
         defer { scrollingTable=false }
@@ -460,6 +494,30 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate, UIGestureRe
         editorLayout.phoneTables.arrange()
         return super.firstRect(for:range)
     }
-    public func jump(to position: Int) { selectedRange=NSRange(location:min(max(0,position),textStorage.length),length:0);scrollRangeToVisible(selectedRange) }
+    public func jump(to position: Int) {
+        selectedRange=NSRange(location:min(max(0,position),textStorage.length),length:0)
+        layoutIfNeeded()
+        editorLayout.ensureLayout(for:textContainer)
+        updateTableSize()
+        guard let target=self.position(from:beginningOfDocument,offset:selectedRange.location) else { return }
+        let top=caretRect(for:target).minY-adjustedContentInset.top
+        let end=max(-adjustedContentInset.top,contentSize.height-bounds.height+adjustedContentInset.bottom)
+        setContentOffset(CGPoint(x:contentOffset.x,y:max(-adjustedContentInset.top,min(top,end))),animated:false)
+    }
+}
+// UIScrollView is its own pan delegate. Keep custom tap rules off the text view
+// so they cannot filter ordinary-text pans or change native selection arbitration.
+@MainActor
+private final class PhoneTapDelegate:NSObject,UIGestureRecognizerDelegate {
+    weak var editor:PlainPhoneEditor?
+    func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
+        editor?.receivesActionTap(touch) ?? false
+    }
+    func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith other:UIGestureRecognizer) -> Bool {
+        other !== editor?.panGestureRecognizer
+    }
+    func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRequireFailureOf other:UIGestureRecognizer) -> Bool {
+        (other as? UITapGestureRecognizer).map { $0.numberOfTapsRequired > 1 } ?? false
+    }
 }
 #endif

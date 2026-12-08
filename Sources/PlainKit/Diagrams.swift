@@ -172,7 +172,7 @@ package final class Diagrams {
         return (-margin, Theme.lineHeight - margin)
     }
 
-    /// Natural size, smaller to fit the window. Like a wide table, it may be wider than the column.
+    /// Natural size, smaller to fit the text column.
     private func size(_ file: File, in container: NSTextContainer) -> CGSize {
         let natural: CGSize, naturalScale: CGFloat
         switch file {
@@ -185,7 +185,7 @@ package final class Diagrams {
         case .none:
             return CGSize(width: ConflictBoxes.columnWidth(container), height: Theme.lineHeight)
         }
-        let width = max(container.size.width - 2 * container.lineFragmentPadding, 1)
+        let width = ConflictBoxes.columnWidth(container)
         let scale = min(naturalScale, width / natural.width, Self.tallest / natural.height)
         return CGSize(width: natural.width * scale, height: natural.height * scale)
     }
@@ -212,10 +212,8 @@ package final class Diagrams {
         let used = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
         guard used.height > 0 else { return nil }
         let origin = view.textContainerOrigin
-        let left = ConflictBoxes.columnLeft(container), column = ConflictBoxes.columnWidth(container)
         let size = size(file, in: container)
-        // Wider than the column: as much on its left as on its right, inside the window.
-        let x = size.width <= column ? left : max(left - (size.width - column) / 2, container.lineFragmentPadding)
+        let x = ConflictBoxes.columnLeft(container)
         return NSRect(x: origin.x + x, y: origin.y + used.maxY + gaps(file, width: size.width).above, width: size.width, height: size.height)
     }
 

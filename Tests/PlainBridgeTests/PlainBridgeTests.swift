@@ -29,6 +29,77 @@ final class PlainBridgeTests: XCTestCase {
         var c=URLComponents();c.path="/v1/file";c.queryItems=[URLQueryItem(name:"path",value:url.path)];return c.string!
     }
     func request(_ h:RequestHead,_ body:Data=Data()) throws -> BridgeResponse { try files.queue.sync { try files.handle(h,body:body) } }
+    /// A stand-in for the Mac's Plain: keeps what it got on stdin and its arguments, counts its runs, answers `reply`.
+    func fakePlain(_ reply:String,status:Int32=0) throws -> URL {
+        let script=folder.appending(path:"fake-plain")
+        let text="#!/bin/sh\ncat > \"\(folder.path)/stdin\"\necho \"$@\" > \"\(folder.path)/args\"\necho run >> \"\(folder.path)/runs\"\nprintf '%s\\n' '\(reply)'\nexit \(status)\n"
+        try Data(text.utf8).write(to:script)
+        chmod(script.path,0o755)
+        return script
+    }
+    func send(_ url:URL,hash:String?,id:String="tap-0001") throws -> BridgeResponse {
+        var c=URLComponents();c.path="/v1/send";c.queryItems=[URLQueryItem(name:"path",value:url.path)]
+        let h=try head("POST",path:c.string!,headers:(hash.map { "\r\nIf-Match: \"\($0)\"" } ?? "")+"\r\nX-Plain-Send: \(id)")
+        return try files.send.queue.sync { try files.handle(h,body:Data()) }
+    }
+    func testSendRouteIsPostOnlyBehindTheSameDoor() throws {
+        let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:"test-token")
+        let good=try head("POST",path:"/v1/send?path=x")
+        XCTAssertNoThrow(try door.authorize(method:"POST",path:good.path,headers:good.headers,bodySize:0))
+        for key in ["host","tailscale-user-login","authorization"] {
+            var headers=good.headers;headers[key]="wrong"
+            XCTAssertThrowsError(try door.authorize(method:"POST",path:good.path,headers:headers,bodySize:0))
+        }
+        for method in ["GET","PUT"] { XCTAssertThrowsError(try door.authorize(method:method,path:good.path,headers:good.headers,bodySize:0)) }
+        XCTAssertThrowsError(try door.authorize(method:"POST",path:"/v1/file?path=x",headers:good.headers,bodySize:0))
+    }
+    func testSendPassesTheCheckedBytesAndTheAnswerBack() throws {
+        let url=try file("plan.md",Data("base <!-- note: x -->\n".utf8))
+        files.send=BridgeSend(plain:try fakePlain(#"{"detail":"1 note","outcome":"sent","words":"Sent to Claude"}"#).path)
+        let response=try send(url,hash:BridgeFiles.hash(try Data(contentsOf:url)))
+        XCTAssertEqual(try JSONDecoder().decode(SendAnswer.self,from:response.bytes),SendAnswer(outcome:"sent",words:"Sent to Claude",detail:"1 note"))
+        XCTAssertEqual(try Data(contentsOf:folder.appending(path:"stdin")),try Data(contentsOf:url))
+        XCTAssertEqual(try String(contentsOf:folder.appending(path:"args"),encoding:.utf8),"--send \(url.path)\n")
+    }
+    func testSendRefusesPathsOutsideTheRootsAndNeedsIfMatchAndID() throws {
+        files.send=BridgeSend(plain:try fakePlain(#"{"outcome":"sent","words":"x"}"#).path)
+        let outside=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString+".md")
+        try Data("outside".utf8).write(to:outside);defer { try? FileManager.default.removeItem(at:outside) }
+        XCTAssertThrowsError(try send(outside,hash:BridgeFiles.hash(Data("outside".utf8)))) { XCTAssertEqual(($0 as? DoorError)?.status,403) }
+        let url=try file()
+        XCTAssertThrowsError(try send(url,hash:nil)) { XCTAssertEqual(($0 as? DoorError)?.status,428) }
+        XCTAssertThrowsError(try send(url,hash:BridgeFiles.hash(Data("base\n".utf8)),id:"x")) { XCTAssertEqual(($0 as? DoorError)?.status,400) }
+        XCTAssertEqual(files.send.started,0)
+    }
+    func testSendOfAChangedFileSendsNothing() throws {
+        let url=try file()
+        files.send=BridgeSend(plain:try fakePlain(#"{"outcome":"sent","words":"x"}"#).path)
+        let answer=try JSONDecoder().decode(SendAnswer.self,from:try send(url,hash:BridgeFiles.hash(Data("older\n".utf8))).bytes)
+        XCTAssertEqual(answer.outcome,"held");XCTAssertEqual(answer.words,"The file changed on the Mac since your save. Nothing sent.")
+        XCTAssertEqual(files.send.started,0)
+    }
+    func testTheSameTapTwiceRunsPlainOnce() throws {
+        let url=try file(),hash=BridgeFiles.hash(Data("base\n".utf8))
+        files.send=BridgeSend(plain:try fakePlain(#"{"outcome":"held","uncertain":true,"words":"The Studio gave no answer: the session there may have got it."}"#).path)
+        let first=try send(url,hash:hash,id:"tap-0001"),second=try send(url,hash:hash,id:"tap-0001")
+        XCTAssertEqual(first.bytes,second.bytes)
+        XCTAssertEqual(try JSONDecoder().decode(SendAnswer.self,from:second.bytes).uncertain,true)
+        XCTAssertEqual(files.send.started,1)
+        _=try send(url,hash:hash,id:"tap-0002")
+        XCTAssertEqual(files.send.started,2)
+    }
+    func testSendWithAnOldOrMissingPlainSaysSo() throws {
+        let url=try file(),hash=BridgeFiles.hash(Data("base\n".utf8))
+        files.send=BridgeSend(plain:folder.appending(path:"absent").path)
+        XCTAssertEqual(try JSONDecoder().decode(SendAnswer.self,from:try send(url,hash:hash,id:"tap-0003").bytes).words,"Plain isn't installed on this Mac. Nothing sent.")
+        files.send=BridgeSend(plain:try fakePlain("Plain: unknown command --send. Known: --deliver",status:2).path)
+        XCTAssertEqual(try JSONDecoder().decode(SendAnswer.self,from:try send(url,hash:hash,id:"tap-0004").bytes).words,"This Mac's Plain is older than its bridge: install the new Plain there. Nothing sent.")
+        let slow=folder.appending(path:"slow-plain")
+        try Data("#!/bin/sh\ncat >/dev/null\nsleep 5\n".utf8).write(to:slow);chmod(slow.path,0o755)
+        files.send=BridgeSend(plain:slow.path,timeout:0.5)
+        let late=try JSONDecoder().decode(SendAnswer.self,from:try send(url,hash:hash,id:"tap-0005").bytes)
+        XCTAssertEqual(late.uncertain,true);XCTAssertEqual(late.outcome,"held")
+    }
     func testEveryRouteRequiresHostLoginAndToken() throws {
         let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:"test-token")
         for path in ["/v1/recents","/v1/file?path=x","/v1/version?path=x"] {
@@ -70,6 +141,21 @@ final class PlainBridgeTests: XCTestCase {
         let directory=folder.appending(path:"directory.md")
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         XCTAssertThrowsError(try files.resolve(directory.path))
+    }
+    func testEveryPathRouteRejectsParentComponents() throws {
+        _=try file("x.md")
+        _=try file("sub/child.md")
+        let outside=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString+".md")
+        try Data("outside".utf8).write(to:outside)
+        defer { try? FileManager.default.removeItem(at:outside) }
+        for path in [folder.path+"/sub/../x.md",folder.path+"/../"+outside.lastPathComponent] {
+            for (method,route) in [("GET","/v1/file"),("GET","/v1/version"),("PUT","/v1/file")] {
+                var c=URLComponents();c.path=route;c.queryItems=[URLQueryItem(name:"path",value:path)]
+                XCTAssertThrowsError(try request(head(method,path:c.string!),Data("changed".utf8))) { error in
+                    XCTAssertEqual((error as? DoorError)?.status,403)
+                }
+            }
+        }
     }
     func testExactBytesVersionAndConflict() throws {
         let original=Data([0xEF,0xBB,0xBF])+Data("# e\u{301}\r\nno final newline".utf8)

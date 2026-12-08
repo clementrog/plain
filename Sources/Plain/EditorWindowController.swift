@@ -299,7 +299,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         let view = editor.textView
         let text = view.string as NSString
         if let selection {
-            view.selectedRanges = selection
+            view.selectedRanges = selection.map { value in
+                let range = value.rangeValue
+                let start = min(range.location, text.length)
+                return NSValue(range: NSRange(location: start, length: min(range.length, text.length - start)))
+            }
         } else {
             let caretStart = start(ofLine: place.caretLine, in: text)
             var contentsEnd = 0

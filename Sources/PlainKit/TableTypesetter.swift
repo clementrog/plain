@@ -231,7 +231,7 @@ final class PhoneTableLayout {
                 let piece=NSMutableAttributedString(attributedString:storage.attributedSubstring(from:cell.range))
                 piece.removeAttribute(.kern,range:NSRange(location:0,length:piece.length))
                 let paragraph=Theme.paragraph(headIndent:cell.wrapInset).mutableCopy() as! NSMutableParagraphStyle
-                paragraph.minimumLineHeight=20;paragraph.maximumLineHeight=20
+                paragraph.minimumLineHeight=Theme.scaled(20);paragraph.maximumLineHeight=Theme.scaled(20)
                 piece.addAttribute(.paragraphStyle,value:paragraph,range:NSRange(location:0,length:piece.length))
                 let backing=NSTextStorage(attributedString:piece), cellLayout=NSLayoutManager(), cellContainer=NSTextContainer(size:CGSize(width:max(1,cell.width),height:CGFloat.greatestFiniteMagnitude)), delegate=Typesetting()
                 if reveal.map({ NSIntersectionRange($0,row.line).length > 0 }) == true { delegate.revealed=NSRange(location:0,length:piece.length) }

@@ -36,6 +36,8 @@ struct RecentFile: Codable { let path: String; let name: String; let place: Stri
 /// File operations and write comparisons stay serial. Scans cannot hold up an open.
 final class BridgeFiles: @unchecked Sendable {
     let queue=DispatchQueue(label:"plain.bridge.files")
+    /// Send to Agent: its own queue, which reads through `queue`.
+    var send=BridgeSend()
     let scanQueue=DispatchQueue(label:"plain.bridge.scan")
     private let scanLock=NSCondition()
     private var scanGeneration=0
@@ -155,6 +157,7 @@ final class BridgeFiles: @unchecked Sendable {
             response.headers["Vary"]="Accept-Encoding"
             return response
         }
+        if components.path == "/v1/send" { dispatchPrecondition(condition:.onQueue(send.queue));return try send.handle(head,files:self) }
         let paths=components.queryItems?.filter { $0.name == "path" } ?? []
         guard paths.count == 1,let path=paths[0].value else { throw RequestHead.malformed }
         let url=try resolve(path)

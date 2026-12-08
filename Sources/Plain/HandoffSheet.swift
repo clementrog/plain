@@ -134,9 +134,11 @@ extension Document {
     /// changed in Plain since the agent's last write and no note is open.
     /// The diff is taken from the text saved at the click, not from the file read again: an agent may
     /// write the file meanwhile.
+    /// `opened`: the text is not in a tab (a send from the phone, `Plain --send`): the baseline is the one
+    /// opening that text in a tab would give (`rememberOnOpen`), without writing the store.
     static func prepare(path: String, text: String, yaml: Bool, date: Date, anyWriter: Bool = true,
-                        remote: RemoteOrigin? = nil) -> Prepared {
-        let entry = SeenStore.read(path)
+                        remote: RemoteOrigin? = nil, opened: Bool = false) -> Prepared {
+        let entry = opened ? PhoneSend.asOpened(SeenStore.read(path), path: path, text: text) : SeenStore.read(path)
         var changes = entry.map { Changes.diff(path, other: $0.other, saved: text) ?? Changes.same }
             ?? Changes.report(path, unsavedTabs: false).text
         let notes = Handoff.notes(in: text, yaml: yaml)

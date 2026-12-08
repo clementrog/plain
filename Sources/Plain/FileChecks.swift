@@ -75,6 +75,7 @@ enum FileChecks {
         racingWriter()
         documents()
         reloads()
+        noteReloadFocus()
         moves()
         yaml()
         waitNotices()
@@ -615,6 +616,85 @@ enum FileChecks {
               held && document.content.string == "second rewrite\n" && !document.isDocumentEdited && !document.isReloadPending,
               "held \(held) text \(document.content.string.debugDescription) pending \(document.isReloadPending)")
         document.close()
+    }
+
+    /// A real margin editor and disk watcher, in windows that are never shown.
+    private static func noteReloadFocus() {
+        MainActor.assumeIsolated {
+            let source = "First <!-- note: same words -->\n\nSecond <!-- note: same words -->\n\nEnd\n"
+            let url = write("reload/note-focus.md", source)
+            guard let document = open(url),
+                  let defaults = UserDefaults(suiteName: "PlainNoteFocusCheck.\(UUID().uuidString)") else {
+                check("note reload: opens", false)
+                return
+            }
+            let wasShown = Notes.marginShown
+            defaults.set(true, forKey: "PlainShowNotesInMargin")
+            Notes.restoreMargin(from: defaults)
+            let controller = EditorWindowController(content: document.content)
+            document.addWindowController(controller)
+            let other = PlainEditorView(frame: NSRect(x: 0, y: 0, width: 1200, height: 700))
+            let otherWindow = NSWindow(contentRect: other.frame, styleMask: [.titled], backing: .buffered, defer: true)
+            otherWindow.contentView = other
+            defer {
+                controller.textView.noteMarks.margin.field?.textView(controller.textView, doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+                defaults.set(wasShown, forKey: "PlainShowNotesInMargin")
+                Notes.restoreMargin(from: defaults)
+                document.close()
+                otherWindow.close()
+            }
+            controller.window?.setContentSize(NSSize(width: 1200, height: 700))
+            controller.window?.contentView?.layoutSubtreeIfNeeded()
+            let view = controller.textView
+            controller.editor.layoutManager.ensureLayout(for: controller.editor.container)
+            guard let note = document.content.styledNotes().first else { return }
+            view.setSelectedRange(NSRange(location: 2, length: 3))
+            view.editNote(note, at: .zero)
+            guard let field = view.noteMarks.margin.field else {
+                check("note reload: margin field opens offscreen", false)
+                return
+            }
+            field.input.string = "my unfinished draft"
+            field.input.setSelectedRange(NSRange(location: 3, length: 4))
+            other.text = "Working in the other document\n"
+            otherWindow.makeFirstResponder(other.textView)
+            other.textView.setSelectedRange(NSRange(location: 5, length: 6))
+            let key = NSApp.keyWindow, responder = controller.window?.firstResponder
+            let selection = view.selectedRanges, draftSelection = field.input.selectedRanges
+            let otherSelection = other.textView.selectedRanges
+            let rewritten = "Second <!-- note: same words -->\n\nEnd changed on disk\n"
+            try? Data(rewritten.utf8).write(to: url, options: .atomic)
+            document.fileMayHaveChanged()
+            spin(3) { document.content.string == rewritten && !document.isReloadPending }
+            NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: controller.editor.contentView)
+            spin(0.2)
+            check("note reload: disk text loads without committing or redirecting the draft", document.content.string == rewritten
+                  && view.noteMarks.margin.field === field && field.input.string == "my unfinished draft", document.content.string.debugDescription)
+            check("note reload: responders and selections stay put", NSApp.keyWindow === key
+                  && controller.window?.firstResponder === responder && view.selectedRanges == selection
+                  && field.input.selectedRanges == draftSelection && otherWindow.firstResponder === other.textView
+                  && other.textView.selectedRanges == otherSelection)
+            // A removed note must never resolve to the surviving identically worded note.
+            _ = field.textView(field.input, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+            check("note reload: a removed target keeps its draft instead of editing its twin", view.noteMarks.margin.field === field
+                  && document.content.string == rewritten && field.input.string == "my unfinished draft")
+            _ = field.textView(field.input, doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+            guard let surviving = document.content.styledNotes().first else { return }
+            view.editNote(surviving, at: .zero)
+            guard let survivingField = view.noteMarks.margin.field else { return }
+            survivingField.input.string = "kept draft"
+            let shifted = "Agent header\n\n" + rewritten
+            try? Data(shifted.utf8).write(to: url, options: .atomic)
+            document.fileMayHaveChanged()
+            spin(3) { document.content.string == shifted && !document.isReloadPending }
+            NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: controller.editor.contentView)
+            spin(0.2)
+            check("note reload: an unchanged unique note keeps its open draft after moving",
+                  view.noteMarks.margin.field === survivingField && survivingField.input.string == "kept draft")
+            _ = survivingField.textView(survivingField.input, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+            check("note reload: Return still edits that same note after a rewrite",
+                  document.content.string == shifted.replacingOccurrences(of: "same words", with: "kept draft"))
+        }
     }
 
     private static func documents() {

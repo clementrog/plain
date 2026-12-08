@@ -368,9 +368,9 @@ package enum Commands {
     @MainActor static weak var owner: EditorTextView?
 
     /// The text changed under it, or a whole new text came: what it would act on is gone.
-    @MainActor static func closePalette(of view: EditorTextView) {
+    @MainActor static func closePalette(of view: EditorTextView, giveBack: Bool = true) {
         guard owner === view, let shown, shown.isShown else { return }
-        shown.close(giveBack: true)
+        shown.close(giveBack: giveBack)
     }
 
     // MARK: The look of both lists

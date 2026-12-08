@@ -13,13 +13,18 @@ targets:
   PlainPhone:
     type: application
     platform: iOS
-    sources: [Plain]
+    sources:
+      - Plain
+      # The Mac's Icon Composer file, shared so both apps show the same icon.
+      - path: ../Resources/Plain.icon
+        buildPhase: resources
     dependencies:
       - package: Plain
         product: PlainKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.clementrog.plain.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: Plain
         TARGETED_DEVICE_FAMILY: "1"
     info:
       path: Plain/Info.plist
@@ -35,21 +40,12 @@ targets:
         CFBundleDocumentTypes:
           - CFBundleTypeName: Markdown
             CFBundleTypeRole: Editor
-            LSHandlerRank: Alternate
+            LSHandlerRank: Default
             LSItemContentTypes: [net.daringfireball.markdown]
           - CFBundleTypeName: YAML
             CFBundleTypeRole: Editor
-            LSHandlerRank: Alternate
-            LSItemContentTypes: [com.clementrog.plain.yaml]
-        UTImportedTypeDeclarations:
-          - UTTypeIdentifier: net.daringfireball.markdown
-            UTTypeConformsTo: [public.plain-text]
-            UTTypeTagSpecification:
-              public.filename-extension: [md, markdown]
-          - UTTypeIdentifier: com.clementrog.plain.yaml
-            UTTypeConformsTo: [public.plain-text]
-            UTTypeTagSpecification:
-              public.filename-extension: [yml, yaml]
+            LSHandlerRank: Default
+            LSItemContentTypes: [public.yaml]
   PlainPhoneTests:
     type: bundle.unit-test
     platform: iOS

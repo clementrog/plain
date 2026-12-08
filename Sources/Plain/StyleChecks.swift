@@ -74,7 +74,7 @@ enum StyleChecks {
                 if column > 0, positions[0] <= tableRows[0].edges[column - 1] { ok = false }
             }
         }
-        if let revealedRow { ok = ok && lines.contains { $0.visible == revealedRow && $0.hiddenCount == 0 } }
+        if let revealedRow { ok = ok && lines.contains { $0.visible == revealedRow } }
         record(name, ok, tableRows.map { $0.edges.map { String(format: "%.1f", $0) }.joined(separator: " ") }.joined(separator: " / "))
     }
 
@@ -99,19 +99,22 @@ enum StyleChecks {
         expectAligned("table: every row has its column edges at the same place, with hidden markers and accents",
                       table, rows: 5, pipes: 4)
         let inBold = (table as NSString).range(of: "bold").location
-        expectAligned("table, caret in the row with hidden markers: it shows them and the table is lined up again",
-                      table, caret: inBold, rows: 5, pipes: 4, revealedRow: "| **bold** | `code` | plain |")
+        expectAligned("table, caret in the bold of a row: it shows the bold's markers, not the code's, and the table is lined up again",
+                      table, caret: inBold, rows: 5, pipes: 4, revealedRow: "| **bold** | code | plain |")
         let inLink = (table as NSString).range(of: "link").location
-        expectAligned("table, caret in the row with the link: it shows the URL and the table is lined up again",
-                      table, caret: inLink, rows: 5, pipes: 4, revealedRow: "| Déjà vu | [link](https://example.com/x) | e\u{301}te\u{301} |")
+        expectAligned("table, caret in the text of a link in a row: its address folded, and the table is lined up again",
+                      table, caret: inLink, rows: 5, pipes: 4, revealedRow: "| Déjà vu | [link](…) | e\u{301}te\u{301} |")
+        let inAddress = (table as NSString).range(of: "example").location
+        expectAligned("table, caret in the address of a link in a row: it shows the address, and the table is lined up again",
+                      table, caret: inAddress, rows: 5, pipes: 4, revealedRow: "| Déjà vu | [link](https://example.com/x) | e\u{301}te\u{301} |")
         expectAligned("table, caret after the table: lined up as on open", table, caret: (table as NSString).length - 2, rows: 5, pipes: 4)
         expectAligned("table without outer pipes", "a | b\n--|--\nccc | d\n", rows: 3, pipes: 1)
         expectAligned("table with cells of very different widths",
                       "| a | b |\n|:--|--:|\n| a much longer cell | x |\n| y | another long cell here |\n", rows: 4, pipes: 3)
         expectAligned("table in a quote", "> | a | bb |\n> |---|---|\n> | ccc | d |\n", rows: 3, pipes: 3)
-        expect("table, caret in a row: the text is unchanged and the row shows its markers", table, caret: inBold, line: 3,
-               visible: "| **bold** | `code` | plain |",
-               runs: "dim:|¦plain: ¦dim:**¦bold:bold¦dim:**¦plain: ¦dim:|¦plain: ¦dim:`¦background:code¦dim:`¦plain: ¦dim:|¦plain: plain ¦dim:|")
+        expect("table, caret in a row: the text is unchanged and the row shows its pipes and the markers of the element under the caret",
+               table, caret: inBold, line: 3, visible: "| **bold** | code | plain |",
+               runs: "dim:|¦plain: ¦dim:**¦bold:bold¦dim:**¦plain: ¦dim:|¦plain: ¦background:code¦plain: ¦dim:|¦plain: plain ¦dim:|")
 
         // A table too wide for the window: the columns that fit are lined up, the rest is left as typed,
         // so a short row is not pushed past the edge and wrapped.
@@ -159,7 +162,7 @@ enum StyleChecks {
                       "   | **a** | b |\n|---|---|\n | c | `d` |\n", rows: 3, pipes: 3)
         expectAligned("table: tabs inside cells, at the end of a cell and in the middle of one",
                       "|h1|h2|\n|--|--|\n|a\t|b|\n|abc\t|d|\n|a\tb|c\td|\n|\t|é\t|\n", rows: 6, pipes: 3)
-        expectAligned("table: tabs inside cells, with the caret in a row", "|h1|h2|\n|--|--|\n|**a**\t|b|\n|abc\t|d|\n", caret: 16,
+        expectAligned("table: tabs inside cells, with the caret in a row", "|h1|h2|\n|--|--|\n|**a**\t|b|\n|abc\t|d|\n", caret: 19,
                       rows: 4, pipes: 3, revealedRow: "|**a**\t|b|")
         expectWrap("wrapped list item whose marker is followed by a tab", "-\t\(long)\n", prefix: 4)
         expectWrap("wrapped quote inside a list item", "- > \(long)\n", prefix: 4)
@@ -285,8 +288,11 @@ enum StyleChecks {
             + "| Déjà vu | [link](https://example.com/x) | e\u{301}te\u{301} |\n| *iiii* | WWWW | c |\n\nAfter.\n"
         expectAligned("sans: every row has its column edges at the same place, bold, code, accents and narrow letters",
                       table, rows: 5, pipes: 4)
-        expectAligned("sans: caret in the row with hidden markers, the table is lined up again", table,
-                      caret: (table as NSString).range(of: "bold").location, rows: 5, pipes: 4, revealedRow: "| **bold** | `code` | plain |")
+        expectAligned("sans: caret in the bold of a row, the table is lined up again", table,
+                      caret: (table as NSString).range(of: "bold").location, rows: 5, pipes: 4, revealedRow: "| **bold** | code | plain |")
+        expectAligned("sans: caret in the address of a link in a row, the table is lined up again", table,
+                      caret: (table as NSString).range(of: "example").location, rows: 5, pipes: 4,
+                      revealedRow: "| Déjà vu | [link](https://example.com/x) | e\u{301}te\u{301} |")
         expectAligned("sans: a table in a quote", "> | a | bb |\n> |---|---|\n> | **ccc** | d |\n", rows: 3, pipes: 3)
         expectAligned("sans: a row without its leading pipe", "| Name | Value |\n|---|---|\n| x | y |\n", rows: 3, pipes: 3)
         expectAligned("sans: tabs inside cells", "|h1|h2|\n|--|--|\n|a\t|b|\n|abc\t|d|\n|a\tb|c\td|\n", rows: 5, pipes: 3)
@@ -403,8 +409,8 @@ enum StyleChecks {
         record("\(face)grid: the header row is bold, its pipes drawn as lines",
                row(drawnGrid, 1).map { StyleChecks.runs($0) == "line:│¦bold: Name ¦line:│¦bold: Value ¦line:│" } == true, show(drawnGrid))
         let inBold = drawn(grid, caret: (grid as NSString).range(of: "Déjà").location)
-        record("\(face)grid, caret in a row: it shows its pipes and markers, the lines stay on the pipes",
-               gridHolds(inBold, rows: 4) && row(inBold, 3)?.visible == "| **Déjà** | `code` |", show(inBold))
+        record("\(face)grid, caret in a row: it shows its pipes and the markers under the caret, the lines stay on the pipes",
+               gridHolds(inBold, rows: 4) && row(inBold, 3)?.visible == "| **Déjà** | code |", show(inBold))
         let onRule = drawn(grid, caret: (grid as NSString).range(of: "|---").location + 2)
         record("\(face)grid, caret on the --- row: it is shown as typed, 20 pt high",
                row(onRule, 2)?.visible == "|---|---|" && row(onRule, 2)?.height == Theme.lineHeight && gridHolds(onRule, rows: 4),
@@ -1265,10 +1271,13 @@ enum StyleChecks {
         expect("a selection inside one line: the markers of the elements it touches", between,
                selection: NSRange(location: 3, length: 7), visible: "**a** mid **b**",
                runs: "dim:**¦bold:a¦dim:**¦plain: mid ¦dim:**¦bold:b¦dim:**")
-        expect("a table row keeps all its markers", "| **a** | b |\n|---|---|\n| c | d |\n", caret: 9,
+        expect("a table row, caret in its bold: its pipes and the bold's markers", "| **a** | b |\n|---|---|\n| c | d |\n", caret: 4,
                visible: "| **a** | b |", runs: "dim:|¦bold: ¦dim:**¦bold:a¦dim:**¦bold: ¦dim:|¦bold: b ¦dim:|")
+        expect("a table row, caret in another cell: its pipes, the bold's markers hidden", "| **a** | b |\n|---|---|\n| c | d |\n", caret: 9,
+               visible: "| a | b |", runs: "dim:|¦bold: a ¦dim:|¦bold: b ¦dim:|")
         caretReveal()
         calmReveal("")
+        calmTables("")
         diagrams()
 
         tablesAndWraps()
@@ -1292,6 +1301,7 @@ enum StyleChecks {
         blocks("sans: ")
         listRoom("sans: ")
         calmReveal("sans: ")
+        calmTables("sans: ")
         Theme.use(.mono)
         yaml()
         outline()
@@ -1349,11 +1359,11 @@ extension StyleChecks {
             }
             record("caret reveal: → in a shown note steps over an emoji, then on", steps == [15, 16, 17], "\(steps)")
         }
-        // A table in a quote: its first row starts after the `> `, and still shows all its markers.
+        // A table in a quote: its first row starts after the `> `, and shows its pipes and the bold's markers.
         let quoted = "> | **a** | [l](https://e.com) |\n> |---|---|\n> | c | d |\n"
         let quotedRow = drawn(quoted, caret: (quoted as NSString).range(of: "a**").location).first
-        record("caret reveal: the caret in the first row of a table in a quote shows all the row's markers",
-               quotedRow?.hiddenCount == 0, "\(quotedRow?.visible ?? "no line") hidden \(quotedRow?.hiddenCount ?? -1)")
+        record("caret reveal: the caret in the bold of the first row of a table in a quote shows its pipes and the bold's markers",
+               quotedRow?.visible == "> | **a** | l |", "\(quotedRow?.visible ?? "no line") hidden \(quotedRow?.hiddenCount ?? -1)")
         if let (_, view) = editor("a\n**b** c\n") {
             view.textView.arm(caret: 1)
             view.textView.moveRight(nil)

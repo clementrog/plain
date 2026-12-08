@@ -15,22 +15,26 @@ while [ ! -f "$fixture/ready" ]; do
 done
 xcodegen generate --quiet
 result="build/shots-$$.xcresult"
-TEST_RUNNER_PLAIN_FIXTURE_PATH="$fixture/plan.md" xcodebuild -project Plain.xcodeproj -scheme PlainShots -destination "${PLAIN_SIMULATOR:-platform=iOS Simulator,name=Plain iphone-core,OS=latest}" -derivedDataPath build/ShotsDerivedData -parallel-testing-enabled NO -resultBundlePath "$result" -only-testing:PlainPhoneUITests/PhoneJourneys/testScreenshots test >build/shots.log 2>&1 || { tail -60 build/shots.log; exit 1; }
+result_code=0
+TEST_RUNNER_PLAIN_FIXTURE_PATH="$fixture/plan.md" xcodebuild -project Plain.xcodeproj -scheme PlainShots -destination "${PLAIN_SIMULATOR:-platform=iOS Simulator,name=Plain iphone-core,OS=latest}" -derivedDataPath build/ShotsDerivedData -parallel-testing-enabled NO -resultBundlePath "$result" ${PLAIN_EXTRA_SHOT_TEST:+-only-testing:PlainPhoneUITests/PhoneJourneys/testDynamicTypeScreenshots} -only-testing:PlainPhoneUITests/PhoneJourneys/testPolishScreenshots test >build/shots.log 2>&1 || result_code=$?
 crew=$(git rev-parse --path-format=absolute --git-common-dir)
-output="$crew/crew/iphone-notes/shots"
+output="$crew/crew/iphone-polish/shots"
 exported="$(pwd)/build/shots-export-$$"
 mkdir -p "$exported" "$output"
 xcrun xcresulttool export attachments --path "$result" --output-path "$exported"
-python3 - "$exported" "$output" <<'PYSHOTS'
+python3 - "$exported" "$output" "${PLAIN_SHOT_PREFIX:-}" <<'PYSHOTS'
 import json,shutil,sys
 from pathlib import Path
-source,target=map(Path,sys.argv[1:])
+source,target=map(Path,sys.argv[1:3])
+prefix=sys.argv[3]
 for test in json.loads((source/'manifest.json').read_text()):
     for item in test['attachments']:
         name=item['suggestedHumanReadableName'].split('_')[0]
-        if name in ['recents','reading','dark','editing','editing-dark','contents','unsaved','offline','scrolled','note','note-dark','note-sheet','note-sheet-dark']:
-            shutil.copy2(source/item['exportedFileName'],target/(name+'.png'))
+        if name.startswith('type-') or name in ['read-only-menu','jump-unavailable','find-unavailable','recents-header','search-empty','settings','jump-risks','find-matches','selection','dirty-header','more-menu','recents','reading','dark','editing','editing-dark','contents','unsaved','offline','scrolled','note','note-dark','note-sheet','note-sheet-dark']:
+            shutil.copy2(source/item['exportedFileName'],target/(prefix+name+'.png'))
 shutil.copy2(source/'manifest.json',target/'manifest.json')
 PYSHOTS
 echo "screenshots: $output"
 rg 'Executed |TEST SUCCEEDED' build/shots.log | tail -3
+
+exit "$result_code"

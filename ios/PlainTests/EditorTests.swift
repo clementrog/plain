@@ -25,6 +25,33 @@ final class EditorTests: XCTestCase {
     private func caret(_ offset: Int, in editor: PlainPhoneEditor) -> CGRect {
         editor.caretRect(for:editor.position(from:editor.beginningOfDocument,offset:offset)!)
     }
+    func testContentsJumpPlacesHeadingAtTopAndClampsAtEnd() {
+        let e=editor()
+        e.source=String(repeating:"A paragraph.\n\n",count:35)+"## Risks\n\n"+String(repeating:"More text.\n\n",count:60)
+        e.layoutIfNeeded()
+        let at=(e.source as NSString).range(of:"## Risks").location
+        e.jump(to:at)
+        XCTAssertEqual(caret(at,in:e).minY-e.contentOffset.y,e.adjustedContentInset.top,accuracy:1)
+        e.jump(to:e.source.utf16.count)
+        XCTAssertLessThanOrEqual(e.contentOffset.y,e.contentSize.height-e.bounds.height+e.adjustedContentInset.bottom+1)
+    }
+    func testEditMenuOffersNotesOnlyAtAllowedPositionsAndReadOnlyReason() throws {
+        let e=editor();e.source="A quiet first build.\n";e.selectedRange=NSRange(location:2,length:5)
+        func actions(_ menu:UIMenu) -> [UIAction] {
+            menu.children.flatMap { element -> [UIAction] in
+                if let action=element as? UIAction { return [action] }
+                return (element as? UIMenu).map(actions) ?? []
+            }
+        }
+        func menu() throws -> [UIAction] { actions(try XCTUnwrap(e.textView(e,editMenuForTextIn:e.selectedRange,suggestedActions:[]))) }
+        XCTAssertEqual(try menu().map(\.title),["Bold","Italic","Link","Add Note","Strikethrough"])
+        e.isYAML=true
+        XCTAssertFalse(try menu().contains { $0.title == "Add Note" })
+        e.isYAML=false;e.isEditable=false;e.readOnlyReason="Read-only: Mac offline"
+        let readonly=try menu()
+        XCTAssertEqual(readonly.map(\.title),["Read-only: Mac offline"])
+        XCTAssertTrue(readonly[0].attributes.contains(.disabled))
+    }
     func testSamplesKeepRawBytesThroughStylingRevealEditAndUndo() throws {
         let folder=try XCTUnwrap(Bundle(for:Self.self).url(forResource:"samples",withExtension:nil))
         let files=try FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil).filter { $0.pathExtension == "md" }

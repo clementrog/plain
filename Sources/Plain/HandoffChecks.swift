@@ -54,6 +54,7 @@ import PlainKit
         snapshot()
         button()
         remote()
+        phone()
         work()
         turns()
         sent()
@@ -1141,6 +1142,78 @@ import PlainKit
 
     /// A copy of a file on the other Mac: Plain knows where it comes from, the send runs there over
     /// ssh (answered here by the check), and nothing starts on this Mac.
+    /// `Plain --send`: Send to Agent from the iPhone, after the bridge checked the text on disk. The same
+    /// baseline as a tab opened on that text, the same session and line as ⇧⌘D, and the reason when not.
+    private static func phone() {
+        Delivery.runner = fakeRunner
+        let running = PhoneSend.plainRunning
+        defer { Delivery.runner = { $0.run() }; PhoneSend.plainRunning = running }
+        PhoneSend.plainRunning = { false }
+        pane = ("claude-code", "idle", 101, 101)
+        stateAfterTyping = nil
+        let claudeHome = folder.appendingPathComponent("phone-home").path
+        write("phone-home/sessions/101.json", #"{"pid":101,"sessionId":"p-1","status":"idle"}"#)
+        let agent = "# Plan\n\nOne.\n"
+        let url = write("phone/plan.md", agent)
+        let path = SeenStore.path(of: url)
+        Writers.append([WriterRecord(path: path, agent: "claude", session: "p-1", cwd: folder.appendingPathComponent("phone").path,
+                                     home: claudeHome, rexSession: "session:s1", rexBlock: "block:b1", pid: 101, time: 30,
+                                     fingerprint: Handoff.fingerprint(agent))])
+        func send(_ text: String) -> [String: Any] {
+            commands = []
+            write("phone/plan.md", text)
+            return (try? JSONSerialization.jsonObject(with: Data(PhoneSend.send(path: url.path, text: text, date: Date()).utf8))) as? [String: Any] ?? [:]
+        }
+        let nothing = send(agent)
+        check("phone: no note and no save of Plain's: nothing to send, nothing typed",
+              nothing["outcome"] as? String == "held" && (nothing["words"] as? String)?.hasPrefix("Nothing to send") == true && typed.isEmpty, "\(nothing)")
+
+        // The phone saved a note: Plain never saved this text, so the text is the baseline, as a tab opened on it.
+        let noted = agent + "Two. <!-- note: why two -->\n"
+        let sent = send(noted)
+        let line = typed.first ?? ""
+        let handoff = line.components(separatedBy: " are in ").last?.components(separatedBy: ". Keep").first ?? ""
+        let body = (try? String(contentsOfFile: handoff, encoding: .utf8)) ?? ""
+        check("phone: a note saved from the phone goes to the session that wrote the file, as ⇧⌘D sends it",
+              sent["outcome"] as? String == "sent" && sent["words"] as? String == "Sent to Claude" && sent["detail"] as? String == "1 note"
+              && line.hasPrefix("I edited \(path) in Plain.") && typed.last == "\r", "\(sent) \(typed)")
+        check("phone: the handoff holds the note, and no diff: the phone's text is the baseline", body.contains("why two") && !body.contains("+Two."), body)
+        check("phone: the store is not written", SeenStore.read(path) == nil)
+
+        // Plain's own last save is still on disk: its baseline stays, and the diff goes, as from the tab.
+        let saved = agent + "Three.\n"
+        write("phone/plan.md", saved)
+        SeenStore.write(SeenEntry(path: path, seen: saved, saved: saved, savedStamp: FileStamp.of(url), other: agent))
+        commands = []
+        let withDiff = (try? JSONSerialization.jsonObject(with: Data(PhoneSend.send(path: url.path, text: saved, date: Date()).utf8))) as? [String: Any] ?? [:]
+        let diffLine = typed.first ?? ""
+        let diffFile = diffLine.components(separatedBy: " are in ").last?.components(separatedBy: ". Keep").first ?? ""
+        check("phone: Plain's save still on disk: its diff goes, to the writer of the version it started from",
+              withDiff["outcome"] as? String == "sent" && withDiff["detail"] as? String == "1 change"
+              && ((try? String(contentsOfFile: diffFile, encoding: .utf8)) ?? "").contains("+Three."), "\(withDiff)")
+
+        // A tab of Plain holds edits that are not on disk: ⇧⌘D would not send this text either.
+        SeenStore.update(path) { $0.unsaved = true }
+        PhoneSend.plainRunning = { true }
+        let unsaved = send(noted)
+        check("phone: unsaved edits in a Plain tab: nothing sent, and why",
+              unsaved["outcome"] as? String == "held" && (unsaved["words"] as? String)?.hasPrefix("Plain on the Mac has unsaved edits") == true
+              && commands.isEmpty, "\(unsaved)")
+        PhoneSend.plainRunning = { false }
+        let closed = send(noted)
+        check("phone: the flag of a Plain that is not running is not trusted", closed["outcome"] as? String == "sent", "\(closed)")
+
+        let orphan = write("phone/orphan.md", "x <!-- note: y -->\n")
+        let none = (try? JSONSerialization.jsonObject(with: Data(PhoneSend.send(path: orphan.path, text: "x <!-- note: y -->\n", date: Date()).utf8))) as? [String: Any] ?? [:]
+        check("phone: no session known: the Mac's reason, nothing sent, no sheet",
+              none["outcome"] as? String == "held"
+              && none["words"] as? String == "Plain does not know which session wrote this file. Nothing sent. The handoff file is kept.", "\(none)")
+        check("phone: an answer that may have reached the session is marked uncertain",
+              PhoneSend.isUncertain("The Studio gave no answer: the session there may have got it. Look there before you press again.")
+              && PhoneSend.isUncertain("The line is typed in Claude's pane but not sent: Claude changed meanwhile. Look at its pane.")
+              && !PhoneSend.isUncertain("Claude is waiting on a question in its pane. Nothing sent: answer it, then press again."))
+    }
+
     private static func remote() {
         let savedMirror = RemoteOrigin.mirror, savedOther = RemoteOrigin.otherMac, savedPlains = Remote.plains
         let savedDownloads = RemoteOrigin.downloads

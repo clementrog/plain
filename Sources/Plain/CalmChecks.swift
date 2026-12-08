@@ -284,3 +284,269 @@ extension StyleChecks {
         }
     }
 }
+
+/// Tables while a cell is edited (8 Dec 2026): typing does not move the column lines on every key,
+/// the caret in a row shows what it shows on any line, a selection in a cell stays in the cell.
+/// In an offscreen window that is never shown: its view takes the keys and clicks it is sent.
+extension StyleChecks {
+    static func calmTables(_ face: String) {
+        func editor(_ text: String, width: CGFloat = 900) -> (Document, PlainEditorView, NSWindow)? {
+            let document = Document()
+            guard (try? document.load(Data(text.utf8), name: "check.md")) != nil else { return nil }
+            let editor = PlainEditorView(content: document.content, frame: NSRect(x: 0, y: 0, width: width, height: 500))
+            let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = editor
+            window.makeFirstResponder(editor.textView)
+            editor.layoutManager.ensureLayout(for: editor.container)
+            return (document, editor, window)
+        }
+        func verticals(_ view: PlainEditorView) -> [CGFloat] {
+            view.layoutManager.ensureLayout(for: view.container)
+            return view.content.grids.first.map { view.layoutManager.lines(of: $0).verticals } ?? []
+        }
+        func show(_ lines: [CGFloat]) -> String { lines.map { String(format: "%.1f", $0) }.joined(separator: " ") }
+        func type(_ view: PlainEditorView, _ key: String) {
+            view.textView.insertText(key, replacementRange: view.textView.selectedRange())
+            view.content.restyleNow()
+        }
+        func delete(_ view: PlainEditorView) {
+            view.textView.deleteBackward(nil)
+            view.content.restyleNow()
+        }
+        /// Every row's pipes on the grid's lines: the outer ones at its edges, the others in the middle.
+        func onGrid(_ view: PlainEditorView) -> Bool {
+            let lines = Dump.lines(of: view).filter { !$0.gridLines.isEmpty }
+            guard let first = lines.first else { return false }
+            return lines.allSatisfy { line in
+                line.gridLines == first.gridLines && line.edges.enumerated().allSatisfy { index, edge in
+                    let at = index == 0 ? edge : index == line.edges.count - 1 ? edge + Theme.advance : edge + Theme.advance / 2
+                    return first.gridLines.contains { abs($0 - at) < 0.3 }
+                }
+            }
+        }
+        /// A click as the mouse makes it, its button already up: the view's own tracking ends at once.
+        /// No mouse event left from before; a drag to the same point comes first, so the selection
+        /// ends where the click is whatever the view read in between.
+        func click(_ view: PlainEditorView, at character: Int, count: Int = 1) {
+            let layout = view.layoutManager, text = view.textView
+            let glyph = layout.glyphIndexForCharacter(at: character)
+            let rect = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: view.container)
+            let inView = NSPoint(x: rect.midX + text.textContainerOrigin.x, y: rect.midY + text.textContainerOrigin.y)
+            let point = text.convert(inView, to: nil)
+            guard let window = text.window else { return }
+            for clicks in 1...count {
+                func event(_ type: NSEvent.EventType) -> NSEvent? {
+                    NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks,
+                                       pressure: type == .leftMouseUp ? 0 : 1)
+                }
+                guard let down = event(.leftMouseDown), let drag = event(.leftMouseDragged), let up = event(.leftMouseUp) else { return }
+                while NSApp.nextEvent(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true) != nil {}
+                NSApp.postEvent(up, atStart: true)
+                NSApp.postEvent(drag, atStart: true)
+                text.mouseDown(with: down)
+            }
+        }
+
+        // 1. A table that fits: typing in the widest cell of a column, then deleting it again.
+        let fits = "Intro.\n\n| Name | Role | Notes |\n|---|---|---|\n| Alice | Dev | ok |\n| Bob | Design | fine |\n\nAfter.\n"
+        if let (document, view, window) = editor(fits) {
+            defer { window.close() }
+            view.textView.arm(caret: NSMaxRange((fits as NSString).range(of: "Alice")))
+            let rest = verticals(view)
+            var seen = [rest]
+            for key in ["x", "y", "z"] {
+                type(view, key)
+                if verticals(view) != seen.last! { seen.append(verticals(view)) }
+            }
+            record("\(face)table calm: typing three characters in the widest cell of a table that fits moves its lines at most once",
+                   seen.count <= 2 && rest.count == 4, seen.map(show).joined(separator: " → "))
+            let typed = verticals(view)
+            for _ in 0..<3 { delete(view) }
+            record("\(face)table calm: deleting them again moves no line while the caret is in the table",
+                   verticals(view) == typed && document.content.snapshot() == fits, "\(show(typed)) → \(show(verticals(view)))")
+            view.textView.setSelectedRange(NSRange(location: 2, length: 0))
+            record("\(face)table calm: the caret leaving the table puts its columns back as they were at rest",
+                   verticals(view) == rest, "rest \(show(rest)), after \(show(verticals(view)))")
+
+            // The same, then a click on the paragraph after the table: back once the click is done.
+            view.textView.arm(caret: NSMaxRange((fits as NSString).range(of: "Alice")))
+            for key in ["x", "y", "z"] { type(view, key) }
+            for _ in 0..<3 { delete(view) }
+            let held = verticals(view)
+            click(view, at: (fits as NSString).range(of: "After").location + 2)
+            record("\(face)table calm: after typing and deleting, a click on a paragraph outside the table puts its columns back",
+                   held != rest && verticals(view) == rest && view.textView.selectedRange().location > (fits as NSString).range(of: "After").location,
+                   "held \(show(held)), after the click \(show(verticals(view))), rest \(show(rest)), caret \(view.textView.selectedRange().location)")
+
+            // A double click, then a triple click, on a held table wider than at rest: the word and
+            // the cell under the pointer, and no line moves before the click is done.
+            view.textView.arm(caret: NSMaxRange((fits as NSString).range(of: "Alice")))
+            for key in ["x", "y", "z"] { type(view, key) }
+            for _ in 0..<3 { delete(view) }
+            let wide = verticals(view)
+            let design = (fits as NSString).range(of: "Design")
+            click(view, at: design.location + 2, count: 2)
+            let word = view.textView.selectedRange()
+            let afterDouble = verticals(view)
+            click(view, at: design.location + 2, count: 3)
+            let cell = view.textView.selectedRange()
+            // What the table moving under the pointer would change is where the selection starts.
+            record("\(face)table calm: a double click on a held table selects from the word under the pointer, a triple click its cell, no line moving",
+                   word.location == design.location && NSMaxRange(word) >= NSMaxRange(design) && cell == design
+                    && afterDouble == wide && verticals(view) == wide && wide != rest,
+                   "double \(word) triple \(cell) want \(design); lines \(show(wide)) → \(show(afterDouble)) → \(show(verticals(view)))")
+        }
+
+        // 2. A row with bold and a link, in a table that fits: the caret moving into it, onto the
+        // link's text, into its address, resting on the bold.
+        let marked = "Intro.\n\n| Name | Link | Notes |\n|---|---|---|\n| **Alice** | [site](https://example.com/a/very/long/path) | `code` |\n"
+            + "| Bob | other | fine |\n\nAfter.\n"
+        if let (_, view, window) = editor(marked) {
+            defer { window.close() }
+            let source = marked as NSString
+            view.textView.arm(caret: NSMaxRange(source.range(of: "Bob")))
+            let rest = verticals(view)
+            view.textView.setSelectedRange(NSRange(location: source.range(of: "| [site").location + 1, length: 0))
+            view.textView.revealNow()
+            record("\(face)table calm: the caret moving into a row with bold and a link, between them, moves no line",
+                   verticals(view) == rest && onGrid(view), "\(show(rest)) → \(show(verticals(view)))")
+            var states: [String] = []
+            for (place, offset) in [("site", 1), ("example", 2), ("Alice", 2)] {
+                view.textView.setSelectedRange(NSRange(location: source.range(of: place).location + offset, length: 0))
+                view.textView.revealNow()
+                if !onGrid(view) { states.append("\(place): \(Dump.lines(of: view)[4])") }
+            }
+            record("\(face)table calm: on the link's text, in its address, resting on the bold: the row's pipes stay on the lines",
+                   states.isEmpty, states.joined(separator: "; "))
+            let link = Dump.lines(of: view)[4].visible
+            view.textView.setSelectedRange(NSRange(location: source.range(of: "site").location + 1, length: 0))
+            view.textView.revealNow()
+            let folded = Dump.lines(of: view)[4].visible
+            record("\(face)table calm: the caret on a link's text in a row shows its address folded, as on any line",
+                   folded.contains("[site](…)") && !folded.contains("example") && !link.contains("example"), "\(link) / \(folded)")
+            view.textView.setSelectedRange(NSRange(location: 0, length: 0))
+            record("\(face)table calm: the caret leaving the row puts the table back as it was at rest",
+                   verticals(view) == rest, "\(show(rest)) → \(show(verticals(view)))")
+        }
+
+        // 3. A table that just fits: typing until it no longer does. The other columns stay, the cell wraps.
+        let edge = "Intro.\n\n| Name | Notes |\n|---|---|\n| Alice | " + String(repeating: "word ", count: 17) + "|\n| Bob | b |\n\nAfter.\n"
+        let edgeWidth: CGFloat = face.isEmpty ? 760 : 640
+        if let (document, view, window) = editor(edge, width: edgeWidth) {
+            defer { window.close() }
+            let at = NSMaxRange((edge as NSString).range(of: "word word word word word word word word word word word word word word word word word"))
+            view.textView.arm(caret: at)
+            let rest = verticals(view)
+            var moves: [String] = []
+            for _ in 0..<12 {
+                let before = verticals(view)
+                type(view, "w")
+                let after = verticals(view)
+                if before.count != after.count || zip(before.dropLast(), after.dropLast()).contains(where: { abs($0 - $1) > 0.01 }) {
+                    moves.append("\(show(before)) → \(show(after))")
+                }
+            }
+            let lines = Dump.lines(of: view)
+            record("\(face)table calm: typing in the last cell of a table until it no longer fits moves no other column, the cell wraps",
+                   moves.isEmpty && rest.count == 3 && (lines[4].starts.count > 1 || lines[4].height > Theme.lineHeight + 2 * Theme.tableRowPadding),
+                   "moves \(moves.joined(separator: "; ")) row \(lines[4].starts.count) lines, \(lines[4].height) pt")
+            _ = document
+        }
+
+        // 3b. A table that fits with two or three characters to spare: typing in the widest cell
+        // of its first column. The few characters more do not fit: it is laid out cell by cell, once.
+        func spare(_ count: Int) -> String {
+            "Intro.\n\n| N | Notes |\n|---|---|\n| Alice\(String(repeating: "x", count: count)) | b |\n| Bob | c |\n\nAfter.\n"
+        }
+        func right(_ count: Int) -> CGFloat {
+            guard let (_, view, window) = editor(spare(count), width: 520) else { return 0 }
+            defer { window.close() }
+            return verticals(view).last ?? 0
+        }
+        // The last count that fits: one more and the right edge stops moving, at the window's.
+        var fitting = 0
+        var last = right(0)
+        for count in 1..<120 {
+            let next = right(count)
+            if abs(next - last) < 0.01 { fitting = count - 2; break }
+            last = next
+        }
+        if fitting > 2, let (_, view, window) = editor(spare(fitting - 2), width: 520) {
+            defer { window.close() }
+            view.textView.arm(caret: (spare(fitting - 2) as NSString).range(of: " | b").location)
+            let rest = verticals(view)
+            var seen = [rest]
+            for key in ["a", "b", "c", "d", "e"] {
+                type(view, key)
+                if verticals(view) != seen.last! { seen.append(verticals(view)) }
+            }
+            record("\(face)table calm: typing in a table that fits with a few characters to spare moves its lines at most once",
+                   seen.count <= 2, seen.map(show).joined(separator: " → "))
+        } else {
+            record("\(face)table calm: a table that fits with a few characters to spare", false, "fits up to \(fitting)")
+        }
+
+        // 4. A selection over two drawn lines of a cell whose column wraps: drawn over that cell only.
+        let long = "The importer kept dropping the last row of each batch after a restart of the worker, on the staging server only, and nobody noticed for a week."
+        let open = "Intro.\n\n| Key | Value |\n|---|---|\n| one | \(long) |\n| two | short |\n\nAfter.\n"
+        if let (_, view, window) = editor(open, width: 760) {
+            defer { window.close() }
+            let layout = view.layoutManager, text = view.textView
+            let cell = (open as NSString).range(of: long)
+            text.arm(caret: cell.location)
+            layout.ensureLayout(for: view.container)
+            var fragments: [(rect: NSRect, glyphs: NSRange)] = []
+            layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(forCharacterRange: cell, actualCharacterRange: nil)) { rect, _, _, range, _ in
+                fragments.append((rect, range))
+            }
+            if fragments.count >= 2 {
+                // From the middle of its first drawn line to the middle of its second.
+                let from = layout.characterIndexForGlyph(at: fragments[0].glyphs.location + fragments[0].glyphs.length / 2)
+                let to = layout.characterIndexForGlyph(at: fragments[1].glyphs.location + fragments[1].glyphs.length / 2)
+                let origin = text.textContainerOrigin
+                let second = fragments[1].rect.offsetBy(dx: origin.x, dy: origin.y)
+                let textLeft = second.minX + layout.location(forGlyphAt: fragments[1].glyphs.location).x
+                let grid = verticals(view).map { $0 + origin.x }
+                func picture() -> NSBitmapImageRep? {
+                    let rect = second.insetBy(dx: 0, dy: 4)
+                    guard let bitmap = text.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+                    text.cacheDisplay(in: rect, to: bitmap)
+                    return bitmap
+                }
+                text.setSelectedRange(NSRange(location: cell.location, length: 0))
+                let without = picture()
+                text.setSelectedRange(NSRange(location: from, length: to - from))
+                let with = picture()
+                // How many pixels of a stretch of the second line differ with the selection drawn.
+                func changed(from left: CGFloat, to right: CGFloat) -> Double {
+                    guard let with, let without, right > left else { return -1 }
+                    let scale = CGFloat(with.pixelsWide) / second.width
+                    var differ = 0, all = 0
+                    for x in Int((left - second.minX) * scale)..<Int((right - second.minX) * scale) {
+                        for y in stride(from: 0, to: with.pixelsHigh, by: 2) {
+                            all += 1
+                            if with.colorAt(x: x, y: y) != without.colorAt(x: x, y: y) { differ += 1 }
+                        }
+                    }
+                    return all == 0 ? -1 : Double(differ) / Double(all)
+                }
+                // The first column: from just right of the table's left line to just left of the next.
+                let outside = grid.count >= 2 ? changed(from: grid[0] + 3, to: grid[1] - 3) : -1
+                let inside = changed(from: textLeft + 1, to: textLeft + 60)
+                record("\(face)table calm: a selection over two lines of a wrapping cell is drawn on that cell, not on the column before it",
+                       outside == 0 && inside > 0.5, String(format: "first column %.2f changed, cell %.2f", outside, inside))
+            } else {
+                record("\(face)table calm: the long cell wraps", false, "\(fragments.count) drawn lines")
+            }
+            // A triple click in it selects the cell's text; across two cells, the rows as before.
+            let triple = text.selectionRange(forProposedRange: NSRange(location: cell.location + 20, length: 0), granularity: .selectByParagraph)
+            let across = text.selectionRange(forProposedRange: NSRange(location: (open as NSString).range(of: "one").location, length: 10),
+                                             granularity: .selectByParagraph)
+            let row = (open as NSString).lineRange(for: NSRange(location: cell.location, length: 0))
+            record("\(face)table calm: a triple click in a cell selects its text, across two cells the whole row",
+                   triple == cell && across == row, "triple \(triple) want \(cell), across \(across) want \(row)")
+        }
+    }
+}

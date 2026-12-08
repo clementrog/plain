@@ -1,6 +1,7 @@
 import XCTest
 import Foundation
 import UIKit
+import UniformTypeIdentifiers
 import PlainKit
 @testable import PlainPhone
 
@@ -20,6 +21,11 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
         }
     }
     override func stopLoading() { cancellation.withLock { stopped=true } }
+}
+private final class Calls: @unchecked Sendable {
+    private let lock=NSLock();private var requests:[URLRequest]=[]
+    func add(_ request:URLRequest) { lock.withLock { requests.append(request) } }
+    var all:[URLRequest] { lock.withLock { requests } }
 }
 @MainActor
 final class DocumentTests: XCTestCase {
@@ -67,6 +73,77 @@ final class DocumentTests: XCTestCase {
         await d.refresh()
         XCTAssertEqual(d.recents.map(\.id),[recent.id]);XCTAssertNil(d.recentsError)
     }
+    func testRelativeLinksRejectUnsafePathsWithoutOpeningPhoneOrMacFiles() async throws {
+        let original=Data("current note".utf8),phone=try local(original)
+        let (mac,remote)=remote { _ in
+            XCTFail("A rejected link must not contact the Mac")
+            return Self.file(Data("must not open".utf8))
+        }
+        let localDocument=Document(store:store)
+        await localDocument.open(phone);localDocument.stopPolling()
+        mac.current=remote;mac.text="current note"
+        let forbidden=["../x.md","../../../.ssh/id_rsa","%2E%2E/x.md","%252E%252E%252Fx.md",
+                       "/etc/private.md","%252Fetc/private.md","~/private.md","%7E/private.md",
+                       "file:///etc/private.md","file%253A///etc/private.md","secret.txt","sub/x.pdf","x.md%00"]
+        for document in [localDocument,mac] {
+            let current=document.current
+            document.pendingAnchor="existing"
+            for link in forbidden {
+                document.error=nil
+                await document.openRelative(link+"#other")
+                XCTAssertNotNil(document.error,link)
+                XCTAssertEqual(document.current,current,link)
+                XCTAssertEqual(document.text,"current note",link)
+                XCTAssertEqual(document.pendingAnchor,"existing",link)
+            }
+        }
+    }
+    func testRelativePhoneLinksRejectSymlinkEscapesAndOtherFileTypes() async throws {
+        let recent=try local(Data("current note".utf8)),document=Document(store:store)
+        let outside=folder.appendingPathExtension("outside")
+        try FileManager.default.createDirectory(at:outside,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:outside) }
+        try Data("private".utf8).write(to:outside.appending(path:"x.md"))
+        try Data("private".utf8).write(to:folder.appending(path:"secret.txt"))
+        try FileManager.default.createSymbolicLink(at:folder.appending(path:"escape.md"),withDestinationURL:outside.appending(path:"x.md"))
+        try FileManager.default.createSymbolicLink(at:folder.appending(path:"sub"),withDestinationURL:outside)
+        try FileManager.default.createSymbolicLink(at:folder.appending(path:"alias.md"),withDestinationURL:folder.appending(path:"secret.txt"))
+        await document.open(recent);defer { document.stopPolling() }
+        let current=document.current
+        for link in ["escape.md","sub/x.md","alias.md"] {
+            document.error=nil
+            await document.openRelative(link)
+            XCTAssertNotNil(document.error,link)
+            XCTAssertEqual(document.current,current,link)
+            XCTAssertEqual(document.text,"current note",link)
+        }
+    }
+    func testRelativePhoneAndMacLinksOpenNotesAndKeepAnchors() async throws {
+        let phone=try local(Data("current note".utf8)),localDocument=Document(store:store)
+        let links=["sibling.md","sub/x.md#anchor","long%20name.markdown#some%20heading","config.yml","sub/config.yaml"]
+        for link in links {
+            let name=String(link.split(separator:"#")[0]).removingPercentEncoding!
+            let url=folder.appending(path:name)
+            try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try Data("linked note".utf8).write(to:url)
+        }
+        let (mac,remote)=remote { request in
+            let path=URLComponents(url:request.url!,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{ $0.name == "path" })?.value
+            XCTAssertTrue(["/projects/note.md","/projects/sibling.md","/projects/sub/x.md","/projects/long name.markdown","/projects/config.yml","/projects/sub/config.yaml"].contains(path ?? ""))
+            return Self.file(Data("linked note".utf8))
+        }
+        for (document,recent) in [(localDocument,phone),(mac,remote)] {
+            for link in links {
+                await document.open(recent)
+                await document.openRelative(link);document.stopPolling()
+                XCTAssertNil(document.error,link)
+                XCTAssertEqual(document.text,"linked note",link)
+                let parts=link.split(separator:"#")
+                XCTAssertEqual(document.pendingAnchor,parts.count > 1 ? String(parts[1]).removingPercentEncoding : nil,link)
+                XCTAssertTrue(document.current?.source.path.hasSuffix(String(parts[0]).removingPercentEncoding!) == true,link)
+            }
+        }
+    }
     func testRawBytesRoundTripAndExplicitSaveOnly() async throws {
         let original=Data([0xEF,0xBB,0xBF])+Data("# e\u{301}\r\nlast".utf8)
         let recent=try local(original),d=Document(store:store)
@@ -88,6 +165,61 @@ final class DocumentTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf:URL(fileURLWithPath:recent.source.path)),mac)
         XCTAssertTrue(d.text.contains("FIRST"));XCTAssertTrue(d.text.contains("SECOND"))
         XCTAssertTrue(d.dirty)
+    }
+    func testSendToAgentIsOnlyForMacFiles() throws {
+        XCTAssertTrue(Document.canSendToAgent(.mac(id:"mac",path:"/projects/a.md")))
+        XCTAssertFalse(Document.canSendToAgent(.copy(path:"/var/a.md")))
+        XCTAssertFalse(Document.canSendToAgent(.files(bookmark:Data(),path:"/var/a.md")))
+    }
+    func testSendSavesFirstThenSendsTheSavedVersionOnce() async throws {
+        let base=Data("Plan\n".utf8),edited=Data("Plan <!-- note: why -->\n".utf8)
+        let calls=Calls()
+        let (d,recent)=remote { request in
+            calls.add(request)
+            if request.httpMethod == "PUT" { return (200,Data(#"{"hash":"\#(BridgeClient.hash(edited))","modified":43}"#.utf8),[:],0) }
+            if request.httpMethod == "POST" { return (200,Data(#"{"outcome":"sent","words":"Sent to Claude","detail":"1 note"}"#.utf8),[:],0) }
+            return Self.file(base)
+        }
+        await d.open(recent);d.stopPolling()
+        d.edit("Plan <!-- note: why -->\n")
+        await d.sendToAgent()
+        let methods=calls.all.map { $0.httpMethod ?? "" }.filter { $0 != "GET" }
+        XCTAssertEqual(methods,["PUT","POST"])
+        let post=calls.all.last!
+        XCTAssertEqual(post.url?.path,"/v1/send");XCTAssertEqual(post.timeoutInterval,75)
+        XCTAssertEqual(post.value(forHTTPHeaderField:"If-Match"),"\"\(BridgeClient.hash(edited))\"")
+        XCTAssertEqual(d.notice,"Sent to Claude · 1 note");XCTAssertFalse(d.dirty)
+    }
+    func testAnUncertainSendIsRetriedWithItsOwnIDOnly() async throws {
+        let base=Data("Plan <!-- note: x -->\n".utf8)
+        let calls=Calls()
+        let (d,recent)=remote { request in
+            calls.add(request)
+            if request.httpMethod == "POST" {
+                let uncertain=calls.all.filter { $0.httpMethod == "POST" }.count == 1
+                return (200,Data((uncertain ? #"{"outcome":"held","words":"The Studio gave no answer: the session there may have got it.","uncertain":true}"# : #"{"outcome":"sent","words":"Sent to Claude"}"#).utf8),[:],0)
+            }
+            return Self.file(base)
+        }
+        await d.open(recent);d.stopPolling()
+        await d.sendToAgent();XCTAssertEqual(d.notice,"The Studio gave no answer: the session there may have got it.")
+        await d.sendToAgent();XCTAssertEqual(d.notice,"Sent to Claude")
+        await d.sendToAgent()
+        let ids=calls.all.filter { $0.httpMethod == "POST" }.map { $0.value(forHTTPHeaderField:"X-Plain-Send") ?? "" }
+        XCTAssertEqual(ids.count,3);XCTAssertEqual(ids[0],ids[1]);XCTAssertNotEqual(ids[1],ids[2])
+    }
+    func testSendWithConflictsOrAFailedSaveSendsNothing() async throws {
+        let base=Data("original line\n".utf8),mac=Data("Mac line\n".utf8)
+        let calls=Calls()
+        let (d,recent)=remote { request in
+            calls.add(request)
+            return request.httpMethod == "PUT" ? Self.file(mac,status:409) : Self.file(base)
+        }
+        await d.open(recent);d.stopPolling()
+        d.edit("My line\n")
+        await d.sendToAgent();XCTAssertEqual(d.notice,"Not saved, so nothing sent.")
+        await d.sendToAgent();XCTAssertEqual(d.notice,"Conflicts are still open. Nothing sent.")
+        XCTAssertFalse(calls.all.contains { $0.httpMethod == "POST" })
     }
     func test409KeepsBothVersionsAndDoesNotRetryPut() async throws {
         let base=Data("original line\n".utf8),mac=Data("Mac line\n".utf8)
@@ -144,6 +276,18 @@ final class DocumentTests: XCTestCase {
         XCTAssertTrue(d.offline);XCTAssertFalse(d.editable);XCTAssertEqual(d.text,"typed draft")
         let restored=Document(store:store);await restored.start();defer { restored.stopPolling() }
         XCTAssertEqual(restored.text,"typed draft");XCTAssertTrue(restored.offline);XCTAssertEqual(restored.selection,3)
+    }
+    func testDocumentDeclarationsMatchSystemTypesAndAllowOpeningInPlace() throws {
+        let types=try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey:"CFBundleDocumentTypes") as? [[String:Any]])
+        for (ext,identifier) in [("md","net.daringfireball.markdown"),("yml","public.yaml"),("yaml","public.yaml")] {
+            let resolved=try XCTUnwrap(UTType(filenameExtension:ext))
+            XCTAssertEqual(resolved.identifier,identifier,ext)
+            let declaration=try XCTUnwrap(types.first { ($0["LSItemContentTypes"] as? [String])?.contains(resolved.identifier) == true })
+            XCTAssertEqual(declaration["CFBundleTypeRole"] as? String,"Editor")
+            XCTAssertEqual(declaration["LSHandlerRank"] as? String,"Default")
+        }
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey:"LSSupportsOpeningDocumentsInPlace") as? Bool,true)
+        XCTAssertNil(Bundle.main.object(forInfoDictionaryKey:"UTImportedTypeDeclarations"),"Use the system declarations")
     }
     func testSecurityScopedBookmarkReadAndSave() async throws {
         let url=folder.appending(path:"provider.md");try Data("before".utf8).write(to:url)

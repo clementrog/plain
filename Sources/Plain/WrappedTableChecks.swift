@@ -104,8 +104,8 @@ extension StyleChecks {
         view.layoutManager.ensureLayout(for: view.container)
         let shown = holds(view, wrappedRows: 4)
         let revealed = Dump.lines(of: view)[4]
-        record("\(face)two columns too wide, caret in a row: it shows its pipes and markers, the grid holds",
-               shown.ok && revealed.visible.contains("`validate()`") && revealed.visible.hasPrefix("| 1 |"), shown.detail + " " + revealed.visible)
+        record("\(face)two columns too wide, caret in a row: it shows its pipes, not the markers of another cell, the grid holds",
+               shown.ok && revealed.visible.contains(" validate()") && revealed.visible.hasPrefix("| 1 |"), shown.detail + " " + revealed.visible)
 
         // A click on the second line of a wrapped cell puts the caret in that cell, on that line.
         let target = string.range(of: "restart").location

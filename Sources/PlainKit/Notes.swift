@@ -94,10 +94,13 @@ package enum Notes {
         private weak var popover: NSPopover?
         private weak var dim: NoteDim?
         private var finished = false
+        private(set) var returningToEditor = false
         /// The range in the document before this draft was written.
         var editedRange: NSRange?
         var onClose: (() -> Void)?
         var onResize: (() -> Void)?
+        /// The original note after a rewrite, or nil when it can no longer be identified safely.
+        var currentNote: (() -> NoteShape?)?
 
         /// `done` gets the text typed and answers whether Return may close the field.
         init(editor: EditorTextView, text: String = "", lines: String? = nil, inMargin: Bool = false,
@@ -333,6 +336,8 @@ package enum Notes {
         package func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
+                returningToEditor = true
+                defer { returningToEditor = false }
                 if finish(keepOpenOnFailure: true) { close() } else { NSSound.beep() }
             case #selector(NSResponder.cancelOperation(_:)):
                 finished = true
@@ -798,7 +803,7 @@ extension EditorTextView {
             // The text changed while the field was open (a reload): the spot is found again.
             guard let place = self.content?.generation == generation ? place : self.noteSpot() else { return false }
             field.editedRange = NSRange(location: place.spot, length: 0)
-            self.insertNote(text, at: place)
+            self.insertNote(text, at: place, focusEditor: field.returningToEditor)
             return true
         }
         field.show(relativeTo: rect(at: spot), of: self)
@@ -839,10 +844,10 @@ extension EditorTextView {
 
     /// Puts the note in the text the way typing does: one undo step, "Add Note". The caret goes
     /// after it; after a note on a block, the selection stays on what it was on.
-    package func insertNote(_ text: String, at place: NotePlace) {
+    package func insertNote(_ text: String, at place: NotePlace, focusEditor: Bool = true) {
         guard let storage = textStorage, place.spot <= storage.length else { return }
         let change = NoteEdit.insertion(text, at: place, source: storage.string as NSString, selection: selectedRange())
-        window?.makeFirstResponder(self)
+        if focusEditor { window?.makeFirstResponder(self) }
         replace(change.range, with: change.text, named: "Add Note")
         arm(caret: change.selection.location)
         setSelectedRange(change.selection)
@@ -928,13 +933,19 @@ extension EditorTextView {
         }
         noteMarks.dismiss()
         let generation = content.generation
-        // The note when the field closes: the same, or after an edit from elsewhere (the disk), the
-        // one with the same text nearest to where it was.
+        let source = content.snapshot()
+        var resolvedGeneration = generation
+        var resolved: NoteShape? = note
+        // Never redirect a draft to a nearby note with the same words. Keep the field open if
+        // the original note was changed, removed, or cannot be distinguished from its twin.
         let current: () -> NoteShape? = { [weak self] in
             guard let self, let content = self.content else { return nil }
-            if content.generation == generation { return note }
-            return content.styledNotes().filter { $0.text == note.text }
-                .min { abs($0.range.location - note.range.location) < abs($1.range.location - note.range.location) }
+            if content.generation != resolvedGeneration {
+                resolvedGeneration = content.generation
+                let range = NoteEdit.reloadedRange(note.range, before: source, after: content.snapshot())
+                resolved = range.flatMap { range in content.styledNotes().first { $0.range == range && $0.text == note.text } }
+            }
+            return resolved
         }
         // The lines it names stay; the field holds only its words.
         let lines = note.lines.map { $0.count == 1 ? "Line \($0.lowerBound)" : "Lines \($0.lowerBound)–\($0.upperBound)" }
@@ -951,17 +962,18 @@ extension EditorTextView {
             guard text != note.said else { return true }
             guard let target = current() else {
                 NSSound.beep()
-                return true
+                return false
             }
             var original = note
             original.range = target.range
             guard let change = NoteEdit.replacement(original, typed: text, selection: self.selectedRange()) else { return true }
-            self.window?.makeFirstResponder(self)
+            if field.returningToEditor { self.window?.makeFirstResponder(self) }
             field.editedRange = target.range
             self.replace(change.range, with: change.text, named: "Edit Note")
             self.setSelectedRange(change.selection)
             return true
         }
+        field.currentNote = current
         if inMargin {
             guard content.styledGeneration == generation else { return }
             noteMarks.margin.edit(note, with: field)

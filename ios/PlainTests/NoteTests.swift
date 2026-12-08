@@ -84,6 +84,28 @@ final class NoteTests:XCTestCase {
         _=try await client.write(mac,path:path,bytes:initial.bytes,hash:written.hash)
         XCTAssertNotEqual(prepared.hash,written.hash)
     }
+    func testFilesNoteSaveWritesOriginalURL() async throws {
+        let folder=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let url=folder.appending(path:"from-files.md")
+        let original="A first build.\r\n"
+        try Data(original.utf8).write(to:url)
+        let document=Document(store:FileStore(root:folder.appending(path:"state")))
+        _=await document.importURL(url,inPlace:true)
+        defer { document.stopPolling() }
+        XCTAssertTrue(document.editable)
+        guard case .files=document.current?.source else { return XCTFail("Keep the provider bookmark") }
+        editor.source=document.text;editor.isEditable=document.editable
+        editor.selectedRange=(original as NSString).range(of:"first build")
+        try await submit("check this")
+        document.edit(editor.source)
+        XCTAssertTrue(document.dirty)
+        XCTAssertEqual(try Data(contentsOf:url),Data(original.utf8),"Wait for explicit Save")
+        let saved=await document.save();XCTAssertTrue(saved)
+        XCTAssertEqual(try Data(contentsOf:url),Data("A first build<!-- note: check this -->.\r\n".utf8))
+        XCTAssertFalse(document.dirty)
+    }
     func testYAMLAndInlineCodeDoNotAcceptNotes() {
         editor.isYAML=true;editor.source="title: hello";editor.selectedRange=NSRange(location:4,length:0);XCTAssertFalse(editor.canAddNote)
         editor.isYAML=false;editor.source="A `quiet` build";editor.selectedRange=NSRange(location:5,length:0);XCTAssertFalse(editor.canAddNote)

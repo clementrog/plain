@@ -260,16 +260,16 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
             let line=text.lineRange(for:NSRange(location:min(at,max(0,text.length-1)),length:0))
             let style=Style.of(storage.attribute(.plainStyle,at:at,effectiveRange:nil))
             if !layingOutCells,at == line.location { above=style.spaceBefore }
-            if step > 0 { height=step > 3 ? 30 : Theme.lineHeight }
-            if style.contains(.phoneTable),height != Shapes.ruleHeight { height=20 }
+            if step > 0 { height=Theme.scaled(style.level == 0 ? 30 : 26) }
+            if style.contains(.phoneTable),height != Shapes.ruleHeight { height=Theme.scaled(20) }
             if style.contains(.codeBlock) {
-                height=style.contains(.fence) && revealed?.location != line.location ? 4 : 20
+                height=style.contains(.fence) && revealed?.location != line.location ? Theme.scaled(4) : Theme.scaled(20)
             }
             let blank=text.substring(with:line).trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
             if blank,!layingOutCells,(storage.delegate as? TextContent)?.isYAML != true,!style.contains(.mono),!style.contains(.codeBlock),revealed?.location != line.location {
                 let next=NSMaxRange(line) < text.length ? Style.of(storage.attribute(.plainStyle,at:NSMaxRange(line),effectiveRange:nil)) : []
                 let previous=line.location > 0 ? Style.of(storage.attribute(.plainStyle,at:text.lineRange(for:NSRange(location:line.location-1,length:0)).location,effectiveRange:nil)) : []
-                height=next.contains(.large) ? 0 : previous.contains(.large) ? 8 : 16
+                height=Theme.scaled(next.contains(.large) ? 0 : previous.contains(.large) ? 8 : 16)
             }
         }
 #endif
@@ -801,6 +801,42 @@ package final class EditorLayoutManager: NSLayoutManager {
             }
         }
     }
+
+#if os(macOS)
+    /// A selection on a wrapped line of a table row's last cell starts where that line's text
+    /// does: the text system fills a wrapped line from its left edge, under the cells before it.
+    package override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
+                                                  forCharacterRange charRange: NSRange, color: NSColor) {
+        guard rectCount > 0, let storage = textStorage, let container = textContainers.first,
+              (storage.delegate as? TextContent)?.tables.isEmpty == false else {
+            return super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)
+        }
+        let text = storage.string as NSString
+        let origin = firstTextView?.textContainerOrigin ?? .zero
+        var rects = Array(UnsafeBufferPointer(start: rectArray, count: rectCount))
+        for index in rects.indices {
+            let rect = rects[index]
+            let point = NSPoint(x: rect.midX - origin.x, y: rect.midY - origin.y)
+            let glyph = glyphIndex(for: point, in: container, fractionOfDistanceThroughGlyph: nil)
+            guard glyph < numberOfGlyphs else { continue }
+            var line = NSRange(location: 0, length: 0)
+            let fragment = lineFragmentRect(forGlyphAt: glyph, effectiveRange: &line)
+            let character = characterIndexForGlyph(at: line.location)
+            // A wrapped line, not the first, of a row whose last cell wraps (its wrapped lines are indented).
+            guard fragment.minY <= point.y, point.y < fragment.maxY, character < storage.length,
+                  storage.attribute(.plainTableRow, at: character, effectiveRange: nil) != nil,
+                  (storage.attribute(.paragraphStyle, at: character, effectiveRange: nil) as? NSParagraphStyle)?.headIndent ?? 0 > 0,
+                  text.paragraphRange(for: NSRange(location: character, length: 0)).location < character else { continue }
+            let left = fragment.minX + location(forGlyphAt: line.location).x + origin.x
+            if rect.minX < left - 0.5 {
+                rects[index] = NSRect(x: left, y: rect.minY, width: max(rect.maxX - left, 0), height: rect.height)
+            }
+        }
+        rects.withUnsafeBufferPointer { buffer in
+            super.fillBackgroundRectArray(buffer.baseAddress!, count: rectCount, forCharacterRange: charRange, color: color)
+        }
+    }
+#endif
 
     package override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         // The rows of each grid that are being drawn, and where their lines go.
