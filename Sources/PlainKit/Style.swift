@@ -113,11 +113,12 @@ package struct Style: OptionSet, Hashable {
         // A line of a code block starts its text a little in from its band, which starts at the
         // left edge of the text. Not in a quote: its bar stays in line with the bars around it.
         let codeInset = contains(.codeBlock) && !contains(.quoteMark) ? Theme.codeInset : 0
-        if indent > 0 || space > 0 || codeInset > 0 || contains(.itemGap) || contains(.fence) || contains(.diagram) {
-            // A fence line never wraps, shown as typed or not: one line, cut at the right edge.
+        if indent > 0 || space > 0 || codeInset > 0 || contains(.itemGap) || contains(.fence) {
+            // A fence line never wraps, shown as typed or not: one line, cut at the right edge. The
+            // source of a drawing wraps like any text when its line is revealed (12 Dec 2026).
             attributes[.paragraphStyle] = Theme.paragraph(headIndent: CGFloat(indent) * Theme.advance + codeInset,
                                                           firstLineHeadIndent: codeInset, spaceBefore: spaceBefore,
-                                                          lineBreakMode: contains(.fence) || contains(.diagram) ? .byClipping : .byWordWrapping)
+                                                          lineBreakMode: contains(.fence) ? .byClipping : .byWordWrapping)
         }
         let hidden = contains(.marker)
         // Code, and what is marked mono, is in the mono font. A hidden marker is drawn neither

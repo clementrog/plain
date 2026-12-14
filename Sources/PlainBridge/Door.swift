@@ -21,7 +21,7 @@ struct PhoneDoor: Sendable {
 
     func authorize(method: String, path: String, headers: [String: String], bodySize: Int) throws {
         let endpoint=path.split(separator:"?",maxSplits:1).first.map(String.init) ?? path
-        guard ["/v1/recents","/v1/file","/v1/version","/v1/send"].contains(endpoint) else { throw DoorError(status:404,message:"Not found.") }
+        guard ["/v1/recents","/v1/file","/v1/version","/v1/send","/v1/asset"].contains(endpoint) else { throw DoorError(status:404,message:"Not found.") }
         let allowed=endpoint == "/v1/send" ? method == "POST" : method == "GET" || (method == "PUT" && endpoint == "/v1/file")
         guard allowed else { throw DoorError(status:405,message:"Method not allowed.") }
         let requestedHost = headers["host"]?.lowercased()

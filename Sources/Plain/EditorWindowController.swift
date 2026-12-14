@@ -36,9 +36,17 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         editor.onLinkClick = { [weak self] destination in
             LinkOpener.open(destination, from: (self?.document as? NSDocument)?.fileURL)
         }
-        // The Excalidraw drawings of the text, from the folder of this tab's file.
-        editor.onDiagram = { [weak self] destination in
-            self?.diagramFiles.data(destination, from: (self?.document as? NSDocument)?.fileURL)
+        // The pictures and drawings of the text, from the folder of this tab's file, and what opens each.
+        editor.onEmbed = { [weak self] destination in
+            self?.diagramFiles.file(destination, from: (self?.document as? NSDocument)?.fileURL) ?? .missing
+        }
+        // A picture, a movie or a drawing asked for in the text: its file goes beside this tab's. See AddMedia.swift.
+        editor.onAddMedia = { [weak self] request, place in
+            guard let document = self?.document as? Document else { return place.drop() }
+            document.addMedia(request, at: place)
+        }
+        editor.onEmbedOpenTitle = { [weak self] destination in
+            LinkOpener.openTitle(destination, from: (self?.document as? NSDocument)?.fileURL)
         }
         window.contentView = EditorContent(editor: editor)
         // The title is drawn by Plain, left of the title bar, on the line of the window's buttons: the

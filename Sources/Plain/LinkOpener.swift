@@ -11,6 +11,12 @@ enum LinkOpener {
     static var openExternally: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Whether an app on this Mac opens an Excalidraw file. Replaced in the checks.
     static var opensDiagrams: (URL) -> Bool = { NSWorkspace.shared.urlForApplication(toOpen: $0) != nil }
+    /// The name of the app that opens a file, "Preview", for the Open pill of a picture or drawing.
+    /// Replaced in the checks.
+    static var appName: (URL) -> String? = { url in
+        NSWorkspace.shared.urlForApplication(toOpen: url).map { FileManager.default.displayName(atPath: $0.path) }
+            .map { $0.hasSuffix(".app") ? String($0.dropLast(4)) : $0 }
+    }
     /// Shows a file in Finder. Replaced in the self-test.
     static var showInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     /// Opens a Markdown or YAML file in a tab, at a line if there is one. Replaced in the self-test only to observe it.
@@ -33,6 +39,17 @@ enum LinkOpener {
         case .file(let url): openExternally(url)
         case .runnable(let url): showInFinder(url)
         case .nothing: NSSound.beep()
+        }
+    }
+
+    /// What `open` does with the file of a picture or drawing, as its Open pill says it: "Open in
+    /// Preview", "Show in Finder". Nil when it would open nothing.
+    static func openTitle(_ destination: String, from document: URL?) -> String? {
+        switch target(of: destination, from: document) {
+        case .file(let url): return appName(url).map { "Open in \($0)" } ?? "Open"
+        case .runnable: return "Show in Finder"
+        case .web, .markdown: return "Open"
+        case .nothing: return nil
         }
     }
 

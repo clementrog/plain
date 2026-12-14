@@ -36,6 +36,13 @@ package final class EditorTextView: NSTextView {
     /// The ⌘K palette's Agent row, from the host, which owns sending to an agent. See Commands.swift.
     var agentCommand: (() -> AgentCommand?)?
     var hostCommands: (() -> [HostCommand])?
+    /// The host's handler for pictures, movies and drawings, and the places waiting on it. See Media.swift.
+    var addMedia: ((MediaRequest, MediaPlace) -> Void)?
+    var mediaPlaces: [MediaPlace] = []
+    /// The drag types the text view registers by itself, before the files Plain adds. See Media.swift.
+    package var ownDragTypes: [NSPasteboard.PasteboardType] = []
+    /// Where ⌘V reads. The checks give it a pasteboard of their own.
+    package var pasteBoard = NSPasteboard.general
     /// A user edit may have left the tables of contents out of date. See Contents.swift.
     var contentsPending = false
     /// True while Plain writes a table of contents, so the update is not treated as a user edit.
@@ -55,6 +62,56 @@ package final class EditorTextView: NSTextView {
         slash?.refresh()
         textChanged?()
         followContents()
+        if !applying { countPendingLists() }
+    }
+
+    // MARK: Numbered lists
+
+    /// His edit about to be made, when it adds or removes a line end or a number marker: once made,
+    /// the numbered lists at its ends count by one, see `ListEdit.counted`.
+    private var listPending: ListEdit.Pending?
+    /// True while a change that counted its lists itself is made: Return, Tab, ⇧Tab, ⌫ on an item,
+    /// and the count after his edit.
+    private var listsCounted = false
+
+    /// Every change of the text asks here first, typing included: for typing inside a line this
+    /// reads nothing but the typed text and the range it replaces.
+    package override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+        guard super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings) else { return false }
+        listPending = nil
+        // His own edits only: not an agent's, a merge or Put Back (no undo step of their own here),
+        // not undo or redo (they put bytes back), not a table of contents.
+        guard !listsCounted, isEditable, !hasMarkedText(), let content, !content.isYAML, !contentsRefreshing,
+              affectedRanges.count == 1, let replacement = replacementStrings?.first,
+              let undo = undoManager, undo.isUndoRegistrationEnabled, !undo.isUndoing, !undo.isRedoing,
+              changeMarks?.isPuttingBack != true else { return true }
+        listPending = ListEdit.pending(range: affectedRanges[0].rangeValue, replacement: replacement,
+                                       in: content.storage.string as NSString)
+        return true
+    }
+
+    /// True while a command's own change is made: its lists count once it has put the selection
+    /// where it says.
+    private var applying = false
+
+    private func countPendingLists() {
+        guard let pending = listPending else { return }
+        listPending = nil
+        countLists(pending)
+    }
+
+    /// The numbers of the lists his edit touched, made right after it in the same undo step: one
+    /// ⌘Z takes back both. The text is styled now only when a line at an end of it is a numbered item.
+    private func countLists(_ pending: ListEdit.Pending) {
+        guard let content, ListEdit.mayCount(pending, text: content.storage.string as NSString) else { return }
+        content.restyleNow()
+        guard content.isStyled, content.styles.count == content.storage.length,
+              let change = ListEdit.counted(pending, selection: selectedRange(), text: content.storage.string as NSString,
+                                            codeBlocks: content.codeBlocks, tables: content.tables, body: content.body)
+        else { return }
+        listsCounted = true
+        defer { listsCounted = false }
+        apply(change)
     }
 
     package override func insertText(_ string: Any, replacementRange: NSRange) {
@@ -75,6 +132,7 @@ package final class EditorTextView: NSTextView {
 
     package override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil, noteMarks.hasMargin { noteMarks.margin.closeEditor(relayout: false) }
+        if newWindow == nil { diagrams.stopPlayback() }
         super.viewWillMove(toWindow: newWindow)
     }
 
@@ -206,6 +264,8 @@ package final class EditorTextView: NSTextView {
             return
         }
         if let change = returnChange() {
+            listsCounted = true
+            defer { listsCounted = false }
             apply(change)
             return
         }
@@ -268,6 +328,8 @@ package final class EditorTextView: NSTextView {
         case .plain: return false
         case .still: return true
         case .change(let change):
+            listsCounted = true
+            defer { listsCounted = false }
             apply(change)
             return true
         }
@@ -334,6 +396,8 @@ package final class EditorTextView: NSTextView {
             return openLink != nil || (link.hasPrefix("#") && content?.isYAML != true)
         }
         if item.action == #selector(insertContents(_:)) { return isEditable && content?.isYAML != true }
+        if item.action == #selector(insertMedia(_:)) { return takesMedia }
+        if item.action == #selector(paste(_:)), let enabled = validatePaste() { return enabled }
         if item.action == #selector(toggleNotesMargin(_:)) {
             item.state = Notes.marginShown ? .on : .off
             return true
@@ -400,12 +464,15 @@ package final class EditorTextView: NSTextView {
             breakUndoCoalescing()
             guard shouldChangeText(in: range, replacementString: change.text) else { return }
             storage.replaceCharacters(in: range, with: change.text)
+            applying = true
             didChangeText()
+            applying = false
             breakUndoCoalescing()
             if storage.length <= TextContent.immediateLimit { content?.restyleNow() }
         }
         setSelectedRange(NSRange(location: change.caret, length: 0))
         scrollRangeToVisible(selectedRange())
+        countPendingLists()
     }
 
     /// The width a line of a table can take, from the left edge of the column to the right margin
@@ -456,6 +523,7 @@ package final class EditorTextView: NSTextView {
     func contentDidEdit(_ editedRange: NSRange) {
         mention?.edited(editedRange, newLength: textStorage?.length ?? 0)
         slash?.edited(editedRange, newLength: textStorage?.length ?? 0)
+        for place in mediaPlaces { place.edited(editedRange, newLength: textStorage?.length ?? 0) }
         Commands.closePalette(of: self, giveBack: changeMarks?.isPuttingBack != true)
         // The lists may follow a user edit. The first since the text came in checks them once.
         // After that, a heading change checks them again.
@@ -516,6 +584,8 @@ package final class EditorTextView: NSTextView {
 
     /// The ranges of the inline elements whose markers the revealed line shows. Nil: all of them.
     private var shownInlines: [NSRange]?
+    /// The same elements, as they were given.
+    private var revealedInlines: [TextContent.RevealedInline]?
     /// Where the selection was when the rest began, and what ends it.
     private var calmSelection: NSRange?
     private var calmWork: DispatchWorkItem?
@@ -536,7 +606,8 @@ package final class EditorTextView: NSTextView {
             return setReveal(reveal.line, inlines: nil)
         }
         let current: [NSRange]? = typesetting.revealed == reveal.line ? shownInlines : []
-        let kept = current.map { shown in wanted.filter { shown.contains($0.range) } } ?? wanted
+        // The source of a drawn image shows at once and whole: its rows change once, not again at rest.
+        let kept = current.map { shown in wanted.filter { shown.contains($0.range) || content?.isEmbed($0.range) == true } } ?? wanted
         guard kept.count < wanted.count else {
             stopCalm()
             return setReveal(reveal.line, inlines: wanted)
@@ -639,6 +710,7 @@ package final class EditorTextView: NSTextView {
         typesetting.inlineMarkers = markers
         typesetting.folded = folded
         shownInlines = inlines?.map(\.range)
+        revealedInlines = inlines
         guard let layoutManager, let storage = textStorage else { return }
         for range in old == line ? [line] : [old, line] {
             guard let range, range.location < storage.length else { continue }
@@ -666,6 +738,13 @@ package final class EditorTextView: NSTextView {
         // A row of a table is measured as drawn: what it shows changes where its pipes go.
         if old != line || oldMarkers != markers || oldFolded != folded { content?.revealChanged(from: old, to: line) }
         needsDisplay = true
+        // The source of a drawing may wrap onto rows below the window: scroll only enough to show the
+        // caret. Not under a pressed pointer.
+        if old != line, !mouseIsDown, holdsEmbed(line), let line {
+            let at = min(selectedRange().location, storage.length - 1)
+            let used = layoutManager.lineFragmentUsedRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: at), effectiveRange: nil)
+            scrollToVisible(used.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y))
+        }
         // What opens: the markers the same line did not show before, the `…` of a folded address too.
         // Not in a table: its columns are lined up for the markers' full room, at once.
         guard slide, let line, old == line, let markers, let oldMarkers, content?.isInTable(line.location) != true else { return }
@@ -774,7 +853,36 @@ package final class EditorTextView: NSTextView {
         scrollRangeToVisible(selectedRange())
     }
 
+    /// The drawing under the last single click, if any, and what was revealed then: see `mouseDown`.
+    private var firstPressDiagram: DiagramShape?
+    private var revealAtPress: (line: NSRange?, inlines: [TextContent.RevealedInline]?)?
+
+    /// The caret goes into the source of an embed, at the end of one part of it (its title, its
+    /// path) or at its end, and its line shows.
+    private func editSource(of shape: DiagramShape, at part: KeyPath<DiagramShape, NSRange?>) {
+        // Where it is now: in a large text, styling may not have caught up with the last key.
+        content?.restyleNow()
+        let now = content?.diagrams.first { $0.range.location == shape.range.location } ?? shape
+        let caret = now[keyPath: part].map { now.range.location + NSMaxRange($0) } ?? NSMaxRange(now.range)
+        isArmed = true
+        window?.makeFirstResponder(self)
+        setSelectedRange(NSRange(location: min(caret, textStorage?.length ?? 0), length: 0))
+        updateReveal()
+    }
+
+    private func holdsEmbed(_ line: NSRange?) -> Bool {
+        guard let line else { return false }
+        return content?.diagrams.contains { NSIntersectionRange($0.range, line).length > 0 } == true
+    }
+
     package override func mouseDown(with event: NSEvent) {
+        // The first click of a double click on a drawing reveals its source, which may wrap and move
+        // the drawing down: the second click opens the drawing the first one was on, if any.
+        let onDrawing = diagrams.shape(at: convert(event.locationInWindow, from: nil))
+        if event.clickCount == 1 {
+            firstPressDiagram = onDrawing
+            revealAtPress = (typesetting.revealed, revealedInlines)
+        }
         if conflictBoxes?.click(at: convert(event.locationInWindow, from: nil)) == true { return }
         if let pressed = copyButton(at: convert(event.locationInWindow, from: nil)).flatMap({ copyButtonRect(for: $0) }) {
             trackCopyButton(pressed)
@@ -784,8 +892,27 @@ package final class EditorTextView: NSTextView {
         // A review bar the click closed goes once the click is done, wherever it lands (a note, a
         // link, the text): the text then moves, but not under the pointer.
         defer { changeMarks?.clickDone() }
+        // The Open pill of a picture or the button of a block opens the file. A caption takes the
+        // caret to its title in the source, a block to the path, to be fixed.
+        if event.clickCount == 1, let hit = diagrams.hit(at: convert(event.locationInWindow, from: nil)) {
+            let plain = event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty
+            switch hit {
+            case .open(let shape):
+                diagrams.hover(at: nil)
+                if let openLink { openLink(shape.destination) } else { NSSound.beep() }
+                return
+            case .play(let shape):
+                // The movie plays where its poster is. The caret and what is revealed stay.
+                return diagrams.play(shape)
+            case .caption(let shape) where plain:
+                return editSource(of: shape, at: \.title)
+            case .block(let shape) where plain:
+                return editSource(of: shape, at: \.path)
+            default: break
+            }
+        }
         if event.modifierFlags.contains(.command) || event.clickCount == 2, let openLink,
-           let shape = diagrams.shape(at: convert(event.locationInWindow, from: nil)) {
+           let shape = event.clickCount == 2 ? firstPressDiagram : onDrawing {
             openLink(shape.destination)
             return
         }
@@ -806,10 +933,18 @@ package final class EditorTextView: NSTextView {
             }
         }
         isArmed = true
-        // A second click aims at the word as it was drawn at the first click, before its line
-        // was revealed and moved under the pointer.
-        if event.clickCount > 1 { setReveal(nil) }
         mouseIsDown = true
+        // A second click aims at the word as it was drawn at the first click, before its line
+        // was revealed and moved under the pointer. The wrapped source of a drawing that was
+        // revealed then is revealed again: hidden, its rows would go from under the pointer, and
+        // so would the text under its drawing. One the first click revealed stays: hidden, it is empty.
+        if event.clickCount > 1 {
+            if let before = revealAtPress, holdsEmbed(before.line) {
+                setReveal(before.line, inlines: before.inlines)
+            } else if !holdsEmbed(typesetting.revealed) {
+                setReveal(nil)
+            }
+        }
         super.mouseDown(with: event) // returns when the button is released
         mouseIsDown = false
         content?.selectionSettled(selectedRange())
@@ -954,16 +1089,20 @@ package final class EditorTextView: NSTextView {
         if let card {
             _ = changeMarks?.hover(at: nil)
             _ = noteMarks.hover(at: nil)
+            diagrams.hover(at: nil)
             card.set()
         } else if block != nil || conflictBoxes?.contains(convert(event.locationInWindow, from: nil)) == true {
             _ = noteMarks.hover(at: nil)
+            diagrams.hover(at: nil)
             NSCursor.arrow.set()
         } else if changeMarks?.hover(at: convert(event.locationInWindow, from: nil)) == true {
             _ = noteMarks.hover(at: nil)
+            diagrams.hover(at: nil)
             NSCursor.pointingHand.set()
         } else if noteMarks.hover(at: convert(event.locationInWindow, from: nil)) {
+            diagrams.hover(at: nil)
             NSCursor.arrow.set()
-        } else if diagrams.shape(at: convert(event.locationInWindow, from: nil)) != nil {
+        } else if diagrams.hover(at: convert(event.locationInWindow, from: nil)) {
             NSCursor.arrow.set()
         } else {
             if wasOnButton || wasOnMark { NSCursor.iBeam.set() }
@@ -1005,6 +1144,7 @@ package final class EditorTextView: NSTextView {
         }
         _ = changeMarks?.hover(at: nil)
         _ = noteMarks.hover(at: nil)
+        diagrams.hover(at: nil)
         super.mouseExited(with: event)
     }
 
@@ -1069,7 +1209,8 @@ extension EditorTextView {
         return FormatEdit.lineUp(selection: selectedRange(), text: context.text, tables: context.tables)
     }
 
-    /// ⌘Return: the link at the caret opens, as a ⌘-click on it does.
+    /// ⌘Return: the link at the caret opens, as a ⌘-click on it does. Anywhere on the line of a
+    /// picture or drawing, its file opens, as its Open pill does.
     @objc func openLinkAtCaret(_ sender: Any?) {
         guard let destination = linkAtCaret() else { return NSSound.beep() }
         if openInPageLink(destination) { return }
@@ -1080,6 +1221,7 @@ extension EditorTextView {
     private func linkAtCaret() -> String? {
         guard let content else { return nil }
         let caret = selectedRange().location
+        if let embed = content.embed(onLineAt: caret) { return embed.destination }
         return content.link(at: caret) ?? (caret > 0 ? content.link(at: caret - 1) : nil)
     }
 
@@ -1091,11 +1233,14 @@ extension EditorTextView {
         breakUndoCoalescing()
         guard shouldChangeText(in: change.range, replacementString: change.text) else { return }
         storage.replaceCharacters(in: change.range, with: change.text)
+        applying = true
         didChangeText()
+        applying = false
         breakUndoCoalescing()
         if storage.length <= TextContent.immediateLimit { content?.restyleNow() }
         setSelectedRange(change.selection)
         scrollRangeToVisible(selectedRange())
+        countPendingLists()
     }
 }
 
@@ -1317,7 +1462,30 @@ public final class PlainEditorView: NSScrollView {
         }
     }
 
-    /// The image or drawing files changed: `onDiagram` is asked again for each of them.
+    /// The same as `onDiagram`, with the reason when there are no bytes: missing, no access,
+    /// unreadable, or too large to read. PlainKit says it in the file's place. When both are set,
+    /// this one is asked. A movie (`.mov`, `.mp4`, `.m4v`) is given as its file, `.movie(url)`, not
+    /// as bytes: PlainKit makes its poster and plays it from there.
+    public var onEmbed: ((String) -> EmbedFile)? {
+        get { textView.diagrams.lookup }
+        set {
+            textView.diagrams.lookup = newValue
+            diagramsChanged()
+        }
+    }
+
+    /// What opening the file of a picture or drawing is called, for its Open pill and button:
+    /// "Open in Preview", "Show in Finder". Nil when nothing opens it. Without this, "Open" when
+    /// `onLinkClick` is set. The click itself goes to `onLinkClick`.
+    public var onEmbedOpenTitle: ((String) -> String?)? {
+        get { textView.diagrams.openTitle }
+        set {
+            textView.diagrams.openTitle = newValue
+            diagramsChanged()
+        }
+    }
+
+    /// The image or drawing files changed: `onEmbed` or `onDiagram` is asked again for each of them.
     public func diagramsChanged() { textView.diagrams.reload() }
 
     /// Where the caret is drawn, in the text view's coordinates.

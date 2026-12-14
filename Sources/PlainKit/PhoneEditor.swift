@@ -34,6 +34,60 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
     private var conflictViews:[(conflict:Conflict,view:UIStackView,height:CGFloat)]=[]
     private var conflictWidth:CGFloat=0
     private var decideConflict:((Int,Bool)->Void)?
+    /// The pictures, drawings and movies of the text: the Mac's own embeds. See Diagrams.swift and PhoneEmbeds.swift.
+    package lazy var diagrams=Diagrams(view:self)
+    var embedViews:[PhoneEmbedView]=[]
+    /// What the host found of the file an embed names, by its destination as written. Asked while
+    /// the text is laid out: it answers at once, `.pending` for a file it has to fetch, and says
+    /// `embedsChanged` when that file came.
+    public var onEmbed:((String)->EmbedFile)? {
+        get { diagrams.lookup }
+        set { diagrams.lookup=newValue;embedsChanged() }
+    }
+    /// The action a block offers was tapped: see `EmbedFile.unavailable`.
+    public var onEmbedAction:((String)->Void)?
+    /// These files changed, or came: `onEmbed` is asked again for each. All of them with nil.
+    public func embedsChanged(_ destinations:[String]?=nil) {
+        if let destinations { diagrams.reload(Set(destinations)) } else { diagrams.reload() }
+    }
+    var embedText:TextContent? { content }
+    var embedLayout:NSLayoutManager? { editorLayout }
+    var embedContainer:NSTextContainer? { textContainer }
+    var embedStorage:NSTextStorage? { textStorage }
+    var embedOrigin:CGPoint { CGPoint(x:textContainerInset.left,y:textContainerInset.top) }
+    /// The room some lines take changed: tables and the views over the text follow.
+    package func embedsMoved() { editorLayout.phoneTables.invalidate();setNeedsLayout();setNeedsDisplay() }
+    /// Runs a change of the room some lines take. The text at the top of the screen stays where it is.
+    /// The text view moves with such a change by itself in some cases and not in others: where the
+    /// top line ends up on the screen is measured, and only what is left is corrected.
+    package func keepingTop(_ change:()->Void) {
+        guard window != nil,textStorage.length > 0,bounds.height > 0 else { change();embedsMoved();return }
+        updateTableSize()
+        let top=contentOffset.y+adjustedContentInset.top-textContainerInset.top
+        let glyph=editorLayout.glyphIndex(for:CGPoint(x:0,y:max(0,top)),in:textContainer)
+        let character=editorLayout.characterIndexForGlyph(at:glyph)
+        let before=editorLayout.lineFragmentRect(forGlyphAt:glyph,effectiveRange:nil).minY-contentOffset.y
+        change()
+        embedsMoved()
+        updateTableSize()
+        layoutIfNeeded()
+        guard character < textStorage.length else { return }
+        let after=editorLayout.lineFragmentRect(forGlyphAt:editorLayout.glyphIndexForCharacter(at:character),effectiveRange:nil).minY-contentOffset.y
+        if abs(after-before) > 0.5 { setContentOffset(CGPoint(x:contentOffset.x,y:contentOffset.y+after-before),animated:false) }
+    }
+    /// The address of a link at a character. Not inside an embed's own source: a tap there edits it.
+    private func link(at character:Int) -> String? {
+        content.diagrams.contains { NSLocationInRange(character,$0.range) } ? nil : content.link(at:character)
+    }
+    public override func touchesShouldCancel(in view:UIView) -> Bool {
+        // A swipe that starts on a picture scrolls the note.
+        view is PhoneEmbedView || super.touchesShouldCancel(in:view)
+    }
+    public override func gestureRecognizerShouldBegin(_ gesture:UIGestureRecognizer) -> Bool {
+        // A touch on a picture is the picture's: it places no caret and selects no text.
+        if gesture.view === self,gesture !== panGestureRecognizer,embedViews.contains(where:{ $0.holds(gesture.location(in:$0)) }) { return false }
+        return super.gestureRecognizerShouldBegin(gesture)
+    }
 
     #if DEBUG
     // Headless journeys read scroll/selection without changing touch handling.
@@ -185,6 +239,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
         if resized,isFirstResponder { revealTableCaret() }
         layoutCodeButtons()
         layoutConflictViews()
+        layoutEmbedViews()
     }
     public func textViewDidChange(_ textView: UITextView) { armed=true;if markedTextRange == nil { content.restyleNow();updateReveal(immediate:true) };revealTableCaret();if !applyingEdits { onTextChange?() } }
     public func textViewDidChangeSelection(_ textView: UITextView) { if isFirstResponder { armed=true };updateSelectionBar();updateReveal();revealTableCaret();onSelection?(selectedRange.location,topSourcePosition) }
@@ -230,7 +285,9 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
         typesetting.revealed=line
         let wanted=line.flatMap { content.revealedInlines(on:$0,for:selectedRange) }
         var inlines=wanted
-        if !immediate,let wanted {
+        // The source of an embed shows whole and at once: its rows change once.
+        let embed=line.map { line in content.diagrams.contains { NSIntersectionRange($0.range,line).length > 0 } } ?? false
+        if !immediate,!embed,let wanted {
             let kept=old == line ? wanted.filter { shownInlines.contains($0.range) } : []
             if kept.count < wanted.count {
                 inlines=kept
@@ -251,6 +308,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
         }
         if old != line { content.revealChanged(from:old,to:line) }
         editorLayout.phoneTables.invalidate()
+        setNeedsLayout()
         setNeedsDisplay()
     }
     private func observeSelectionGestures() {
@@ -283,7 +341,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
         guard glyph < editorLayout.numberOfGlyphs else { return }
         let character=editorLayout.characterIndexForGlyph(at:glyph)
         let hit=editorLayout.boundingRect(forGlyphRange:NSRange(location:glyph,length:1),in:textContainer).insetBy(dx:-3,dy:-3)
-        if hit.contains(point),let destination=content.link(at:character) {
+        if hit.contains(point),let destination=link(at:character) {
             onLink?(destination)
             DispatchQueue.main.async { [weak self] in self?.resignFirstResponder() }
             return
@@ -303,7 +361,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
         // Native text hit-testing follows null/control glyphs correctly after a hidden note.
         if let position=closestPosition(to:p),caretRect(for:position).insetBy(dx:-10,dy:-3).contains(p) {
             let character=offset(from:beginningOfDocument,to:position)
-            if let destination=content.link(at:character) ?? (character > 0 ? content.link(at:character-1) : nil) {
+            if let destination=link(at:character) ?? (character > 0 ? link(at:character-1) : nil) {
                 pendingLink=(destination,content.generation);return true
             }
         }
@@ -313,7 +371,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
         let hit=editorLayout.boundingRect(forGlyphRange:NSRange(location:glyph,length:1),in:textContainer).insetBy(dx:-3,dy:-3)
         guard hit.contains(point) else { return false }
         let character=editorLayout.characterIndexForGlyph(at:glyph)
-        if let destination=content.link(at:character) {
+        if let destination=link(at:character) {
             pendingLink=(destination,content.generation);return true
         }
         return Style.of(textStorage.attribute(.plainStyle,at:character,effectiveRange:nil)).contains(.box)
@@ -438,7 +496,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
         }
     }
     private var scrollingTable = false
-    private func updateTableSize() {
+    func updateTableSize() {
         editorLayout.phoneTables.arrange()
         let bottom=editorLayout.phoneTables.documentBottom
         if bottom > 0 {

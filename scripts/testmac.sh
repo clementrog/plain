@@ -63,7 +63,7 @@ tart clone "$IMAGE" "$vm" || { echo "TESTMAC: could not copy the image"; exit 4;
 # Set up the VM's display. The film selects its HiDPI mode from inside Plain.
 tart set "$vm" --display 1920x1080 > /dev/null
 if [ "${1:-}" = "--film" ]; then
-    tart set "$vm" --cpu 8 --memory 16384 > /dev/null \
+    tart set "$vm" --cpu 12 --memory 24576 > /dev/null \
         || { echo "TESTMAC: could not set the film VM's CPU and memory"; exit 4; }
 fi
 tart run --no-graphics --no-clipboard "$vm" > "$tmp/run.log" 2>&1 &

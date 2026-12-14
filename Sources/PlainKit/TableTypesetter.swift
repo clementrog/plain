@@ -248,6 +248,9 @@ final class PhoneTableLayout {
                     let height=row.rule ? Shapes.ruleHeight : rect.height
                     let box=CGRect(x:cellX,y:y+padding+rect.minY,width:cell.width,height:height)
                     let ink=CGRect(x:cellX+used.minX,y:y+padding+used.minY,width:used.width,height:height)
+                    // Placing a glyph clears its "not shown" flag, which UIKit's own layout gives a
+                    // hidden marker and a line ending. Without it UIKit draws them, as striped boxes.
+                    let hidden=(master.location..<NSMaxRange(master)).filter { layout.notShownAttribute(forGlyphAt:$0) }
                     layout.setTextContainer(container,forGlyphRange:master)
                     layout.setLineFragmentRect(box,forGlyphRange:master,usedRect:ink)
                     for local in glyphs.location..<NSMaxRange(glyphs) {
@@ -255,6 +258,7 @@ final class PhoneTableLayout {
                         let target=layout.glyphIndexForCharacter(at:character)
                         layout.setLocation(cellLayout.location(forGlyphAt:local),forStartOfGlyphRange:NSRange(location:target,length:1))
                     }
+                    for glyph in hidden { layout.setNotShownAttribute(true,forGlyphAt:glyph) }
                     if cell.content && !row.rule {
                         var stops: [(offset: Int, x: CGFloat)] = []
                         var at=chars.location

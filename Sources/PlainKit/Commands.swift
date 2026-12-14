@@ -14,6 +14,8 @@ package enum Commands {
         case divider
         /// A table of contents, at these levels, or at those the headings call for.
         case contents([Int]?)
+        /// A picture, a movie or a drawing, from the host's file chooser. See Media.swift.
+        case media(MediaKind)
     }
 
     package struct Block {
@@ -70,6 +72,9 @@ package enum Commands {
             block("Quote", "\u{201C}", .quote),
             block("Code Block", "{ }", .codeBlock),
             Block(title: "Table", marker: "\u{229E}", aliases: ["|", "grid"], action: .table),
+            Block(title: "Picture", marker: "\u{25A3}", aliases: ["image", "img", "photo", "screenshot"], action: .media(.picture)),
+            Block(title: "Movie", marker: "\u{25B7}", aliases: ["video", "clip"], action: .media(.movie)),
+            Block(title: "Drawing", marker: "\u{270E}", aliases: ["excalidraw", "diagram"], action: .media(.drawing)),
             Block(title: "Divider", marker: "\u{2014}", aliases: ["hr", "---", "***", "rule", "line", "separator"], action: .divider),
             contentsBlock,
         ]
@@ -175,8 +180,8 @@ package enum Commands {
                   let range = made.range else { return nil }
             return compose(text, removing: removed, then: FormatEdit.Change(range: range, text: made.text,
                                                                              selection: NSRange(location: made.caret, length: 0)))
-        case .contents:
-            return nil // made by the view, which knows the headings: see `insertContents`
+        case .contents, .media:
+            return nil // made by the view, which knows the headings or asks the host: see `insertContents`, `insertMedia`
         case let .format(command):
             let without = text.replacingCharacters(in: typed, with: "") as NSString
             let isTask = marker.contains("["), isNumber = marker.first?.isNumber == true
@@ -236,7 +241,7 @@ package enum Commands {
     }()
 
     /// The words that find a menu item besides its title.
-    @MainActor static func aliases(of item: NSMenuItem) -> [String] {
+    @MainActor package static func aliases(of item: NSMenuItem) -> [String] {
         switch item.action {
         case #selector(EditorTextView.format(_:)): return FormatEdit.Command(rawValue: item.tag).map(aliases) ?? []
         case #selector(EditorTextView.insertTable(_:)): return ["|", "grid"]
@@ -244,6 +249,8 @@ package enum Commands {
         case #selector(EditorTextView.editTable(_:)): return ["table"]
         case #selector(EditorTextView.openLinkAtCaret(_:)): return ["url"]
         case #selector(EditorTextView.insertContents(_:)): return contentsBlock.aliases
+        case #selector(EditorTextView.insertMedia(_:)):
+            return ["image", "img", "photo", "screenshot", "video", "clip", "excalidraw", "diagram", "media"]
         case #selector(EditorTextView.showHeadings(_:)): return ["heading", "jump", "section", "goto"]
         case #selector(PlainEditorView.nextChange(_:)), #selector(PlainEditorView.previousChange(_:)): return ["diff", "edit"]
         case #selector(EditorTextView.toggleContents(_:)): return ["toc", "outline", "card", "hide"]
@@ -352,7 +359,8 @@ package enum Commands {
 
     @MainActor static func section(of item: NSMenuItem) -> Section {
         if item.action == #selector(EditorTextView.openLinkAtCaret(_:)) { return .text }
-        if item.action == #selector(EditorTextView.insertContents(_:)) { return .blocks }
+        if item.action == #selector(EditorTextView.insertContents(_:))
+            || item.action == #selector(EditorTextView.insertMedia(_:)) { return .blocks }
         if item.action == #selector(EditorTextView.toggleContents(_:))
             || item.action == #selector(EditorTextView.toggleNotesMargin(_:)) { return .view }
         if navigateItems.contains(where: { $0.action == item.action }) { return .navigate }
@@ -1296,7 +1304,8 @@ package enum Commands {
         var pick: ((Int) -> Void)?
         private static let width: CGFloat = 280
         private static let padding: CGFloat = 6
-        private static let rowHeight: CGFloat = 32
+        /// 15 rows in the height 12 took at 32: the list has no scroller to reach the others.
+        private static let rowHeight: CGFloat = 26
 
         override init() {
             panel = Mention.Panel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 40),
@@ -1508,7 +1517,12 @@ package final class Slash {
             block.hint = Contents.label(levels)
             rows = [block]
         } else {
-            rows = Commands.blocks.filter { Commands.matches(query, title: $0.title, aliases: $0.aliases) }.map { block in
+            // Pictures, movies and drawings only when the host places their files.
+            let media = view.addMedia != nil
+            rows = Commands.blocks.filter {
+                if case .media = $0.action, !media { return false }
+                return Commands.matches(query, title: $0.title, aliases: $0.aliases)
+            }.map { block in
                 guard case .contents = block.action else { return block }
                 var shown = block
                 shown.hint = Contents.label(Contents.defaultLevels(view.content?.styledHeadings() ?? []))
@@ -1606,6 +1620,10 @@ extension EditorTextView {
     func insertBlock(_ action: Commands.Action, replacing typed: NSRange) {
         guard isEditable, !hasMarkedText() else { return }
         if case .contents(let levels) = action { return insertContents(levels: levels, replacing: typed) }
+        if case .media(let kind) = action {
+            guard takesMedia, mediaFits(replacing: typed) else { return NSSound.beep() }
+            return requestMedia(.choose(kind), replacing: typed)
+        }
         let text = string as NSString
         if action == .table {
             if let change = slashTableChange() { return apply(change) }

@@ -119,7 +119,9 @@ enum Checks {
             return nil
         }
         let editor = PlainEditorView(content: document.content, frame: NSRect(x: 0, y: 0, width: width, height: 400))
-        editor.onDiagram = { LinkOpener.file($0, from: URL(fileURLWithPath: path)).flatMap { DiagramFiles.read($0.path) } }
+        editor.onLinkClick = { _ in }
+        editor.onEmbed = { LinkOpener.file($0, from: URL(fileURLWithPath: path)).map { DiagramFiles.file(at: $0.path) } ?? .missing }
+        editor.onEmbedOpenTitle = { LinkOpener.openTitle($0, from: URL(fileURLWithPath: path)) }
         return (document, editor)
     }
 
@@ -142,11 +144,11 @@ enum Checks {
     }
 
     /// Plain --render in.md out.png [--caret N] [--dark] [--sans] [--width W] [--max-height H] [--top-line N]
-    ///     [--baseline old.md [--hover N]] [--note N]
+    ///     [--baseline old.md [--hover N]] [--note N] [--embed N]
     static func render(_ arguments: [String]) -> Int32 {
         guard arguments.count >= 2 else {
             print("usage: Plain --render in.md out.png [--caret N] [--dark] [--sans] [--width W] [--max-height H] [--top-line N] "
-                  + "[--baseline old.md [--hover N]] [--note N]")
+                  + "[--baseline old.md [--hover N]] [--note N] [--embed N]")
             return 2
         }
         if arguments.contains("--sans") { Theme.use(.sans) }
@@ -161,6 +163,10 @@ enum Checks {
         textView.appearance = appearance
         let caret = option("--caret", in: arguments).flatMap { Int($0) }
         if let caret { textView.arm(caret: caret) }
+        editor.layoutManager.ensureLayout(for: editor.container)
+        // The poster of a movie is made off the main queue: the picture waits for it.
+        let patience = Date().addingTimeInterval(5)
+        while textView.diagrams.isLoading, Date() < patience { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         editor.layoutManager.ensureLayout(for: editor.container)
         let used = editor.layoutManager.usedRect(for: editor.container)
         let fullHeight = ceil(used.height) + Theme.textInset.height * 2
@@ -185,6 +191,15 @@ enum Checks {
         if let hover = option("--hover", in: arguments).flatMap({ Int($0) }), !editor.changeMarks.showLabel(removal: hover) {
             print("no red mark \(hover) in the first \(Int(editor.frame.height)) pt")
             return 1
+        }
+        // --embed N shows the Open pill of the Nth picture or drawing from the top, as the pointer over it does.
+        if let embed = option("--embed", in: arguments).flatMap({ Int($0) }) {
+            let places = textView.diagrams.rects(in: NSRect(x: 0, y: 0, width: width, height: fullHeight))
+            guard embed >= 1, embed <= places.count, textView.diagrams.hover(at: NSPoint(x: places[embed - 1].rect.midX, y: places[embed - 1].rect.midY)),
+                  textView.diagrams.hovered != nil else {
+                print("no picture or drawing \(embed) to point at in the first \(Int(editor.frame.height)) pt")
+                return 1
+            }
         }
         // --note N shows the text of the Nth note mark from the top, as the pointer over it does.
         if let note = option("--note", in: arguments).flatMap({ Int($0) }), !textView.noteMarks.showCard(note: note) {

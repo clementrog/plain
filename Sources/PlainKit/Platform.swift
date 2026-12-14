@@ -23,6 +23,7 @@ extension UIColor {
     var alphaComponent: CGFloat { cgColor.alpha }
     static var textColor: UIColor { .label }
     static var textBackgroundColor: UIColor { UIColor { $0.userInterfaceStyle == .dark ? UIColor(red:21/255,green:29/255,blue:45/255,alpha:1) : .white } }
+    static var labelColor: UIColor { .label }
     static var secondaryLabelColor: UIColor { .secondaryLabel }
     static var tertiaryLabelColor: UIColor { .tertiaryLabel }
     static var quaternaryLabelColor: UIColor { .quaternaryLabel }
@@ -37,6 +38,7 @@ extension UIBezierPath {
 enum PlainComposite { case sourceOver }
 extension CGRect {
     func fill(using: PlainComposite) { UIGraphicsGetCurrentContext()?.fill(self) }
+    func fill() { UIGraphicsGetCurrentContext()?.fill(self) }
     func clip() { UIGraphicsGetCurrentContext()?.clip(to:self) }
 }
 struct NSGraphicsContext {

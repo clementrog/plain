@@ -350,4 +350,214 @@ final class PlainBridgeTests: XCTestCase {
             }
         }
     }
+
+    // MARK: Assets beside a note
+
+    func assetRoute(_ note:URL,_ path:String) -> String {
+        var c=URLComponents();c.path="/v1/asset";c.queryItems=[URLQueryItem(name:"doc",value:note.path),URLQueryItem(name:"path",value:path)];return c.string!
+    }
+    func asset(_ note:URL,_ path:String,range:String?="bytes=0-",headers:String="") throws -> BridgeResponse {
+        try files.assetQueue.sync { try files.handle(head(path:assetRoute(note,path),headers:(range.map { "\r\nRange: \($0)" } ?? "")+headers),body:Data()) }
+    }
+    func testAssetRouteIsGetOnlyBehindTheSameDoor() throws {
+        let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:"test-token")
+        let good=try head(path:"/v1/asset?doc=x&path=y")
+        XCTAssertNoThrow(try door.authorize(method:"GET",path:good.path,headers:good.headers,bodySize:0))
+        for key in ["host","tailscale-user-login","authorization"] {
+            var headers=good.headers;headers[key]=nil
+            XCTAssertThrowsError(try door.authorize(method:"GET",path:good.path,headers:headers,bodySize:0))
+            headers[key]="wrong"
+            XCTAssertThrowsError(try door.authorize(method:"GET",path:good.path,headers:headers,bodySize:0))
+        }
+        for method in ["PUT","POST","DELETE"] { XCTAssertThrowsError(try door.authorize(method:method,path:good.path,headers:good.headers,bodySize:0)) { XCTAssertEqual(($0 as? DoorError)?.status,405) } }
+    }
+    func testAssetIsServedBesideAndUnderItsNoteOnly() throws {
+        let note=try file("notes/plan.md"),png=Data([0x89,0x50,0x4E,0x47,1,2,3])
+        _=try file("notes/shot.png",png);_=try file("notes/img/Deep Shot.PNG",png);_=try file("notes/draw.excalidraw",Data("{}".utf8))
+        for path in ["shot.png","./shot.png","img/Deep Shot.PNG","./img/./Deep Shot.PNG","draw.excalidraw"] {
+            let response=try asset(note,path)
+            XCTAssertEqual(response.status,206,path)
+            XCTAssertEqual(response.bytes,path.hasSuffix("draw") ? Data("{}".utf8) : png,path)
+            XCTAssertNil(response.headers["X-Plain-Asset"])
+        }
+        XCTAssertEqual(try asset(note,"shot.png").headers["Content-Range"],"bytes 0-6/7")
+        // Not there: 404, marked as the file's own. A folder is refused as any name that is not an embed's: nothing of it is said.
+        for (path,status,mark) in [("absent.png",404,"missing"),("nothere/shot.png",404,"missing"),("img",403,"refused"),("img/",403,"refused")] {
+            let response=try asset(note,path)
+            XCTAssertEqual(response.status,status,path);XCTAssertEqual(response.headers["X-Plain-Asset"],mark,path)
+            XCTAssertFalse(String(decoding:response.bytes,as:UTF8.self).contains("Deep"),path)
+        }
+        _=try file("notes/img.png/inner.png",png)
+        XCTAssertEqual(try asset(note,"img.png").status,404,"A folder with a picture's name is not listed")
+        // A bridge without this route answers 404 too, from its door: with no mark.
+        XCTAssertThrowsError(try PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:"test-token").authorize(method:"GET",path:"/v1/nothing",headers:try head(path:"/v1/nothing").headers,bodySize:0)) { XCTAssertEqual(($0 as? DoorError)?.status,404) }
+        // No way up or out, no hidden name, no other kind of file.
+        _=try file("secret.png",png);_=try file("notes/.hidden.png",png);_=try file("notes/.git/shot.png",png)
+        _=try file("notes/other.md");_=try file("notes/keys.txt");_=try file("notes/.env");_=try file("notes/plain")
+        for path in ["../secret.png","img/../../secret.png",folder.path+"/notes/shot.png","~/shot.png","/etc/hosts",".hidden.png",".git/shot.png","other.md","keys.txt",".env","plain","","shot.png\0.md","..","."] {
+            let response=try asset(note,path)
+            XCTAssertEqual(response.status,403,"\(path)")
+            XCTAssertEqual(response.headers["X-Plain-Asset"],"refused",path)
+        }
+        XCTAssertEqual(try asset(note,String(repeating:"a",count:1025)+".png").status,403)
+    }
+    func testAssetFollowsNoSymlink() throws {
+        let note=try file("notes/plan.md"),png=Data([1,2,3])
+        _=try file("notes/real.png",png);_=try file("notes/sub/inner.png",png);_=try file("elsewhere/out.png",png);_=try file("notes/private.md")
+        func link(_ from:String,_ to:String) throws { try FileManager.default.createSymbolicLink(at:folder.appending(path:from),withDestinationURL:folder.appending(path:to)) }
+        try link("notes/alias.png","notes/real.png")
+        try link("notes/out.png","elsewhere/out.png")
+        try link("notes/away","elsewhere")
+        try link("notes/sublink","notes/sub")
+        try link("notes/md.png","notes/private.md")
+        for path in ["alias.png","out.png","away/out.png","sublink/inner.png","md.png"] {
+            let response=try asset(note,path)
+            XCTAssertEqual(response.status,403,path);XCTAssertEqual(response.headers["X-Plain-Asset"],"refused",path)
+            XCTAssertTrue(response.bytes.count < 100,path)
+        }
+        XCTAssertEqual(try asset(note,"sub/inner.png").bytes,png)
+        // The note itself may be reached through a link, as on every route: its real folder counts.
+        try link("alias.md","notes/plan.md")
+        XCTAssertEqual(try asset(folder.appending(path:"alias.md"),"real.png").bytes,png)
+        XCTAssertEqual(try asset(folder.appending(path:"alias.md"),"elsewhere/out.png").status,404)
+    }
+    func testAssetNeedsANoteThePhoneCanOpen() throws {
+        let png=Data([1,2,3])
+        _=try file("shot.png",png)
+        let outside=FileManager.default.temporaryDirectory.appending(path:"plain-outside-"+UUID().uuidString)
+        try FileManager.default.createDirectory(at:outside,withIntermediateDirectories:true);defer { try? FileManager.default.removeItem(at:outside) }
+        try Data("out".utf8).write(to:outside.appending(path:"note.md"));try png.write(to:outside.appending(path:"shot.png"))
+        let cases:[(URL,Int)]=[(outside.appending(path:"note.md"),403),(folder.appending(path:"gone.md"),403),(try file("data.txt"),403),
+                               (try file("shot.png",png),403),(try file("binary.md",Data([0xFF])),415),(try file("large.md",Data(repeating:65,count:5_000_001)),413)]
+        for (note,status) in cases {
+            let response=try asset(note,"shot.png")
+            XCTAssertEqual(response.status,status,note.lastPathComponent)
+            XCTAssertEqual(response.headers["X-Plain-Asset"],"note","A note that is gone is not a pairing failure: \(note.lastPathComponent)")
+        }
+        // Renamed while open: the old path says the note is gone, the new one serves.
+        let note=try file("plan.md")
+        XCTAssertEqual(try asset(note,"shot.png").status,206)
+        try FileManager.default.moveItem(at:note,to:folder.appending(path:"renamed.md"))
+        let gone=try asset(note,"shot.png")
+        XCTAssertEqual(gone.status,403);XCTAssertEqual(gone.headers["X-Plain-Asset"],"note")
+        XCTAssertEqual(try asset(folder.appending(path:"renamed.md"),"shot.png").status,206)
+        XCTAssertThrowsError(try files.assetQueue.sync { try files.handle(head(path:"/v1/asset?doc=\(note.path)"),body:Data()) })
+        XCTAssertThrowsError(try files.assetQueue.sync { try files.handle(head(path:"/v1/asset?path=shot.png"),body:Data()) })
+    }
+    func testAssetSizeRangesAndVersion() throws {
+        let note=try file("plan.md")
+        // A picture over the preview limit is refused from its size, unread. A movie has no such limit.
+        func sparse(_ name:String,_ size:Int) throws -> URL {
+            let url=folder.appending(path:name)
+            FileManager.default.createFile(atPath:url.path,contents:Data("head".utf8))
+            let handle=try FileHandle(forWritingTo:url);try handle.truncate(atOffset:UInt64(size-4));try handle.seekToEnd();try handle.write(contentsOf:Data("tail".utf8));try handle.close()
+            return url
+        }
+        _=try sparse("big.png",BridgeFiles.maxPreview+1)
+        let big=try asset(note,"big.png")
+        XCTAssertEqual(big.status,413);XCTAssertEqual(big.headers["X-Plain-Asset-Size"],"20000001");XCTAssertTrue(big.bytes.count < 100)
+        _=try sparse("edge.png",BridgeFiles.maxPreview)
+        XCTAssertEqual(try asset(note,"edge.png").status,206)
+        let total=30_000_000,piece=BridgeFiles.maxPiece
+        _=try sparse("clip.mov",total)
+        // No answer holds more than one piece, whatever is asked.
+        let first=try asset(note,"clip.mov")
+        XCTAssertEqual(first.status,206);XCTAssertEqual(first.bytes.count,piece)
+        XCTAssertEqual(first.headers["Content-Range"],"bytes 0-\(piece-1)/\(total)");XCTAssertEqual(first.bytes.prefix(4),Data("head".utf8))
+        let wide=try asset(note,"clip.mov",range:"bytes=100-29999999")
+        XCTAssertEqual(wide.bytes.count,piece);XCTAssertEqual(wide.headers["Content-Range"],"bytes 100-\(piece+99)/\(total)")
+        let small=try asset(note,"clip.mov",range:"bytes=0-0")
+        XCTAssertEqual(small.bytes,Data("h".utf8));XCTAssertEqual(small.headers["Content-Range"],"bytes 0-0/\(total)")
+        let end=try asset(note,"clip.mov",range:"bytes=29999996-")
+        XCTAssertEqual(end.bytes,Data("tail".utf8));XCTAssertEqual(end.headers["Content-Range"],"bytes 29999996-29999999/\(total)")
+        let past=try asset(note,"clip.mov",range:"bytes=29999998-40000000")
+        XCTAssertEqual(past.bytes,Data("il".utf8));XCTAssertEqual(past.headers["Content-Range"],"bytes 29999998-29999999/\(total)")
+        // Walked piece by piece, the whole file comes, each piece where it was asked.
+        var offset=0,pieces=0
+        while offset < total {
+            let part=try asset(note,"clip.mov",range:"bytes=\(offset)-")
+            XCTAssertEqual(part.headers["Content-Range"],"bytes \(offset)-\(offset+part.bytes.count-1)/\(total)")
+            XCTAssertLessThanOrEqual(part.bytes.count,piece)
+            offset += part.bytes.count;pieces += 1
+        }
+        XCTAssertEqual(offset,total);XCTAssertEqual(pieces,8)
+        for range in ["bytes=30000000-","bytes=-500","bytes=0-1,5-6","bytes=5-2","bytes=a-b","items=0-1","bytes=","bytes=1"] {
+            let response=try asset(note,"clip.mov",range:range)
+            XCTAssertEqual(response.status,416,range);XCTAssertEqual(response.headers["Content-Range"],"bytes */\(total)",range)
+        }
+        XCTAssertEqual(try asset(note,"clip.mov",range:nil).status,400,"A range is always asked")
+        _=try file("empty.png",Data())
+        let empty=try asset(note,"empty.png")
+        XCTAssertEqual(empty.status,416);XCTAssertEqual(empty.headers["Content-Range"],"bytes */0")
+        // The version: the same while the file is, another once it is rewritten. It is not read to make it.
+        let shot=try file("shot.png",Data("one".utf8))
+        let etag=try XCTUnwrap(try asset(note,"shot.png").headers["ETag"])
+        XCTAssertEqual(try asset(note,"shot.png",range:"bytes=1-1").headers["ETag"],etag)
+        let same=try asset(note,"shot.png",headers:"\r\nIf-None-Match: \(etag)")
+        XCTAssertEqual(same.status,304);XCTAssertTrue(same.bytes.isEmpty);XCTAssertEqual(same.headers["ETag"],etag)
+        XCTAssertEqual(try asset(note,"shot.png",headers:"\r\nIf-Match: \(etag)").status,206)
+        try Data("another".utf8).write(to:shot)
+        let changed=try asset(note,"shot.png",headers:"\r\nIf-None-Match: \(etag)")
+        XCTAssertEqual(changed.status,206);XCTAssertEqual(changed.bytes,Data("another".utf8));XCTAssertNotEqual(changed.headers["ETag"],etag)
+        let stale=try asset(note,"shot.png",headers:"\r\nIf-Match: \(etag)")
+        XCTAssertEqual(stale.status,412);XCTAssertTrue(stale.bytes.count < 100)
+    }
+    func testAssetSlotIsHeldUntilTheAnswerIsSentWhileSavesGoOn() async throws {
+        let queue=DispatchQueue(label:"plain.bridge.test.assets"),ready=expectation(description:"listener ready")
+        let parameters=NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:7494)
+        parameters.allowLocalEndpointReuse=true
+        let listener=try NWListener(using:parameters)
+        let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:"test-token")
+        listener.stateUpdateHandler={ if case .ready=$0 { ready.fulfill() };if case .failed=$0 { ready.fulfill() } }
+        listener.newConnectionHandler={ HTTPConnection($0,queue:queue,door:door,bridge:self.files).start() }
+        listener.start(queue:queue);defer { listener.cancel() }
+        await fulfillment(of:[ready],timeout:3)
+        let note=try file("plan.md"),png=Data(repeating:7,count:1000)
+        _=try file("shot.png",png)
+        func get(_ route:String,token:String="test-token",headers:[String:String]=[:],timeout:TimeInterval=3) async throws -> (Data,HTTPURLResponse) {
+            var request=URLRequest(url:URL(string:"http://127.0.0.1:7494"+route)!)
+            request.timeoutInterval=timeout
+            request.setValue("owner@example.test",forHTTPHeaderField:"Tailscale-User-Login")
+            request.setValue("Bearer "+token,forHTTPHeaderField:"Authorization")
+            for (name,value) in headers { request.setValue(value,forHTTPHeaderField:name) }
+            let (bytes,response)=try await URLSession(configuration:.ephemeral).data(for:request)
+            return (bytes,try XCTUnwrap(response as? HTTPURLResponse))
+        }
+        let shot=assetRoute(note,"shot.png")
+        let (bytes,first)=try await get(shot,headers:["Range":"bytes=0-"])
+        XCTAssertEqual(first.statusCode,206);XCTAssertEqual(bytes,png)
+        XCTAssertEqual(first.value(forHTTPHeaderField:"Content-Range"),"bytes 0-999/1000")
+        let etag=try XCTUnwrap(first.value(forHTTPHeaderField:"ETag"))
+        let (none,same)=try await get(shot,headers:["Range":"bytes=0-","If-None-Match":etag])
+        XCTAssertEqual(same.statusCode,304);XCTAssertTrue(none.isEmpty)
+        XCTAssertNil(same.value(forHTTPHeaderField:"Content-Length"),"A 304 says nothing of the file's length")
+        let (_,refused)=try await get(assetRoute(note,"../shot.png"),headers:["Range":"bytes=0-"])
+        XCTAssertEqual(refused.statusCode,403);XCTAssertEqual(refused.value(forHTTPHeaderField:"X-Plain-Asset"),"refused")
+        let (_,wrong)=try await get(shot,token:"wrong",headers:["Range":"bytes=0-"])
+        XCTAssertEqual(wrong.statusCode,401);XCTAssertNil(wrong.value(forHTTPHeaderField:"X-Plain-Asset"),"The door's refusal is not the path's")
+        // While one answer has not left, the next asset waits, and the note is still read and saved.
+        let release=files.holdAssetSlot()
+        do { _=try await get(shot,headers:["Range":"bytes=0-"],timeout:0.5);XCTFail("An asset was read while the slot was held") }
+        catch { XCTAssertEqual((error as? URLError)?.code,.timedOut) }
+        let (text,read)=try await get(route(note))
+        XCTAssertEqual(read.statusCode,200);XCTAssertEqual(text,Data("base\n".utf8))
+        var save=URLRequest(url:URL(string:"http://127.0.0.1:7494"+route(note))!)
+        save.httpMethod="PUT";save.httpBody=Data("saved\n".utf8)
+        save.setValue("owner@example.test",forHTTPHeaderField:"Tailscale-User-Login");save.setValue("Bearer test-token",forHTTPHeaderField:"Authorization")
+        save.setValue("\"\(BridgeFiles.hash(Data("base\n".utf8)))\"",forHTTPHeaderField:"If-Match")
+        let (_,saved)=try await URLSession(configuration:.ephemeral).data(for:save)
+        XCTAssertEqual((saved as? HTTPURLResponse)?.statusCode,200)
+        XCTAssertEqual(try Data(contentsOf:note),Data("saved\n".utf8))
+        release();release()
+        // Freed once, however often it is said. The request that timed out gave its own slot back too.
+        for _ in 0..<3 { let again=try await get(shot,headers:["Range":"bytes=0-"]);XCTAssertEqual(again.1.statusCode,206) }
+        // A phone that hangs up before its answer leaves does not keep the slot.
+        let hasty=NWConnection(host:"127.0.0.1",port:7494,using:.tcp),sent=expectation(description:"sent")
+        hasty.start(queue:queue)
+        hasty.send(content:Data("GET \(shot) HTTP/1.1\r\nHost: 127.0.0.1:7494\r\nTailscale-User-Login: owner@example.test\r\nAuthorization: Bearer test-token\r\nRange: bytes=0-\r\n\r\n".utf8),completion:.contentProcessed { _ in hasty.cancel();sent.fulfill() })
+        await fulfillment(of:[sent],timeout:3)
+        let after=try await get(shot,headers:["Range":"bytes=0-"])
+        XCTAssertEqual(after.1.statusCode,206)
+    }
 }

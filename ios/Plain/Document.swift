@@ -5,7 +5,37 @@ import PlainKit
 @MainActor
 final class Document: ObservableObject {
     @Published var text=""
-    @Published var current:Recent?
+    @Published var current:Recent? {
+        didSet {
+            guard current?.source != oldValue?.source else { return }
+            embeds?.close()
+            embeds=current.map { EmbedStore(source:$0.source,mac:mac(for:$0.source),client:client,store:store) }
+            embeds?.changed={ [weak self] in self?.embedsChanged?($0) }
+            embeds?.lostMac={ [weak self] in self?.macReachable=false }
+            macReachable=true
+        }
+    }
+    /// The pictures, drawings and movies beside the open note. One for each note, gone with it.
+    private(set) var embeds:EmbedStore?
+    /// The editor of the open note, told which embeds to ask for again.
+    var embedsChanged:(([String])->Void)?
+    /// False from a request that never reached the Mac until one does: movies played from the Mac
+    /// say so meanwhile. Not `offline`, which is also true for a moment while a kept copy opens.
+    @Published private(set) var macReachable=true
+    private func reached(_ error:Error?) {
+        guard case .mac=current?.source else { return }
+        if let error { if BridgeClient.unreachable(error) { macReachable=false;embeds?.lost() } }
+        else if !macReachable { macReachable=true;embeds?.reached();embeds?.recheck() }
+    }
+    /// The folder he chose for the note from Files that is open: kept, so the files beside the note show.
+    func grantFolder(_ url:URL) async {
+        guard let current,let embeds else { return }
+        do {
+            // Kept only when it holds the note. The store then opens it, once, and closes it with the note.
+            if try await store.grant(url,holding:current.source) { embeds.folderChosen() }
+            else { error="Choose the folder that holds this note." }
+        } catch { self.error=error.localizedDescription }
+    }
     @Published var recents:[Recent]=[]
     @Published var macs:[PairedMac]=[]
     @Published var offline=false
@@ -43,13 +73,31 @@ final class Document: ObservableObject {
     var dirty:Bool { bytes != base }
     var editable:Bool { verified && !offline }
     var yaml:Bool { ["yml","yaml"].contains(URL(fileURLWithPath:current?.source.path ?? "").pathExtension.lowercased()) }
-    init(store:FileStore=FileStore(),client:BridgeClient=BridgeClient()) { self.store=store;self.client=client }
+    init(store:FileStore=FileStore(),client:BridgeClient=BridgeClient()) { self.store=store;self.client=client;EmbedStore.sweep() }
     func start(restored:()->Void = {}) async {
         #if DEBUG || PLAIN_TESTING
         if let path=ProcessInfo.processInfo.environment["PLAIN_TEST_BRIDGE_PATH"] {
+            // Each run starts with nothing kept, so what a screen shows does not hang on an earlier run.
+            try? FileManager.default.removeItem(at:KeptFiles.standard.root)
             macs=[PairedMac(id:"fixture",name:"Test Mac",address:"http://127.0.0.1:7494",token:"plain-fixture-token")]
             await refresh()
-            if ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] != "recents" {
+            let screen=ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] ?? ""
+            if screen.hasPrefix("embeds-files") || screen.hasPrefix("embeds-copy") {
+                // The note with embeds and what is beside it, in a folder of the phone's own, handed
+                // over as Files would: in place, or as a copy that comes alone.
+                let from=URL(fileURLWithPath:path).deletingLastPathComponent(),folder=FileManager.default.temporaryDirectory.appending(path:"files-embeds")
+                try? FileManager.default.removeItem(at:folder)
+                do {
+                    try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+                    for name in ["embeds.md","flow.excalidraw","hills@2x.png","walk.mov"] { try FileManager.default.copyItem(at:from.appending(path:name),to:folder.appending(path:name)) }
+                    // A copy that is the same as a note on the Mac opens that note: this one differs.
+                    if screen.hasPrefix("embeds-copy") { try (Data(contentsOf:folder.appending(path:"embeds.md"))+Data("\nSent from another app.\n".utf8)).write(to:folder.appending(path:"embeds.md")) }
+                    IncomingFiles.shared.receive(folder.appending(path:"embeds.md"),inPlace:screen.hasPrefix("embeds-files"))
+                } catch { self.error=error.localizedDescription }
+            } else if screen.hasPrefix("embeds") {
+                let note=URL(fileURLWithPath:path).deletingLastPathComponent().appending(path:"embeds.md").path
+                await open(Recent(source:.mac(id:"fixture",path:note),name:"embeds.md",place:"Test Mac › projects",modified:Date().timeIntervalSince1970))
+            } else if ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] != "recents" {
                 if ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] == "files" {
                     // Exercise the same incoming in-place path as Files, using synthetic bytes.
                     do {
@@ -66,7 +114,12 @@ final class Document: ObservableObject {
             restored();return
         }
         #endif
-        do { macs=try await Task.detached { try Keychain.load() }.value } catch { self.error=error.localizedDescription }
+        do {
+            macs=try await Task.detached { try Keychain.load() }.value
+            // The pictures kept from a Mac go with it.
+            let paired=macs.map(\.id)
+            Task.detached(priority:.utility) { KeptFiles.standard.prune(keeping:paired) }
+        } catch { self.error=error.localizedDescription }
         recents=await store.recents()
         if let recovery=await store.recovery() {
             current=recovery.recent;base=recovery.base;hash=recovery.hash;modified=recovery.modified
@@ -95,6 +148,18 @@ final class Document: ObservableObject {
         var updated=macs;updated.append(mac)
         try Keychain.save(updated);macs=updated
         await refresh()
+    }
+    /// He removes a Mac in Settings: it is no longer paired, its notes leave the list, and every
+    /// picture kept from it is deleted. An open note from it stays, read only, its embeds saying so.
+    func removeMac(_ mac:PairedMac) async {
+        let updated=macs.filter { $0.id != mac.id }
+        do { try Keychain.save(updated) } catch { self.error=error.localizedDescription;return }
+        macs=updated
+        if case .mac(let id,_)=current?.source,id == mac.id { embeds?.macRemoved() }
+        let id=mac.id
+        await Task.detached(priority:.utility) { KeptFiles.standard.drop(mac:id) }.value
+        recents.removeAll { if case .mac(let other,_)=$0.source { return other == id };return false }
+        try? await store.recents(recents)
     }
     func open(_ recent:Recent) async {
         FrameMetrics.event("open")
@@ -183,6 +248,7 @@ final class Document: ObservableObject {
             else if case .mac=recent.source { throw BridgeFailure.message("Add this Mac again in Settings.") }
             else { let bytes=try await store.read(recent.source);remote=RemoteFile(bytes:bytes,hash:BridgeClient.hash(bytes),modified:try await store.modificationDate(recent.source)) }
             guard !Task.isCancelled,current?.id == key,identity == session,generation == token,hash == previousHash else { FrameMetrics.event("read_discarded cancelled=\(Task.isCancelled) generation=\(generation)/\(token) hash=\(hash == previousHash) session=\(identity == session)");return }
+            reached(nil)
             if dirty { if remote.bytes != base { merge(remote) } }
             else if !loaded || remote.bytes != base { adopt(remote.bytes,hash:remote.hash,modified:remote.modified) }
             hash=remote.hash;modified=remote.modified;verified=true;offline=false
@@ -193,19 +259,22 @@ final class Document: ObservableObject {
             updateRecent(modified:remote.modified)
             try await store.cache(CachedFile(bytes:remote.bytes,hash:remote.hash,modified:remote.modified),source:current?.source ?? recent.source)
             persist()
-        } catch { guard !Task.isCancelled,current?.id == key,identity == session,generation == token else { return };offline=true;verified=false;self.error=error.localizedDescription;persist() }
+        } catch { guard !Task.isCancelled,current?.id == key,identity == session,generation == token else { return };reached(error);offline=true;verified=false;self.error=error.localizedDescription;persist() }
     }
     func pollOnce() async {
         FrameMetrics.event("poll_tick")
-        guard let recent=current,(!dirty || offline),let mac=mac(for:recent.source),!busy,checking != identity else { return }
+        // With unsaved edits the Mac is still asked whether it answers, never for its text.
+        guard let recent=current,(!dirty || offline || !macReachable),let mac=mac(for:recent.source),!busy,checking != identity else { return }
         let checkingIdentity=identity
         checking=checkingIdentity;defer { if checking == checkingIdentity { checking=nil } }
         let key=recent.id,token=generation,previousHash=hash,session=identity
         do {
             let version=try await client.version(mac,path:recent.source.path)
             guard !Task.isCancelled,current?.id == key,identity == session,generation == token,hash == previousHash else { return }
+            reached(nil)
+            guard !dirty || offline else { return }
             if version.hash != hash || offline { await readCurrent() }
-        } catch { guard !Task.isCancelled,current?.id == key,identity == session,generation == token else { return };offline=true;verified=false;self.error=error.localizedDescription;persist() }
+        } catch { guard !Task.isCancelled,current?.id == key,identity == session,generation == token else { return };reached(error);offline=true;verified=false;self.error=error.localizedDescription;persist() }
     }
     func startPolling() {
         pollTask?.cancel()
@@ -220,7 +289,7 @@ final class Document: ObservableObject {
         busy=true;defer { busy=false }
         do {
             let version:RemoteVersion
-            if let mac=mac(for:recent.source) { version=try await client.write(mac,path:recent.source.path,bytes:sent,hash:expected) }
+            if let mac=mac(for:recent.source) { version=try await client.write(mac,path:recent.source.path,bytes:sent,hash:expected);if current?.id == key,identity == session { reached(nil) } }
             else {
                 switch try await store.write(sent,source:recent.source,base:base) {
                 case .saved: version=RemoteVersion(hash:BridgeClient.hash(sent),modified:Date().timeIntervalSince1970)
@@ -235,7 +304,7 @@ final class Document: ObservableObject {
             persist();return !dirty
         } catch BridgeFailure.conflict(let fresh) {
             guard current?.id == key,identity == session else { return false };merge(fresh);persist();return false
-        } catch { guard current?.id == key,identity == session else { return false };self.error=error.localizedDescription;offline=true;verified=false;persist();return false }
+        } catch { guard current?.id == key,identity == session else { return false };reached(error);self.error=error.localizedDescription;offline=true;verified=false;persist();return false }
     }
     /// Send to Agent is the Mac's: only a file from a Mac has it, never one from Files or a copy on the phone.
     static func canSendToAgent(_ source:FileSource) -> Bool { if case .mac=source { return true };return false }
@@ -256,13 +325,17 @@ final class Document: ObservableObject {
         show("Sending…")
         do {
             let answer=try await client.send(mac,path:recent.source.path,hash:saved,id:id)
+            if current?.id == key { reached(nil) }
             pendingSend=answer.uncertain == true ? PendingSend(id:id,key:key,hash:saved) : nil
             show(answer.outcome == "sent" ? [answer.words,answer.detail ?? ""].filter { !$0.isEmpty }.joined(separator:" · ") : answer.words)
         } catch let error as URLError where [.cannotConnectToHost,.cannotFindHost,.dnsLookupFailed,.notConnectedToInternet].contains(error.code) {
+            if current?.id == key { reached(error) }
             show("Couldn't reach the Mac. Nothing sent.")
         } catch BridgeFailure.message(let words) {
             show(words)
         } catch {
+            // What plays from the Mac says so when the Mac did not answer.
+            if current?.id == key { reached(error) }
             // The request may have reached the Mac: the next tap asks for that answer, never a second send.
             pendingSend=PendingSend(id:id,key:key,hash:saved)
             show("The Mac did not answer: the session may have got it. Look there before you send again.")

@@ -307,9 +307,7 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
             // Their lines get their room, or lose it.
             let changed = diagrams.filter { !map.diagrams.contains($0) } + map.diagrams.filter { !diagrams.contains($0) }
             diagrams = map.diagrams
-#if os(macOS)
             view?.diagrams.layOutAgain(changed)
-#endif
         }
         links = map.links
         tables = map.tables
@@ -399,7 +397,8 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
     }
 
     /// The inline elements to show on the caret's line: those the selection is in or next to. A
-    /// link's or an image's address is folded unless the selection is inside its parentheses. Nil
+    /// link's or an image's address is folded unless the selection is inside its parentheses, but
+    /// that of a drawn image: its source shows whole, so its rows change once (12 Dec 2026). Nil
     /// for all of them while the styles are behind the text, so that no stale range hides what was
     /// just typed, and on the phone on a row of a table. On the Mac a row of a table is measured
     /// as it is drawn, so it shows what any other line does (8 Dec 2026).
@@ -416,7 +415,7 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
             let range = inline.range
             guard NSMaxRange(range) >= line.location, range.location <= NSMaxRange(selection),
                   selection.location <= NSMaxRange(range) else { continue }
-            guard let fold = inline.fold,
+            guard let fold = inline.fold, !isEmbed(range),
                   selection.location < fold.location || NSMaxRange(selection) > NSMaxRange(fold) else {
                 shown.append(RevealedInline(range: range, markers: inline.markers))
                 continue
@@ -434,6 +433,20 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
             shown.append(RevealedInline(range: range, markers: markers, folded: fold))
         }
         return shown
+    }
+
+    /// The picture or drawing on the line of a character, if that line is one's. Styles are brought
+    /// up to date first.
+    package func embed(onLineAt index: Int) -> DiagramShape? {
+        guard !diagrams.isEmpty || !isStyled else { return nil }
+        restyleNow()
+        let line = (storage.string as NSString).lineRange(for: NSRange(location: min(index, storage.length), length: 0))
+        return diagrams.first { NSIntersectionRange($0.range, line).length > 0 }
+    }
+
+    /// Whether this inline element is a drawn image, or inside one: its source shows at once and whole.
+    package func isEmbed(_ range: NSRange) -> Bool {
+        diagrams.contains { NSLocationInRange(range.location, $0.range) && NSMaxRange(range) <= NSMaxRange($0.range) }
     }
 
     /// The revealed line changed, or what it shows. A table row is wider with its markers shown, so

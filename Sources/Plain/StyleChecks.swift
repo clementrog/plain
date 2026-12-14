@@ -1315,7 +1315,12 @@ enum StyleChecks {
         returns()
         lists()
         commands()
+        media()
         contents()
+        // Last: once this process has made and played movies its timers fire some milliseconds
+        // late, and a check that times an animation after them fails now and then (the markers'
+        // slide did, 4 runs of 6).
+        movies()
         print("STYLES: \(passed) passed, \(failures.count) failed")
         return failures.isEmpty ? 0 : 1
     }

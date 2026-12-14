@@ -39,6 +39,9 @@ final class BridgeFiles: @unchecked Sendable {
     /// Send to Agent: its own queue, which reads through `queue`.
     var send=BridgeSend()
     let scanQueue=DispatchQueue(label:"plain.bridge.scan")
+    /// The files beside a note, for the phone's previews: read one at a time, apart from opens and saves.
+    let assetQueue=DispatchQueue(label:"plain.bridge.assets")
+    private let assetSlot=DispatchSemaphore(value:1)
     private let scanLock=NSCondition()
     private var scanGeneration=0
     private var scanning=false
@@ -157,6 +160,7 @@ final class BridgeFiles: @unchecked Sendable {
             response.headers["Vary"]="Accept-Encoding"
             return response
         }
+        if components.path == "/v1/asset" { return try asset(head,components) }
         if components.path == "/v1/send" { dispatchPrecondition(condition:.onQueue(send.queue));return try send.handle(head,files:self) }
         let paths=components.queryItems?.filter { $0.name == "path" } ?? []
         guard paths.count == 1,let path=paths[0].value else { throw RequestHead.malformed }
@@ -172,5 +176,93 @@ final class BridgeFiles: @unchecked Sendable {
         catch PlainError.changedOnDisk { return try fileResponse(try resolve(path),status:409) }
         scanLock.lock();scanGeneration += 1;startScanLocked(now:Date());scanLock.unlock()
         return try .json(version(url,body))
+    }
+}
+
+/// A picture, drawing or movie beside a note, for the phone's previews. Read only, behind the same
+/// door as every route. Only what the phone draws or plays, only inside the folder of a note the
+/// phone may open, through no symlink, never a folder's listing, and never more than `maxPiece`
+/// bytes in one answer: a movie is asked for range by range and is never whole in memory.
+extension BridgeFiles {
+    static let movieExtensions:Set<String>=["mov","mp4","m4v"]
+    static let assetExtensions:Set<String>=movieExtensions.union(["png","jpg","jpeg","gif","webp","heic","heif","tif","tiff","bmp","pdf","excalidraw"])
+    /// The most a picture or drawing can be: what the Mac makes a preview from.
+    static let maxPreview=20_000_000
+    static let maxPiece=4*1024*1024
+    /// How long an answer may take to leave before its connection is dropped.
+    static var assetSendLimit:TimeInterval=60
+
+    /// Waits for the one slot, and gives what frees it: once, however many times it is called.
+    func holdAssetSlot() -> ()->Void {
+        assetSlot.wait()
+        let lock=NSLock()
+        var freed=false
+        return { [assetSlot] in
+            lock.lock();let first = !freed;freed=true;lock.unlock()
+            if first { assetSlot.signal() }
+        }
+    }
+
+    /// `mark` says what a refusal is about, in `X-Plain-Asset`: "note" for the note itself, "refused"
+    /// for the path beside it, "missing" for a file that is not there. The door's own refusals carry
+    /// none, nor does the 404 of a bridge that has no such route yet.
+    private static func refusal(_ status:Int,_ message:String,mark:String?=nil,headers:[String:String]=[:]) -> BridgeResponse {
+        var all=headers;all["Content-Type"]="text/plain; charset=utf-8"
+        if let mark { all["X-Plain-Asset"]=mark }
+        return BridgeResponse(status:status,bytes:Data(message.utf8),headers:all)
+    }
+
+    func asset(_ head:RequestHead,_ components:URLComponents) throws -> BridgeResponse {
+        func one(_ name:String) throws -> String {
+            let items=components.queryItems?.filter { $0.name == name } ?? []
+            guard items.count == 1,let value=items[0].value else { throw RequestHead.malformed }
+            return value
+        }
+        let doc=try one("doc"),path=try one("path")
+        // The note is one the phone can open, by the code that opens it.
+        let note:URL
+        do { note=try resolve(doc);_=try read(note) }
+        catch let error as DoorError { return Self.refusal(error.status,error.message,mark:"note") }
+        let outside=Self.refusal(403,"Not a file the phone shows beside this note.",mark:"refused")
+        // `./shot.png` is `shot.png`. No way up, no hidden name.
+        let parts=path.split(separator:"/").filter { $0 != "." }
+        guard !path.hasPrefix("/"),!path.hasPrefix("~"),!path.contains("\0"),path.utf8.count <= 1024,
+              let name=parts.last,!parts.contains(where:{ $0.hasPrefix(".") }) else { return outside }
+        let ext=URL(fileURLWithPath:String(name)).pathExtension.lowercased()
+        guard Self.assetExtensions.contains(ext) else { return outside }
+        // Opened once, through no symlink anywhere in its path: with no `..` either, what opens is
+        // inside the note's real folder. Everything after is asked of this descriptor.
+        let full=note.deletingLastPathComponent().path+"/"+parts.joined(separator:"/")
+        let descriptor=open(full,O_RDONLY|O_NOFOLLOW_ANY|O_NONBLOCK|O_CLOEXEC)
+        guard descriptor >= 0 else { return errno == ELOOP ? outside : Self.refusal(404,"Not found.",mark:"missing") }
+        defer { close(descriptor) }
+        var st=stat()
+        guard fstat(descriptor,&st) == 0,st.st_mode & S_IFMT == S_IFREG else { return Self.refusal(404,"Not found.",mark:"missing") }
+        let total=Int(st.st_size)
+        guard Self.movieExtensions.contains(ext) || total <= Self.maxPreview else {
+            return Self.refusal(413,"Too large for a preview.",headers:["X-Plain-Asset-Size":String(total)])
+        }
+        let etag="\"\(total)-\(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)-\(st.st_ino)\""
+        if head.headers["if-none-match"] == etag { return BridgeResponse(status:304,bytes:Data(),headers:["ETag":etag]) }
+        if let expected=head.headers["if-match"],expected != etag { return Self.refusal(412,"The file changed.",headers:["ETag":etag]) }
+        guard let range=head.headers["range"] else { return Self.refusal(400,"Range required.") }
+        let unsatisfied=Self.refusal(416,"No such range.",headers:["Content-Range":"bytes */\(total)","ETag":etag])
+        guard range.hasPrefix("bytes=") else { return unsatisfied }
+        let ends=range.dropFirst(6).split(separator:"-",maxSplits:1,omittingEmptySubsequences:false)
+        func digits(_ text:Substring) -> Int? { !text.isEmpty && text.utf8.allSatisfy({ (48...57).contains($0) }) ? Int(text) : nil }
+        guard ends.count == 2,let start=digits(ends[0]),start < total,ends[1].isEmpty || digits(ends[1]) != nil else { return unsatisfied }
+        let last=min(digits(ends[1]) ?? total-1,total-1,start+Self.maxPiece-1)
+        guard last >= start else { return unsatisfied }
+        var bytes=Data(count:last-start+1)
+        var got=0
+        while got < bytes.count {
+            let count=bytes.withUnsafeMutableBytes { pread(descriptor,$0.baseAddress!+got,$0.count-got,off_t(start+got)) }
+            if count < 0,errno == EINTR { continue }
+            guard count > 0 else { break }
+            got += count
+        }
+        // Cut short since its size was read: the phone starts again.
+        guard got == bytes.count else { return Self.refusal(412,"The file changed.") }
+        return BridgeResponse(status:206,bytes:bytes,headers:["Content-Type":"application/octet-stream","Content-Range":"bytes \(start)-\(last)/\(total)","ETag":etag,"Accept-Ranges":"bytes"])
     }
 }

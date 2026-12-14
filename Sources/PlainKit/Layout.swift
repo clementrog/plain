@@ -116,7 +116,12 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
             : []
 #else
         let room: Int? = nil
-        let images: [NSRange] = []
+        // The same on the phone, whose view is found through the text: the layout of a table's
+        // cell has neither.
+        let view = (storage.delegate as? TextContent)?.view
+        let images = count > 0 && view?.content.diagrams.isEmpty == false
+            ? view?.diagrams.hidden(in: NSRange(location: characterIndexes[0], length: max(0, characterIndexes[count - 1] - characterIndexes[0]) + 1), revealed: revealed) ?? []
+            : []
 #endif
         for index in 0..<count {
             let character = characterIndexes[index]
@@ -169,6 +174,9 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
 #if os(macOS)
         if (layoutManager.firstTextView as? EditorTextView)?.changeMarks?.room?.character == charIndex { return .whitespace }
         if let view = layoutManager.firstTextView as? EditorTextView, view.content?.diagrams.isEmpty == false,
+           !view.diagrams.hidden(in: NSRange(location: charIndex, length: 1), revealed: revealed).isEmpty { return .zeroAdvancement }
+#else
+        if let view = (storage.delegate as? TextContent)?.view, !view.content.diagrams.isEmpty,
            !view.diagrams.hidden(in: NSRange(location: charIndex, length: 1), revealed: revealed).isEmpty { return .zeroAdvancement }
 #endif
         if foldStarts.contains(charIndex) || opening[charIndex] != nil { return .whitespace }
@@ -292,6 +300,10 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
         let characters=layoutManager.characterRange(forGlyphRange:glyphRange,actualGlyphRange:nil)
         if let storage=layoutManager.textStorage,(storage.delegate as? TextContent)?.wrappedRow(at:(storage.string as NSString).lineRange(for:characters).location) == nil {
             below += phoneConflictRoom?(characters,textContainer.size.width-2*textContainer.lineFragmentPadding) ?? 0
+        }
+        // The picture, drawing or movie of an embed, under its line.
+        if !layingOutCells, let view = (layoutManager.textStorage?.delegate as? TextContent)?.view, !view.content.diagrams.isEmpty {
+            below += view.diagrams.room(for: characters, in: textContainer)
         }
 #endif
         lineFragmentRect.pointee.size.height = above + height + below

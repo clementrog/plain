@@ -97,8 +97,12 @@ final class HTTPConnection: @unchecked Sendable {
         reading = false
         let received=Date().timeIntervalSince1970
         let endpoint=URLComponents(string:head.path)?.path
-        let workQueue=endpoint == "/v1/recents" ? DispatchQueue.global(qos:.userInitiated) : endpoint == "/v1/send" ? bridge.send.queue : bridge.queue
+        let asset=endpoint == "/v1/asset"
+        let workQueue=endpoint == "/v1/recents" ? DispatchQueue.global(qos:.userInitiated) : endpoint == "/v1/send" ? bridge.send.queue : asset ? bridge.assetQueue : bridge.queue
         workQueue.async {
+            // One asset answer in memory at a time: its slot is held from before the read until the
+            // answer is sent, or its connection is gone.
+            let release=asset ? self.bridge.holdAssetSlot() : nil
             let started=Date().timeIntervalSince1970
             var response:BridgeResponse
             do { response=try self.bridge.handle(head,body:body) }
@@ -111,7 +115,11 @@ final class HTTPConnection: @unchecked Sendable {
                 response.headers["X-Plain-Response"]=String(Date().timeIntervalSince1970)
             }
             let completed=response
-            self.queue.async { self.respond(completed) }
+            self.queue.async {
+                self.respond(completed,then:release)
+                // A phone that stopped reading does not keep the slot, nor the answer in memory.
+                if let release { self.queue.asyncAfter(deadline:.now()+BridgeFiles.assetSendLimit) { self.connection.cancel();release() } }
+            }
         }
         return true
     }
@@ -119,26 +127,31 @@ final class HTTPConnection: @unchecked Sendable {
     private static func error(_ status:Int,_ message:String) -> BridgeResponse {
         BridgeResponse(status:status,bytes:Data(message.utf8),headers:["Content-Type":"text/plain; charset=utf-8"])
     }
-    private func respond(_ response:BridgeResponse) {
+    private func respond(_ response:BridgeResponse,then done:(()->Void)?=nil) {
         reading=false
         let reason:String
         switch response.status {
         case 200: reason="OK"
+        case 206: reason="Partial Content"
+        case 304: reason="Not Modified"
         case 400: reason="Bad Request"
         case 401: reason="Unauthorized"
         case 403: reason="Forbidden"
         case 404: reason="Not Found"
         case 405: reason="Method Not Allowed"
         case 409: reason="Conflict"
+        case 412: reason="Precondition Failed"
         case 413: reason="Content Too Large"
         case 415: reason="Unsupported Media Type"
+        case 416: reason="Range Not Satisfiable"
         case 428: reason="Precondition Required"
         default: reason="Internal Server Error"
         }
-        var header="HTTP/1.1 \(response.status) \(reason)\r\nContent-Length: \(response.bytes.count)\r\nCache-Control: no-store\r\nConnection: close\r\n"
+        // A 304 has no body, and says nothing of the length of the file it stands for.
+        var header="HTTP/1.1 \(response.status) \(reason)\r\n"+(response.status == 304 ? "" : "Content-Length: \(response.bytes.count)\r\n")+"Cache-Control: no-store\r\nConnection: close\r\n"
         for (name,value) in response.headers { header += "\(name): \(value)\r\n" }
         header += "\r\n"
         connection.send(content:Data(header.utf8)+response.bytes,contentContext:.finalMessage,isComplete:true,
-                        completion:.contentProcessed { [connection] _ in connection.cancel() })
+                        completion:.contentProcessed { [connection] _ in connection.cancel();done?() })
     }
 }

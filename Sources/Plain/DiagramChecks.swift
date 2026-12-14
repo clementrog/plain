@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import PlainKit
 
 /// Pictures and drawings: what is read, where it goes, and how changes on disk show up. No window is shown; the waits run the main run loop.
@@ -12,7 +13,9 @@ extension StyleChecks {
         reading()
         shapes()
         places()
+        wrapping()
         pictures()
+        states()
         onDisk()
         links()
     }
@@ -210,7 +213,7 @@ extension StyleChecks {
         func shown(_ view: PlainEditorView) -> Dump.Line { Dump.lines(of: view)[2] }
         record("diagram: nothing shows but the drawing", shown(view).visible.isEmpty, shown(view).visible)
         view.textView.arm(caret: 12)
-        record("diagram: with the caret, its source", shown(view).visible == "![Title](…)" && shown(view).runs.allSatisfy { $0.style == "dim" },
+        record("diagram: with the caret, its whole source", shown(view).visible == "![Title](a.excalidraw)" && shown(view).runs.allSatisfy { $0.style == "dim" },
                "\(shown(view).visible) \(runs(shown(view)))")
         view.textView.arm(caret: 0)
         record("diagram: the caret gone, nothing again", shown(view).visible.isEmpty && top(view, of: "after") == after, shown(view).visible)
@@ -220,17 +223,8 @@ extension StyleChecks {
             record("diagram: \(name), nothing shows", shown(other).visible.trimmingCharacters(in: .whitespaces).isEmpty && top(other, of: "after") == after,
                    "\(shown(other).visible) \(top(other, of: "after")) \(after)")
         }
-        // Too long for the window: its source is cut at the edge, and still nothing moves.
-        for (name, width, title) in [("a narrow window", CGFloat(220), "How a note becomes a drawing"), ("a long title", 860, String(repeating: "long ", count: 60))] {
-            let other = editor("before\n\n![\(title)](a.excalidraw)\n\nafter\n", width: width, files: files).1
-            let was = top(other, of: "after")
-            for caret in [8, 14, 9 + title.utf16.count, 14 + title.utf16.count] {
-                other.textView.arm(caret: caret)
-                record("diagram: \(name), the caret at \(caret) moves nothing", top(other, of: "after") == was, "\(was) \(top(other, of: "after"))")
-            }
-        }
         let missing = editor("before\n\n![Title](none.excalidraw)\n\nafter\n", files: files).1
-        record("diagram: with no drawing, its title shows", shown(missing).visible == "Title", shown(missing).visible)
+        record("diagram: with no drawing, nothing shows but the block that says why", shown(missing).visible.isEmpty, shown(missing).visible)
         let pressed = editor(text, files: files).1
         pressed.textView.arm(caret: 0)
         for _ in 0..<text.utf16.count { pressed.textView.moveRight(nil) }
@@ -283,11 +277,87 @@ extension StyleChecks {
                 }
             }
         }
-        // Missing or broken: one line says so.
+        // Missing or broken: a slim block says so.
         for name in ["none.excalidraw", "broken.excalidraw"] {
             let text = "![T](\(name))\n\nafter\n"
             let room = top(editor(text, files: files).1, of: "after") - 2 * Theme.lineHeight
-            record("diagram: \(name) takes one line", room > Theme.lineHeight && room < 3 * Theme.lineHeight, "\(room)")
+            record("diagram: \(name) takes a slim block", room > 2 * Theme.lineHeight && room < 5 * Theme.lineHeight, "\(room)")
+        }
+    }
+
+    /// Too long for its row: with the caret on its line the source wraps in the text column like
+    /// any text, every character shown, the drawing right under its last row, and all goes back
+    /// when the caret leaves (12 Dec 2026). Invented words, as long as the line that asked for it:
+    /// 252 characters of alt text, 290 in all.
+    private static func wrapping() {
+        let alt = "Storyboard of the onboarding tour, frame by frame: the welcome card, the first note typed by hand, a drawing dropped beside it, the caret walking through its source, and the last frame where everything settles back into place before the reader moves on"
+        let path = "assets/onboarding-tour.excalidraw"
+        let unbroken = "assets/" + String(repeating: "onboarding-tour-frame-", count: 9) + "last.excalidraw"
+        let files = [path: file(box), unbroken: file(box), "a.excalidraw": file(box)]
+        let sources = [("a long alt", "![\(alt)](\(path))"), ("a path with no spaces", "![Tour](\(unbroken))"),
+                       ("a short one", "![Title](a.excalidraw)")]
+        record("diagram: the long line is as long as asked", alt.utf16.count == 252 && sources[0].1.utf16.count == 290, "\(sources[0].1.utf16.count)")
+        let defaults = UserDefaults(suiteName: "PlainDiagramWrapCheck.\(UUID().uuidString)")!
+        defer {
+            MainActor.assumeIsolated { Notes.restoreMargin(from: nil) }
+            defaults.removeObject(forKey: "PlainShowNotesInMargin")
+        }
+        let start = 8 // after "before\n\n"
+        for margin in [false, true] {
+            defaults.set(margin, forKey: "PlainShowNotesInMargin")
+            MainActor.assumeIsolated { Notes.restoreMargin(from: defaults) }
+            for width in [CGFloat(390), 860] {
+                for (name, source) in sources {
+                    for end in ["\n\nafter\n", ""] {
+                        let text = "before\n\n" + source + end
+                        let view = editor(text, width: width, files: files).1
+                        let label = "diagram: \(name), \(Int(width)) wide, notes margin \(margin)\(end.isEmpty ? ", the last line" : "")"
+                        let layout = view.layoutManager, container = view.container
+                        let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: start, length: source.utf16.count), actualCharacterRange: nil)
+                        func rows() -> Int {
+                            layout.ensureLayout(for: container)
+                            var count = 0
+                            layout.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, _, _ in count += 1 }
+                            return count
+                        }
+                        func media() -> NSRect {
+                            view.textView.diagrams.rects(in: NSRect(x: 0, y: 0, width: width, height: 4000)).first?.rect ?? .zero
+                        }
+                        func after() -> CGFloat { end.isEmpty ? 0 : top(view, of: "after") }
+                        let rest = (rows: rows(), media: media(), after: after())
+                        let columnRight = ConflictBoxes.columnLeft(container) + ConflictBoxes.columnWidth(container)
+                        for caret in [start, start + 5, start + source.utf16.count - 3, start + source.utf16.count] {
+                            view.textView.arm(caret: caret)
+                            let shown = Dump.lines(of: view)[2]
+                            let count = rows(), moved = CGFloat(count - 1) * Theme.lineHeight
+                            // Every character in the column, the closing `)` too, on the last row.
+                            let whole = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                            let close = layout.boundingRect(forGlyphRange: NSRange(location: NSMaxRange(glyphs) - 1, length: 1), in: container)
+                            let lastRow = layout.lineFragmentUsedRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil)
+                            let short = name == "a short one"
+                            record("\(label), the caret at \(caret - start): its source shows whole, in the column",
+                                   shown.visible == source && shown.runs.allSatisfy { $0.style == "dim" } && whole.maxX <= columnRight + 0.5
+                                   && close.width > 0 && close.maxX <= columnRight + 0.5 && abs(close.midY - lastRow.midY) < 1
+                                   && (short ? count == 1 : count > 1),
+                                   "\(count) rows, \(whole.maxX) \(close) in \(columnRight): \(shown.visible)")
+                            // The drawing right under the last row, its room counted once.
+                            let now = media()
+                            record("\(label), the caret at \(caret - start): the drawing under its last row",
+                                   rest.rows == 1 && abs(now.minY - rest.media.minY - moved) < 0.5 && now.minX == rest.media.minX
+                                   && now.size == rest.media.size && (end.isEmpty || abs(after() - rest.after - moved) < 0.5),
+                                   "\(rest.rows) then \(count) rows, \(rest.media) to \(now), after \(rest.after) to \(after())")
+                        }
+                        view.textView.arm(caret: 0)
+                        record("\(label): the caret gone, all as it was",
+                               rows() == 1 && media() == rest.media && after() == rest.after && Dump.lines(of: view)[2].visible.isEmpty,
+                               "\(rows()) rows, \(media()) \(after())")
+                        // Moved onto its line as the keys do, not armed: no wait, its rows change once.
+                        view.textView.setSelectedRange(NSRange(location: start + 5, length: 0))
+                        record("\(label): reached by a move, it shows whole at once",
+                               !view.textView.isCalmPending && Dump.lines(of: view)[2].visible == source, Dump.lines(of: view)[2].visible)
+                    }
+                }
+            }
         }
     }
 
@@ -320,7 +390,7 @@ extension StyleChecks {
         picture.textView.arm(caret: 12)
         let source = Dump.lines(of: picture)[2]
         record("picture: the caret shows dimmed source and moves nothing",
-               source.visible == "![Alt](…)" && source.runs.allSatisfy { $0.style == "dim" } && top(picture, of: "after") == after, runs(source))
+               source.visible == "![Alt](shot.png)" && source.runs.allSatisfy { $0.style == "dim" } && top(picture, of: "after") == after, runs(source))
         let retina = view("![Alt](shot@2x.png)").textView.diagrams.rects(in: bounds).first
         record("picture: @2x uses half as many points as pixels", retina?.rect.size == CGSize(width: 40, height: 30), "\(String(describing: retina))")
         for (name, image) in [("with words", "See ![Alt](shot.png)"), ("in a list", "- ![Alt](shot.png)"),
@@ -336,12 +406,276 @@ extension StyleChecks {
                    label == "Login screen" && top(captioned, of: "after") - top(plain, of: "after") == Theme.lineHeight
                    && Dump.lines(of: captioned)[2].visible.isEmpty, label ?? "nil")
         }
-        for (name, reason) in [("missing.png", "was not found"), ("broken.png", "cannot be read")] {
+        for (name, reason) in [("missing.png", "Not found next to this note. Click to fix the path; it appears as soon as the file does."),
+                               ("broken.png", "Can't be read as a picture.")] {
             let other = view("![Alt](\(name) \"Login screen\")")
-            let label = other.textView.diagrams.rects(in: bounds).first?.label
+            let place = other.textView.diagrams.rects(in: bounds).first
             let line = Dump.lines(of: other)[2]
-            record("picture: \(name) shows the reason", label == "\(name) \(reason)" && line.visible == "Alt"
-                   && line.runs.allSatisfy { $0.style == "dim" }, "\(label ?? "nil") \(runs(line))")
+            record("picture: \(name) shows the reason, and its caption under it", place?.reason == reason && line.visible.isEmpty
+                   && place?.label == reason && place?.shape.caption == "Login screen" && (place?.caption.minY ?? 0) >= (place?.rect.maxY ?? 1),
+                   "\(place?.reason ?? "nil") \(runs(line))")
+        }
+    }
+
+    // MARK: One kind of embed
+
+    /// A click as the mouse makes it, in a window that is never shown. Only for what answers the
+    /// press itself (the pill, a button, a caption, a block): the text's own tracking is not run.
+    private static func click(_ view: PlainEditorView, at point: NSPoint) {
+        let window = view.window ?? {
+            let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            return window
+        }()
+        view.layoutManager.ensureLayout(for: view.container)
+        guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: view.textView.convert(point, to: nil), modifierFlags: [],
+                                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+        view.textView.mouseDown(with: down)
+    }
+
+    /// The states every embed has, whatever its file: the Open pill under the pointer, Open from
+    /// the keys, the block that says why there is no preview, a caption of several rows (12 Dec 2026).
+    private static func states() {
+        let bounds = NSRect(x: 0, y: 0, width: 2000, height: 4000)
+        let appName = LinkOpener.appName
+        defer { LinkOpener.appName = appName }
+        let wide = file(box.replacingOccurrences(of: #""width":200"#, with: #""width":4000"#))
+        let files = ["shot.png": png(height: 60), "wide.png": png(width: 2000, height: 600), "flow.excalidraw": file(box), "wide.excalidraw": wide]
+        func made(_ source: String, width: CGFloat = 860, title: String? = "Open in Viewer") -> (PlainEditorView, opened: () -> [String]) {
+            let view = editor("before\n\n\(source)\n\nafter\n", width: width, files: files).1
+            var opened: [String] = []
+            view.onLinkClick = { opened.append($0) }
+            if let title { view.onEmbedOpenTitle = { _ in title } }
+            view.layoutManager.ensureLayout(for: view.container)
+            return (view, { opened })
+        }
+        func place(_ view: PlainEditorView) -> Diagrams.Place? { view.textView.diagrams.rects(in: bounds).first }
+        func middle(_ rect: NSRect) -> NSPoint { NSPoint(x: rect.midX, y: rect.midY) }
+
+        // The pill: in the row above the picture, at its right edge, shown by the pointer, and nothing moves.
+        for name in ["shot.png", "wide.png", "flow.excalidraw", "wide.excalidraw"] {
+            for width in [CGFloat(480), 900] {
+                let (view, opened) = made("![Alt](\(name))", width: width)
+                let diagrams = view.textView.diagrams
+                guard let rest = place(view), let pill = rest.pill else {
+                    record("embed: \(name), \(Int(width)) wide, has a pill", false, "\(String(describing: place(view)))")
+                    continue
+                }
+                let label = "embed: \(name), \(Int(width)) wide"
+                let after = top(view, of: "after")
+                let left = view.textView.textContainerOrigin.x + ConflictBoxes.columnLeft(view.container)
+                let row = view.layoutManager.lineFragmentUsedRect(forGlyphAt: view.layoutManager.glyphIndexForCharacter(at: 8), effectiveRange: nil)
+                    .offsetBy(dx: 0, dy: view.textView.textContainerOrigin.y)
+                record("\(label): the pill is above the picture, at its right edge, in the column",
+                       pill.maxY <= row.maxY && pill.maxY > row.minY && pill.minX >= left - 0.5
+                       && (abs(pill.maxX - rest.rect.maxX) < 0.5 || abs(pill.minX - left) < 0.5) && rest.open == "Open in Viewer",
+                       "\(pill) over \(rest.rect), row \(row), column from \(left)")
+                record("\(label): no pill until the pointer is on the picture",
+                       diagrams.hovered == nil && diagrams.hit(at: middle(pill)) != .open(rest.shape), "\(String(describing: diagrams.hit(at: middle(pill))))")
+                let onPicture = diagrams.hover(at: middle(rest.rect))
+                record("\(label): the pointer on the picture shows it, and nothing moves",
+                       onPicture && diagrams.hovered == rest.shape.range.location && place(view)?.rect == rest.rect && place(view)?.pill == pill
+                       && top(view, of: "after") == after && Dump.lines(of: view)[2].visible.isEmpty && view.textView.revealedLine == nil,
+                       "\(String(describing: place(view))) \(top(view, of: "after")) \(after)")
+                record("\(label): it stays while the pointer goes up onto it, and a click there opens the file",
+                       diagrams.hover(at: NSPoint(x: pill.midX, y: pill.maxY + 1)) && diagrams.hover(at: middle(pill))
+                       && diagrams.hit(at: middle(pill)) == .open(rest.shape), "\(String(describing: diagrams.hit(at: middle(pill))))")
+                click(view, at: middle(pill))
+                record("\(label): a click on the pill opens the file and moves no caret",
+                       opened() == [name] && view.textView.selectedRange().location == 0 && view.textView.revealedLine == nil && diagrams.hovered == nil,
+                       "\(opened()) caret \(view.textView.selectedRange())")
+                _ = diagrams.hover(at: middle(rest.rect))
+                let away = diagrams.hover(at: NSPoint(x: rest.rect.midX, y: top(view, of: "after") + view.textView.textContainerOrigin.y + 5))
+                record("\(label): the pointer gone, the pill goes", !away && diagrams.hovered == nil, "\(String(describing: diagrams.hovered))")
+            }
+        }
+        // Its source shown on the row: the pill keeps off it. A short source leaves it room, a long one does not.
+        let (short, _) = made("![Alt](wide.png)")
+        short.textView.arm(caret: 10)
+        record("embed: a short source shown, the pill is still there", place(short)?.pill != nil, "\(String(describing: place(short)))")
+        // One row that reaches under the pill, and one of several rows: the pill is taller than a row.
+        for (name, count) in [("one long row", 6), ("several rows", 14)] {
+            let source = "![\(String(repeating: "long words ", count: count))](wide.png)"
+            let (long, _) = made(source)
+            record("embed: a source of \(name), hidden, the pill is there", place(long)?.pill != nil, "\(String(describing: place(long)?.pill))")
+            long.textView.arm(caret: 10)
+            var rows = 0
+            long.layoutManager.enumerateLineFragments(forGlyphRange: long.layoutManager.glyphRange(forCharacterRange: NSRange(location: 8, length: source.utf16.count), actualCharacterRange: nil)) { _, _, _, _, _ in rows += 1 }
+            record("embed: a source of \(name), shown, no pill over its words", place(long)?.pill == nil && place(long) != nil && (rows == 1) == (count == 6),
+                   "\(rows) rows, \(String(describing: place(long)?.pill))")
+        }
+        let (plain, _) = made("![Alt](shot.png)", title: nil)
+        record("embed: a host that names no app, the pill says Open", place(plain)?.open == "Open" && place(plain)?.pill != nil, "\(String(describing: place(plain)?.open))")
+        let silent = editor("![Alt](shot.png)\n", files: files).1
+        record("embed: a host that opens nothing, no pill", place(silent)?.pill == nil && place(silent) != nil, "")
+
+        // Open from the keys, anywhere on the line, an empty alt too.
+        for (name, source) in [("an empty alt", "![](shot.png)"), ("an empty alt, a drawing", "![](flow.excalidraw \"Flow\")"),
+                               ("blanks before it", "  ![Alt](shot.png)"), ("a reference", "![Alt][r]\n\n[r]: shot.png")] {
+            let (view, opened) = made(source)
+            let line = source.components(separatedBy: "\n")[0].utf16.count
+            let wanted = source.contains("flow") ? "flow.excalidraw" : "shot.png"
+            for caret in [8, 8 + 1, 8 + line / 2, 8 + line] {
+                view.textView.arm(caret: caret)
+                view.textView.perform(NSSelectorFromString("openLinkAtCaret:"), with: nil)
+            }
+            record("embed: ⌘Return on the line of \(name) opens its file, wherever the caret is", opened() == Array(repeating: wanted, count: 4), "\(opened())")
+        }
+
+        // No preview: a block as wide as the column says why, whatever the kind of file.
+        let bytes: [(String, EmbedFile, String, Bool)] = [
+            ("missing", .missing, "Not found next to this note. Click to fix the path; it appears as soon as the file does.", false),
+            ("no access", .denied, "Can't be read: Plain has no access to this file.", true),
+            ("not a file", .unreadable, "Can't be read.", true),
+            ("38 MB", .tooLarge(bytes: 38_000_000), "38 MB. Plain previews KIND up to 20 MB.", true),
+            ("one byte too many", .tooLarge(bytes: 20_000_001), "20.1 MB. Plain previews KIND up to 20 MB.", true),
+            ("more than a host that gives bytes reads", .data(Data(count: 20_000_001)), "More than 20 MB. Plain previews KIND up to 20 MB.", true),
+        ]
+        for (name, kind) in [("hero.png", "pictures"), ("story.excalidraw", "drawings")] {
+            for (state, found, reason, button) in bytes {
+                for width in [CGFloat(320), 480, 900] {
+                    let (view, opened) = made("![Alt](\(name) \"Caption\")", width: width)
+                    view.onEmbed = { _ in found }
+                    view.layoutManager.ensureLayout(for: view.container)
+                    let label = "embed: \(name), \(state), \(Int(width)) wide"
+                    guard let block = place(view) else {
+                        record(label, false, "no block")
+                        continue
+                    }
+                    let left = view.textView.textContainerOrigin.x + ConflictBoxes.columnLeft(view.container)
+                    let column = ConflictBoxes.columnWidth(view.container)
+                    let after = top(view, of: "after") + view.textView.textContainerOrigin.y
+                    record("\(label): the reason, in a block as wide as the column, its source hidden, the caption and the text under it",
+                           block.reason == reason.replacingOccurrences(of: "KIND", with: kind) && abs(block.rect.minX - left) < 0.5 && abs(block.rect.width - column) < 0.5
+                           && block.rect.height >= 3 * Theme.lineHeight - 2 && block.rect.height < 9 * Theme.lineHeight && Dump.lines(of: view)[2].visible.isEmpty
+                           && block.pill == nil && block.caption.minY >= block.rect.maxY && block.caption.maxY <= after,
+                           "\(block.reason ?? "nil") \(block.rect) caption \(block.caption) after \(after)")
+                    record("\(label): \(button ? "an Open button inside it" : "no button")",
+                           button ? block.button.map { block.rect.contains($0) && block.open == "Open in Viewer" } == true : block.button == nil,
+                           "\(String(describing: block.button)) in \(block.rect)")
+                    if let at = block.button {
+                        record("\(label): the pointer on the button is an arrow, and shows no pill", view.textView.diagrams.hover(at: middle(at)) && view.textView.diagrams.hovered == nil, "")
+                        click(view, at: middle(at))
+                        record("\(label): a click on the button opens the file", opened() == [name] && view.textView.revealedLine == nil, "\(opened())")
+                    }
+                    // A click on the block: the caret at the end of the path, to fix it, and its source shown.
+                    click(view, at: NSPoint(x: block.rect.minX + 30, y: block.rect.minY + 6))
+                    let path = ("before\n\n![Alt](\(name)" as NSString).length
+                    record("\(label): a click on the block puts the caret at the end of the path",
+                           view.textView.selectedRange() == NSRange(location: path, length: 0) && Dump.lines(of: view)[2].visible == "![Alt](\(name) \"Caption\")"
+                           && opened().count == (button ? 1 : 0), "\(view.textView.selectedRange()) for \(path): \(Dump.lines(of: view)[2].visible)")
+                }
+            }
+        }
+        for (name, data, reason) in [("hero.png", Data([0]), "Can't be read as a picture."), ("story.excalidraw", Data("{".utf8), "Can't be read: it is not JSON."),
+                                     ("story.excalidraw", file(""), "Can't be read: it is empty."),
+                                     ("story.excalidraw", file(Array(repeating: #"{"type":"rectangle","width":900,"height":900,"backgroundColor":"red"}"#, count: 2000).joined(separator: ",")),
+                                      "Too much to draw for a preview.")] {
+            let (view, _) = made("![Alt](\(name))")
+            view.onEmbed = { _ in .data(data) }
+            view.layoutManager.ensureLayout(for: view.container)
+            record("embed: \(name) that says \(reason.debugDescription)", place(view)?.reason == reason && place(view)?.button != nil, place(view)?.reason ?? "nil")
+        }
+        let context = CGContext(data: nil, width: 8200, height: 8200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+                                bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        let huge = NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!
+        let (pixels, _) = made("![Alt](hero.png)")
+        pixels.onEmbed = { _ in .data(huge) }
+        pixels.layoutManager.ensureLayout(for: pixels.container)
+        record("embed: a picture of too many pixels says how many, and the limit",
+               place(pixels)?.reason == "8200 × 8200 pixels. Plain previews pictures up to 64 million pixels.", place(pixels)?.reason ?? "nil")
+        let (far, _) = made("![Alt](/nowhere/hero.png)")
+        record("embed: a missing file at a whole path is not said to be next to the note",
+               place(far)?.reason == "Not found. Click to fix the path; it appears as soon as the file does.", place(far)?.reason ?? "nil")
+
+        // What the Mac says of real files: each reason is the real one.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("plain-embed-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func says(_ file: EmbedFile) -> String {
+            switch file {
+            case .data(let data): return "data \(data.count)"
+            case .missing: return "missing"
+            case .denied: return "denied"
+            case .unreadable: return "unreadable"
+            case .tooLarge(let bytes): return "too large \(bytes)"
+            case .movie(let url): return "movie \(url.lastPathComponent)"
+            }
+        }
+        let good = folder.appendingPathComponent("good.png"), locked = folder.appendingPathComponent("locked.png"), large = folder.appendingPathComponent("large.png")
+        try? png(height: 10).write(to: good)
+        try? png(height: 10).write(to: locked)
+        chmod(locked.path, 0)
+        FileManager.default.createFile(atPath: large.path, contents: nil)
+        truncate(large.path, 38_000_000)
+        mkfifo(folder.appendingPathComponent("pipe.png").path, 0o600)
+        let began = Date()
+        for (name, expected) in [("good.png", "data \(png(height: 10).count)"), ("none.png", "missing"), ("none/none.png", "missing"), ("good.png/none.png", "missing"),
+                                 ("locked.png", getuid() == 0 ? "data \(png(height: 10).count)" : "denied"), ("large.png", "too large 38000000"),
+                                 ("pipe.png", "unreadable"), ("", "unreadable")] {
+            let got = says(DiagramFiles.file(at: folder.appendingPathComponent(name).path))
+            record("embed: on disk, \(name.isEmpty ? "a folder" : name) is \(expected)", got == expected, got)
+        }
+        record("embed: a file too large is said so from its size, without reading it", Date().timeIntervalSince(began) < 1, "\(Date().timeIntervalSince(began))")
+        let page = folder.appendingPathComponent("page.md")
+        LinkOpener.appName = { $0.pathExtension == "png" ? "Viewer" : nil }
+        record("embed: Open is named after the app that opens the file", LinkOpener.openTitle("good.png", from: page) == "Open in Viewer"
+               && LinkOpener.openTitle("large.png", from: page) == "Open in Viewer" && LinkOpener.openTitle("none.png", from: page) == nil,
+               "\(String(describing: LinkOpener.openTitle("good.png", from: page))) \(String(describing: LinkOpener.openTitle("none.png", from: page)))")
+        LinkOpener.appName = { _ in nil }
+        record("embed: with no app known, it is Open", LinkOpener.openTitle("good.png", from: page) == "Open", "")
+        let program = folder.appendingPathComponent("run.png")
+        try? Data("#!/bin/sh\n".utf8).write(to: program)
+        chmod(program.path, 0o755)
+        record("embed: a file that can run is shown in Finder, and said so", LinkOpener.openTitle("run.png", from: page) == "Show in Finder",
+               "\(String(describing: LinkOpener.openTitle("run.png", from: page)))")
+
+        // A caption of several rows: all of it shows, the text under it makes room, and a click on it
+        // puts the caret in the title.
+        let words = "Storyboard v2, the three first-day screens: sign up with one work email, import the clients the old tool had, and send the first invoice to a customer"
+        for name in ["shot.png", "flow.excalidraw"] {
+            for (quotes, open, close) in [("double quotes", "\"", "\""), ("single quotes", "'", "'"), ("parentheses", "(", ")")] {
+                for width in [CGFloat(480), 900] {
+                    let label = "embed: a long caption of \(name) in \(quotes), \(Int(width)) wide"
+                    let source = "![Alt](\(name) \(open)\(words)\(close))"
+                    let (view, opened) = made(source, width: width)
+                    let (one, _) = made("![Alt](\(name) \(open)Short\(close))", width: width)
+                    guard let captioned = place(view), let short = place(one) else {
+                        record(label, false, "not drawn")
+                        continue
+                    }
+                    let column = ConflictBoxes.columnWidth(view.container)
+                    let font = NSFont.systemFont(ofSize: Theme.scaled(11))
+                    let needed = ceil((words as NSString).boundingRect(with: CGSize(width: column, height: 10000), options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                                                       attributes: [.font: font]).height)
+                    let row = ceil(("X" as NSString).boundingRect(with: CGSize(width: column, height: 10000), options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                                                  attributes: [.font: font]).height)
+                    let more = captioned.caption.height - short.caption.height
+                    record("\(label): it wraps in the column, every row with room, and the text under it moves down by its rows",
+                           needed > row && captioned.caption.height >= needed && more == needed - row && short.caption.height == Theme.lineHeight
+                           && abs(captioned.caption.width - column) < 0.5 && top(view, of: "after") - top(one, of: "after") == more
+                           && captioned.rect == short.rect && captioned.label == words,
+                           "\(captioned.caption) for \(needed) of rows of \(row), short \(short.caption), after \(top(view, of: "after")) \(top(one, of: "after"))")
+                    let at = NSPoint(x: captioned.caption.minX + 40, y: captioned.caption.maxY - row / 2)
+                    record("\(label): its last row is the caption's to click", view.textView.diagrams.hit(at: at) == .caption(captioned.shape),
+                           "\(String(describing: view.textView.diagrams.hit(at: at)))")
+                    click(view, at: at)
+                    let end = ("before\n\n![Alt](\(name) \(open)\(words)" as NSString).length
+                    record("\(label): a click on it puts the caret at the end of the title, its source shown",
+                           view.textView.selectedRange() == NSRange(location: end, length: 0) && Dump.lines(of: view)[2].visible == source && opened().isEmpty,
+                           "\(view.textView.selectedRange()) for \(end)")
+                }
+            }
+        }
+        let (reference, _) = made("![Alt][r]\n\n[r]: shot.png \"Defined elsewhere\"")
+        if let place = place(reference) {
+            click(reference, at: middle(place.caption))
+            record("embed: the caption of a reference takes the caret to the end of its source",
+                   place.label == "Defined elsewhere" && reference.textView.selectedRange() == NSRange(location: 8 + 9, length: 0), "\(reference.textView.selectedRange())")
+        } else {
+            record("embed: the caption of a reference", false, "not drawn")
         }
     }
 
@@ -359,13 +693,14 @@ extension StyleChecks {
         var asked = 0
         var changes = 0
         let files = DiagramFiles { [weak view] in changes += 1; view?.diagramsChanged() }
-        view.onDiagram = { asked += 1; return files.data($0, from: page) }
+        view.onEmbed = { asked += 1; return files.file($0, from: page) }
         let missing = top(view, of: "after")
         // An agent writes the file after the text: it is found and drawn.
         try? file(box).write(to: flow)
         spin(1.6)
         let first = top(view, of: "after")
-        record("diagram: a file written after the text is drawn", first > missing + 30, "\(missing) \(first)")
+        let drawn = view.textView.diagrams.rects(in: NSRect(x: 0, y: 0, width: 860, height: 2000)).first
+        record("diagram: a file written after the text is drawn", first != missing && drawn != nil && drawn?.reason == nil, "\(missing) \(first) \(drawn?.reason ?? "drawn")")
         // Then changes it, in place and by replacing it.
         try? file(box.replacingOccurrences(of: #""height":100"#, with: #""height":300"#)).write(to: flow)
         spin(0.5)
@@ -374,6 +709,32 @@ extension StyleChecks {
         try? file(box).write(to: flow, options: .atomic)
         spin(0.5)
         record("diagram: and one replaced", top(view, of: "after") == first, "\(top(view, of: "after"))")
+        // Read while it is being written, half done: the last good preview stays, no block in
+        // between, until the file is whole.
+        let hold = Diagrams.holdSeconds
+        Diagrams.holdSeconds = 1.5
+        defer { Diagrams.holdSeconds = hold }
+        let whole = file(box.replacingOccurrences(of: #""height":100"#, with: #""height":300"#))
+        let seen = changes
+        try? whole.prefix(whole.count / 2).write(to: flow)
+        spin(0.5)
+        let held = view.textView.diagrams.rects(in: NSRect(x: 0, y: 0, width: 860, height: 2000)).first
+        record("diagram: a file read half written keeps its last preview", changes > seen && top(view, of: "after") == first && held?.reason == nil,
+               "\(changes - seen) changes, \(top(view, of: "after")) \(first) \(held?.reason ?? "drawn")")
+        try? whole.write(to: flow)
+        spin(0.5)
+        record("diagram: and shows the new one once it is whole", top(view, of: "after") == taller, "\(top(view, of: "after")) \(taller)")
+        // One that stays unreadable is said so, a moment later.
+        try? Data("{".utf8).write(to: flow)
+        spin(0.5)
+        let still = top(view, of: "after")
+        spin(1.5)
+        let broken = view.textView.diagrams.rects(in: NSRect(x: 0, y: 0, width: 860, height: 2000)).first
+        record("diagram: a file that stays unreadable is said so after a moment", still == taller && broken?.reason == "Can't be read: it is not JSON.",
+               "\(still) \(taller) \(broken?.reason ?? "drawn")")
+        try? file(box).write(to: flow)
+        spin(0.5)
+        record("diagram: and drawn again when it can be read", top(view, of: "after") == first, "\(top(view, of: "after"))")
         let before = asked
         for _ in 0..<5 { view.layoutManager.invalidateLayout(forCharacterRange: NSRange(location: 0, length: 5), actualCharacterRange: nil); _ = top(view, of: "after") }
         record("diagram: the file is read once, not at each layout", asked == before, "\(asked - before)")
@@ -386,7 +747,7 @@ extension StyleChecks {
         try? bytes.write(to: image)
         let (imageDocument, imageView) = editor("![Shot](shot.png)\n\nafter\n", files: [:])
         let imageFiles = DiagramFiles { [weak imageView] in imageView?.diagramsChanged() }
-        imageView.onDiagram = { imageFiles.data($0, from: page) }
+        imageView.onEmbed = { imageFiles.file($0, from: page) }
         let imageTop = top(imageView, of: "after")
         try? png(height: 100).write(to: image, options: .atomic)
         spin(0.5)
@@ -407,9 +768,12 @@ extension StyleChecks {
         mkfifo(pipe, 0o600)
         record("diagram: a pipe is not read", DiagramFiles.read(pipe) == nil && DiagramFiles.read(folder.path) == nil, "")
         let asking = Date()
-        record("diagram: nor watched, and nothing waits for it", files.data("pipe.excalidraw", from: page) == nil
+        var unread = false, other = false
+        if case .unreadable = files.file("pipe.excalidraw", from: page) { unread = true }
+        if case .missing = files.file("page.md?x.excalidraw", from: page) { other = true }
+        record("diagram: nor watched, and nothing waits for it", unread
                && FileWatcher(path: pipe, onChange: {}).whereIsTheFile() != nil && Date().timeIntervalSince(asking) < 1, "")
-        record("diagram: no other kind of file is read", files.data("page.md?x.excalidraw", from: page) == nil, "")
+        record("diagram: no other kind of file is read", other, "")
     }
 
     // MARK: Links
@@ -447,5 +811,288 @@ extension StyleChecks {
         LinkOpener.opensDiagrams = { _ in true }
         chmod(url.path, 0o755)
         record("diagram: one that can run is never opened", LinkOpener.target(of: url.path, from: nil) == .runnable(standard), "")
+    }
+
+    // MARK: Movies
+
+    /// A small invented movie, written when a check needs one: frames of one grey, a few a second.
+    /// `turned` is a phone recording: stored on its side with the turn that stands it up.
+    @discardableResult
+    static func writeMovie(to url: URL, width: Int = 160, height: Int = 90, seconds: Int = 2, turned: Bool = false, grey: UInt8 = 120) -> Bool {
+        try? FileManager.default.removeItem(at: url)
+        guard let writer = try? AVAssetWriter(outputURL: url, fileType: url.pathExtension.lowercased() == "mov" ? .mov : .mp4) else { return false }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height])
+        input.expectsMediaDataInRealTime = false
+        if turned { input.transform = CGAffineTransform(rotationAngle: .pi / 2) }
+        let pixels: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                                     kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height]
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: pixels)
+        writer.add(input)
+        guard writer.startWriting() else { return false }
+        writer.startSession(atSourceTime: .zero)
+        let perSecond: Int32 = 5
+        for frame in 0..<seconds * Int(perSecond) {
+            let waited = Date()
+            while !input.isReadyForMoreMediaData, Date().timeIntervalSince(waited) < 5 { usleep(2000) }
+            var made: CVPixelBuffer?
+            CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, pixels as CFDictionary, &made)
+            guard let buffer = made else { return false }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            memset(CVPixelBufferGetBaseAddress(buffer), Int32(grey), CVPixelBufferGetDataSize(buffer))
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: perSecond)) else { return false }
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: CMTimeValue(seconds), timescale: 1))
+        let done = DispatchSemaphore(value: 0)
+        writer.finishWriting { done.signal() }
+        done.wait()
+        return writer.status == .completed
+    }
+
+    /// Makes a movie larger without changing what plays: room no player reads, after its last
+    /// part, that takes no room on disk.
+    static func pad(movie url: URL, to bytes: Int) {
+        guard let handle = try? FileHandle(forWritingTo: url), let size = try? handle.seekToEnd(), bytes > Int(size) + 8 else { return }
+        var room = UInt32(bytes - Int(size)).bigEndian
+        handle.write(Data(bytes: &room, count: 4) + Data("free".utf8))
+        try? handle.truncate(atOffset: UInt64(bytes))
+        try? handle.close()
+    }
+
+    /// A local movie is one more kind of embed (12 Dec 2026): its first frame, one Play and its length
+    /// at rest, the Mac's own player in the same rectangle once Play is clicked. Invented movies,
+    /// made here. No window is shown; the waits run the main run loop. Run after every other check:
+    /// see `run`.
+    static func movies() {
+        func spin(_ seconds: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        let bounds = NSRect(x: 0, y: 0, width: 2000, height: 6000)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("plain-movie-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let page = folder.appendingPathComponent("page.md")
+        func at(_ name: String) -> URL { folder.appendingPathComponent(name) }
+        /// Until the posters asked for are made, or said not to be.
+        func settle(_ view: PlainEditorView) {
+            let patience = Date().addingTimeInterval(10)
+            while view.textView.diagrams.isLoading, Date() < patience { spin(0.02) }
+            view.layoutManager.ensureLayout(for: view.container)
+        }
+        /// A text in that folder, its files given as the app gives them.
+        func made(_ text: String, width: CGFloat = 860, wait: Bool = true) -> (PlainEditorView, opened: () -> [String]) {
+            let view = editor(text, width: width, files: [:]).1
+            var opened: [String] = []
+            view.onLinkClick = { opened.append($0) }
+            view.onEmbedOpenTitle = { _ in "Open in Player" }
+            view.onEmbed = { LinkOpener.file($0, from: page).map { DiagramFiles.file(at: $0.path) } ?? .missing }
+            if wait { settle(view) }
+            return (view, { opened })
+        }
+        func places(_ view: PlainEditorView) -> [Diagrams.Place] {
+            view.layoutManager.ensureLayout(for: view.container)
+            return view.textView.diagrams.rects(in: bounds)
+        }
+        func middle(_ rect: NSRect) -> NSPoint { NSPoint(x: rect.midX, y: rect.midY) }
+        func size(_ place: Diagrams.Place?) -> String { place.map { "\(Int($0.rect.width))×\(Int($0.rect.height))" } ?? "nil" }
+
+        // What is one: a local .mov, .mp4 or .m4v alone on its line.
+        for name in ["clip.mov", "clip.mp4", "clip.m4v", "CLIP.MOV", "my%20clip.mov"] {
+            let found = editor("x\n\n![Clip](\(name))\n\ny\n", files: [:]).1.content.diagrams.count
+            record("movie: \(name) alone on its line is an embed", found == 1 && Diagrams.kind(of: name) == .movie, "\(found)")
+        }
+        for (name, text) in [("with words", "See ![Clip](clip.mov)"), ("in a list", "- ![Clip](clip.mov)"), ("on the web", "![Clip](https://example.com/clip.mov)"),
+                             ("a sound", "![Clip](clip.mp3)")] {
+            record("movie: \(name) stays in the text", editor("x\n\n\(text)\n\ny\n", files: [:]).1.content.diagrams.isEmpty, text)
+        }
+        record("movie: lengths read as a clock", [42, 0.4, 59.6, 3723].map { Movie.length($0) } == ["0:42", "0:00", "1:00", "1:02:03"], "")
+
+        // At rest: the first frame at the movie's size, one Play in its middle, its length.
+        guard writeMovie(to: at("clip.mov")), writeMovie(to: at("wide.mp4"), width: 1280, height: 720, seconds: 1),
+              writeMovie(to: at("phone.mov"), turned: true), writeMovie(to: at("big.mov")) else {
+            return record("movie: the check's own movies are written", false, "AVAssetWriter failed")
+        }
+        let (loading, _) = made("before\n\n![Clip](clip.mov)\n\nafter\n", wait: false)
+        let bare = top(loading, of: "after")
+        record("movie: until its first frame is made it takes no room, and its source is hidden",
+               loading.textView.diagrams.isLoading && places(loading).isEmpty && Dump.lines(of: loading)[2].visible.isEmpty, "\(places(loading))")
+        settle(loading)
+        let rest = places(loading).first
+        record("movie: a small one shows its first frame at its size, at the column's left",
+               rest?.rect.size == CGSize(width: 160, height: 90) && rest?.movie?.poster != nil && rest?.reason == nil
+               && abs((rest?.rect.minX ?? 0) - loading.textView.textContainerOrigin.x - ConflictBoxes.columnLeft(loading.container)) < 1
+               && top(loading, of: "after") > bare + 90 && Dump.lines(of: loading)[2].visible.isEmpty, "\(size(rest)) \(String(describing: rest?.movie))")
+        record("movie: one Play disc in its middle, and its length", rest?.play.map { abs($0.midX - rest!.rect.midX) <= 0.5 && abs($0.midY - rest!.rect.midY) <= 0.5
+            && $0.width == 54 && $0.height == 54 } == true && rest?.movie?.length == "0:02", "\(String(describing: rest?.play)) \(rest?.movie?.length ?? "nil")")
+        record("movie: the same Open as a picture, named by the host", rest?.open == "Open in Player" && rest?.pill != nil, "\(rest?.open ?? "nil")")
+        if let rest, let play = rest.play {
+            record("movie: the disc is Play's to click, the rest of the poster the picture's",
+                   loading.textView.diagrams.hit(at: middle(play)) == .play(rest.shape)
+                   && loading.textView.diagrams.hit(at: NSPoint(x: rest.rect.minX + 4, y: rest.rect.minY + 4)) == .media(rest.shape), "")
+        }
+        let after = top(loading, of: "after")
+        loading.textView.arm(caret: 12)
+        let source = Dump.lines(of: loading)[2]
+        record("movie: the caret shows dimmed source and moves nothing",
+               source.visible == "![Clip](clip.mov)" && source.runs.allSatisfy { $0.style == "dim" } && top(loading, of: "after") == after, runs(source))
+        let (captioned, _) = made("before\n\n![Clip](clip.mov \"Importing 12 clients\")\n\nafter\n")
+        record("movie: its title is a caption under it, one more line", places(captioned).first?.label == "Importing 12 clients"
+               && top(captioned, of: "after") - after == Theme.lineHeight, "\(places(captioned).first?.label ?? "nil")")
+
+        let (wide, _) = made("![Wide](wide.mp4)\n\nafter\n")
+        let wideRect = places(wide).first?.rect ?? .zero
+        let column = ConflictBoxes.columnWidth(wide.container)
+        record("movie: a wide one fits the text column, its shape kept",
+               abs(wideRect.width - column) < 1 && abs(wideRect.height - column * 720 / 1280) < 1 && places(wide).first?.play?.width == 64,
+               "\(wideRect), column \(column)")
+        let (phone, _) = made("![Phone](phone.mov)\n\nafter\n")
+        let stood = places(phone).first
+        let frame = stood?.movie?.poster?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        record("movie: a phone recording stands up, its frame too", stood?.rect.size == CGSize(width: 90, height: 160) && frame.map { $0.height > $0.width } == true,
+               "\(size(stood)), frame \(frame?.width ?? 0)×\(frame?.height ?? 0)")
+
+        // Larger than a picture may be: a movie is not read, so it has no such limit.
+        pad(movie: at("big.mov"), to: 21_000_000)
+        let bigBytes = (try? FileManager.default.attributesOfItem(atPath: at("big.mov").path)[.size] as? Int) ?? 0
+        try? FileManager.default.copyItem(at: at("big.mov"), to: at("big.png"))
+        let began = Date()
+        let given = DiagramFiles.file(at: at("big.mov").path)
+        var isFile = false
+        if case .movie(let url) = given { isFile = url == at("big.mov") }
+        var pictureTooLarge = false
+        if case .tooLarge(let bytes) = DiagramFiles.file(at: at("big.png").path) { pictureTooLarge = bytes == 21_000_000 }
+        let (big, _) = made("![Big](big.mov)\n\nafter\n")
+        record("movie: one of 21 MB is given as its file, not read, and shown; a picture that large is not",
+               bigBytes == 21_000_000 && isFile && pictureTooLarge && places(big).first?.rect.size == CGSize(width: 160, height: 90)
+               && places(big).first?.movie?.length == "0:02" && Date().timeIntervalSince(began) < 5,
+               "\(bigBytes) bytes, \(size(places(big).first)) in \(Date().timeIntervalSince(began)) s")
+
+        // No preview: the same block as a picture, with the real reason.
+        try? Data("not a movie at all".utf8).write(to: at("broken.mp4"))
+        try? Data(count: 4096).write(to: at("empty.mov"))
+        writeMovie(to: at("locked.mov"))
+        chmod(at("locked.mov").path, 0)
+        let missing = "Not found next to this note. Click to fix the path; it appears as soon as the file does."
+        for (name, reason, button) in [("broken.mp4", "Can't be read as a video.", true), ("empty.mov", "Can't be read as a video.", true), ("none.mov", missing, false),
+                                       ("locked.mov", getuid() == 0 ? nil : "Can't be read: Plain has no access to this file.", true)] as [(String, String?, Bool)] {
+            let (view, _) = made("before\n\n![Clip](\(name) \"Its caption\")\n\nafter\n")
+            let place = places(view).first
+            record("movie: \(name) has a block that says why, and its caption", place?.reason == reason && (reason == nil || (place?.button != nil) == button)
+                   && place?.play == nil && place?.label == (reason ?? "Its caption") && Dump.lines(of: view)[2].visible.isEmpty, "\(place?.reason ?? "nil")")
+        }
+        let bytes = editor("![Clip](clip.mov)\n", files: ["clip.mov": Data(count: 10)]).1
+        record("movie: a host that gives bytes has none to play", places(bytes).first?.reason == "Can't be read as a video.", places(bytes).first?.reason ?? "nil")
+
+        // Its file replaced or deleted while the poster is made: the late one is dropped.
+        writeMovie(to: at("swap.mov"))
+        let (swap, _) = made("![Swap](swap.mov)\n\nafter\n", wait: false)
+        writeMovie(to: at("swap.mov"), width: 200, height: 200, seconds: 3)
+        swap.diagramsChanged()
+        settle(swap)
+        spin(0.2)
+        record("movie: replaced while its poster was made, the new movie shows",
+               places(swap).first?.rect.size == CGSize(width: 200, height: 200) && places(swap).first?.movie?.length == "0:03", size(places(swap).first))
+        writeMovie(to: at("gone.mov"))
+        let (gone, _) = made("![Gone](gone.mov)\n\nafter\n", wait: false)
+        try? FileManager.default.removeItem(at: at("gone.mov"))
+        gone.diagramsChanged()
+        let saidAtOnce = places(gone).first?.reason
+        spin(0.5)
+        record("movie: deleted while its poster was made, the block stays", saidAtOnce == missing && places(gone).first?.reason == missing && !gone.textView.diagrams.isLoading,
+               "\(saidAtOnce ?? "nil") then \(places(gone).first?.reason ?? "nil")")
+
+        // Watched like a picture: written later it appears, replaced it is shown again, the last poster kept meanwhile.
+        let (watched, _) = made("![Later](later.mov)\n\nafter\n")
+        let files = DiagramFiles { [weak watched] in watched?.diagramsChanged() }
+        watched.onEmbed = { files.file($0, from: page) }
+        record("movie: control, not there yet", places(watched).first?.reason == missing, places(watched).first?.reason ?? "nil")
+        writeMovie(to: at("later.mov"))
+        spin(1.6)
+        settle(watched)
+        record("movie: written after the text, it appears by itself", places(watched).first?.rect.size == CGSize(width: 160, height: 90), size(places(watched).first))
+        writeMovie(to: at("later.mov"), width: 120, height: 200)
+        let patience = Date().addingTimeInterval(5)
+        var kept = true
+        while places(watched).first?.rect.size != CGSize(width: 120, height: 200), Date() < patience {
+            spin(0.02)
+            kept = kept && places(watched).first?.movie?.poster != nil
+        }
+        record("movie: replaced on disk, the new one shows, the last poster kept until then",
+               places(watched).first?.rect.size == CGSize(width: 120, height: 200) && kept, "\(size(places(watched).first)) kept \(kept)")
+
+        // Play: the Mac's own player in the poster's rectangle. Nothing moves, the caret stays.
+        let both = "before\n\n![One](clip.mov \"First\")\n\nbetween\n\n![Two](wide.mp4)\n\nafter\n"
+        let (view, opened) = made(both)
+        let diagrams = view.textView.diagrams
+        view.textView.arm(caret: 3)
+        guard places(view).count == 2, let one = places(view).first, let two = places(view).last, let onePlay = one.play, let twoPlay = two.play else {
+            return record("movie: two movies, each with its Play", false, "\(places(view))")
+        }
+        func players() -> [AVPlayerView] { view.textView.subviews.compactMap { $0 as? AVPlayerView } }
+        let below = top(view, of: "after")
+        click(view, at: middle(onePlay))
+        let first = diagrams.playback
+        record("movie: Play puts the Mac's own player exactly where the poster is",
+               first?.view.frame == one.rect && players().count == 1 && players().first === first?.view && first?.view.controlsStyle == .inline
+               && first?.player.rate == 1 && first?.destination == "clip.mov", "\(String(describing: first?.view.frame)) for \(one.rect), rate \(first?.player.rate ?? -1)")
+        record("movie: Play moves no text, keeps the caret, reveals and opens nothing",
+               view.textView.selectedRange() == NSRange(location: 3, length: 0) && top(view, of: "after") == below && places(view).first?.rect == one.rect
+               && Dump.lines(of: view)[2].visible.isEmpty && opened().isEmpty && view.content.snapshot() == both,
+               "\(view.textView.selectedRange()) after \(top(view, of: "after")) for \(below)")
+        record("movie: while it plays its poster has no Play, the other keeps its own", places(view).first?.play == nil && places(view).last?.play == twoPlay, "")
+        // Another file of the text changes: the movie that plays is the same file, and plays on.
+        view.diagramsChanged()
+        record("movie: files asked again, the same movie plays on", diagrams.playback === first && first?.player.rate == 1 && players().count == 1, "")
+        // Text typed above it: the player follows its poster.
+        /// The text is drawn, as a window does after any change.
+        func draw() {
+            view.layoutManager.ensureLayout(for: view.container)
+            if let bitmap = view.textView.bitmapImageRepForCachingDisplay(in: view.textView.bounds) { view.textView.cacheDisplay(in: view.textView.bounds, to: bitmap) }
+            spin(0.1)
+        }
+        view.textView.insertText("A new first line.\n\n", replacementRange: NSRange(location: 0, length: 0))
+        view.content.restyleNow()
+        let moved = places(view).first?.rect
+        draw()
+        record("movie: text typed above it, the player follows its poster",
+               moved.map { $0.minY > one.rect.minY + Theme.lineHeight } == true && diagrams.playback === first && first?.view.frame == moved,
+               "\(String(describing: first?.view.frame)) for \(String(describing: moved))")
+        // A second Play: one player in the view, the first movie back on its poster.
+        if let second = places(view).last?.play { click(view, at: middle(second)) }
+        let now = diagrams.playback
+        record("movie: a second Play pauses the first and takes the one player",
+               now != nil && now !== first && now?.destination == "wide.mp4" && first?.player.rate == 0 && now?.player.rate == 1 && players().count == 1
+               && players().first === now?.view && now?.view.frame == places(view).last?.rect && places(view).first?.play != nil,
+               "\(now?.destination ?? "nil") rates \(first?.player.rate ?? -1) \(now?.player.rate ?? -1), \(players().count) players")
+        // Another view of the app starts a clip: this one pauses, and keeps its place.
+        let (other, _) = made("![One](clip.mov)\n")
+        if let play = places(other).first?.play { click(other, at: middle(play)) }
+        record("movie: a clip started in another view pauses this one, where it is",
+               other.textView.diagrams.playback?.player.rate == 1 && now?.player.rate == 0 && diagrams.playback === now && players().count == 1, "\(now?.player.rate ?? -1)")
+        // This one goes on again from its own controls: now the other pauses.
+        now?.player.play()
+        record("movie: a clip that goes on from its own controls pauses the other one",
+               now?.player.rate == 1 && other.textView.diagrams.playback?.player.rate == 0, "\(now?.player.rate ?? -1) \(other.textView.diagrams.playback?.player.rate ?? -1)")
+        other.textView.diagrams.stopPlayback()
+        // At its end: the poster and Play are back, and Play plays it again.
+        NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: now?.player.currentItem)
+        spin(0.05)
+        record("movie: at its end the poster and its Play are back", diagrams.playback == nil && players().isEmpty && places(view).last?.play != nil, "\(players().count) players")
+        if let again = places(view).last?.play { click(view, at: middle(again)) }
+        let replay = diagrams.playback
+        record("movie: Play plays it again", replay != nil && replay?.player.rate == 1 && players().count == 1, "")
+        // Its file replaced while it plays: that movie is no more, its player goes.
+        writeMovie(to: at("wide.mp4"), width: 640, height: 480, seconds: 1)
+        view.diagramsChanged()
+        record("movie: its file replaced while it plays, the player goes", diagrams.playback == nil && players().isEmpty && replay?.player.rate == 0, "\(players().count) players")
+        settle(view)
+        // Its line deleted while it plays.
+        if let play = places(view).first?.play { click(view, at: middle(play)) }
+        let doomed = diagrams.playback
+        let line = (view.content.string as NSString).range(of: "![One](clip.mov \"First\")\n")
+        view.textView.insertText("", replacementRange: line)
+        view.content.restyleNow()
+        draw()
+        record("movie: its line deleted while it plays, the player goes", doomed != nil && diagrams.playback == nil && players().isEmpty && doomed?.player.rate == 0,
+               "\(players().count) players, \(view.content.diagrams.count) embeds")
     }
 }

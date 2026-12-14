@@ -34,7 +34,8 @@ extension StyleChecks {
         expect("Tab with a selection in the item", .tab, "- one\n- «two»", .text("- one\n  - «two»"))
         expect("Tab on a first item: nothing", .tab, "- one‸\n- two", .still)
         expect("Tab on the first item under a paragraph: nothing", .tab, "Text\n- one‸", .still)
-        expect("Tab under 1. : three spaces", .tab, "1. one\n2. two‸\n3. three", .text("1. one\n   2. two‸\n3. three"))
+        expect("Tab under 1. : three spaces, and the numbers count again", .tab, "1. one\n2. two‸\n3. three",
+               .text("1. one\n   1. two‸\n2. three"))
         expect("Tab on a task: the box does not count", .tab, "- [ ] one\n- [x] two‸", .text("- [ ] one\n  - [x] two‸"))
         expect("Tab in a quote", .tab, "> - a\n> - b‸", .text("> - a\n>   - b‸"))
         expect("Tab one level deeper", .tab, "- a\n  - b\n  - c‸", .text("- a\n  - b\n    - c‸"))
@@ -85,7 +86,165 @@ extension StyleChecks {
         expect("Tab in front matter: as before", .tab, "---\nlist:\n  - one\n  - two‸\n---\n\nText\n", .plain)
         expect("Tab on a plain line: as before", .tab, "one\ntwo‸", .plain)
         expect("Tab on a rule: as before", .tab, "- a\n- - -‸", .plain)
-        expect("Tab with a selection over two lines: as before", .tab, "- a\n- «b\n- c»", .plain)
+        expect("Tab with a selection over two lines and a heading: as before", .tab, "- a\n- «b\n# c»", .plain)
+        expect("Tab with a selection over an item and a paragraph: as before", .tab, "- a\n- «b\nText»", .plain)
+        expect("Tab with a selection from a paragraph: as before", .tab, "Te«xt\n- b»", .plain)
+        expect("Tab with a selection into code: as before", .tab, "- a\n- «b\n```\nx»\n```\n", .plain)
+
+        // Numbers: the list counts by one again, whatever its numbers were.
+        expect("Tab joins a numbered list under the item above: the next number", .tab, "1. a\n   1. x\n2. b‸\n3. c",
+               .text("1. a\n   1. x\n   2. b‸\n2. c"))
+        expect("Tab: a blank line does not end the list", .tab, "1. a\n2. b‸\n\n3. c", .text("1. a\n   1. b‸\n\n2. c"))
+        expect("Tab: 1. 1. 1. counts by one", .tab, "1. a\n1. b‸\n1. c",
+               .text("1. a\n   1. b‸\n2. c"))
+        expect("Tab: 1, 2, 5 counts by one", .tab, "1. a\n2. b‸\n5. c", .text("1. a\n   1. b‸\n2. c"))
+        expect("Tab: a list with ) is another list", .tab, "1. a\n2. b‸\n3) c", .text("1. a\n   1. b‸\n3) c"))
+        expect("Tab: a quote of another depth ends the list", .tab, "1. a\n2. b‸\n> 3. q\n3. c", .text("1. a\n   1. b‸\n> 3. q\n3. c"))
+        expect("Tab: code ends the list, its numbers stay", .tab, "1. a\n2. b‸\n```\n3. x\n```\n",
+               .text("1. a\n   1. b‸\n```\n3. x\n```\n"))
+        expect("Tab in a quote counts again", .tab, "> 1. a\n> 2. b‸\n> 3. c", .text("> 1. a\n>    1. b‸\n> 2. c"))
+        expect("⇧Tab: the item joins the list out, the items it left start at 1", .backtab,
+               "1. a\n   1. b\n   2. c‸\n   3. d\n2. e", .text("1. a\n   1. b\n2. c‸\n   1. d\n3. e"))
+        expect("⌫ on an indented numbered item: out, and the numbers count", .deleteBackward, "1. a\n   1. ‸b\n2. c",
+               .text("1. a\n2. ‸b\n3. c"))
+        expect("⌫ on a first item at the top: the next one takes its number", .deleteBackward, "1. ‸a\n2. b\n3. c",
+               .text("‸a\n1. b\n2. c"))
+        expect("⌫ on a middle item at the top: the next one takes its number", .deleteBackward, "1. a\n2. ‸b\n3. c",
+               .text("1. a\n‸b\n2. c"))
+        expect("⇧Tab: 9 becomes 10, its nested line moves with it", .backtab, "8. a\n   1. b‸\n9. c\n   nested",
+               .text("8. a\n9. b‸\n10. c\n    nested"))
+        expect("⌫: 10 becomes 9, its nested line moves back", .deleteBackward, "9. ‸a\n10. b\n    x\n11. c",
+               .text("‸a\n9. b\n   x\n10. c"))
+        expect("⌫ on a bullet: the numbers are not touched", .deleteBackward, "- ‸a\n2. b", .text("‸a\n2. b"))
+        expect("Tab on the first item of a list from 5 under a bullet: the rest stays from 5", .tab, "- p\n5. a‸\n6. b",
+               .text("- p\n  1. a‸\n5. b"))
+
+        // Several items.
+        expect("Tab on three selected items: in together, counted", .tab, "1. a\n2. «b\n3. c\n4. d»\n5. e",
+               .text("1. a\n   1. «b\n   2. c\n   3. d»\n2. e"))
+        expect("⇧Tab on three selected items: out together", .backtab, "- a\n  - «b\n  - c\n  - d»\n- e",
+               .text("- a\n- «b\n- c\n- d»\n- e"))
+        expect("⇧Tab on three numbered items: out, counted", .backtab, "1. a\n   1. «b\n   2. c\n   3. d»\n2. e",
+               .text("1. a\n2. «b\n3. c\n4. d»\n5. e"))
+        expect("Tab on several in a list with a repeat: both lists count by one", .tab,
+               "1. a\n2. «b\n2. c»\n3. d", .text("1. a\n   1. «b\n   2. c»\n2. d"))
+        expect("⇧Tab on several in a 1. 1. 1. list: each list counts by one", .backtab,
+               "1. a\n   1. «b\n   1. c»\n   1. d\n2. e", .text("1. a\n2. «b\n3. c»\n   1. d\n4. e"))
+        expect("Tab on several over two lists: the list left counts by one past the moved ones", .tab,
+               "1. a\n2. «b\n- separator\n1. c»\n1. d\n1. e", .text("1. a\n   1. «b\n   - separator\n   1. c»\n2. d\n3. e"))
+        expect("Tab on several over two lists that count: both count again", .tab,
+               "1. a\n2. «b\n- separator\n1. c»\n2. d", .text("1. a\n   1. «b\n   - separator\n   1. c»\n2. d"))
+        expect("⇧Tab on several into a list with a repeat: it counts by one", .backtab,
+               "1. a\n   1. «b\n   2. c»\n3. d", .text("1. a\n2. «b\n3. c»\n4. d"))
+        expect("Tab on several into a list with a gap: it counts by one, the gap closed", .tab,
+               "1. a\n   1. x\n   3. y\n2. «b\n3. c»\n4. d", .text("1. a\n   1. x\n   2. y\n   3. «b\n   4. c»\n2. d"))
+        expect("⇧Tab on a bullet and a numbered item: the numbered one starts a list after the bullet", .backtab,
+               "1. a\n   - «b\n   1. c»\n1. d", .text("1. a\n- «b\n1. c»\n2. d"))
+        expect("Tab on a bullet and a numbered item: the list after the bullet is its own, the one above counts", .tab,
+               "1. a\n   1. x\n   1. y\n- «b\n1. c»\n1. d", .text("1. a\n   1. x\n   2. y\n   - «b\n   1. c»\n2. d"))
+        expect("Tab on a bullet between two numbered lists: they are one list now", .tab, "1. a\n2. b\n- note‸\n1. c\n2. d",
+               .text("1. a\n2. b\n   - note‸\n3. c\n4. d"))
+        expect("⇧Tab on a bullet nested in a numbered list: the part below counts on its own, from its first number", .backtab,
+               "1. a\n2. b\n   - note‸\n3. c\n3. d", .text("1. a\n2. b\n- note‸\n3. c\n4. d"))
+        expect("⌫ on an empty bullet between two numbered lists: they are one list now", .deleteBackward,
+               "1. a\n2. b\n- ‸\n1. c\n2. d", .text("1. a\n2. b\n‸\n3. c\n4. d"))
+        expect("⌫ at the start of a top item in 1. 1. 1. 1.: the items above count too", .deleteBackward,
+               "1. a\n1. b\n1. ‸c\n1. d", .text("1. a\n2. b\n‸c\n1. d"))
+        expect("Tab on several: the first cannot go, nothing moves", .tab, "- «a\n- b»", .still)
+        expect("⇧Tab on several at no indent: nothing moves", .backtab, "- «a\n- b»", .still)
+        expect("Tab on several: nested lines go along, nested items once", .tab, "- a\n- «b\n  - x\n- c»",
+               .text("- a\n  - «b\n    - x\n  - c»"))
+        expect("Tab on several over a blank line", .tab, "- a\n- «b\n\n- c»", .text("- a\n  - «b\n\n  - c»"))
+        expect("Tab on several: a selection ending at a line start leaves that line", .tab, "- a\n«- b\n- c\n»- d",
+               .text("- a\n  «- b\n  - c\n»- d"))
+        expect("Tab on several in a quote", .tab, "> - a\n> - «b\n> - c»", .text("> - a\n>   - «b\n>   - c»"))
+
+        // His other edits: the selection «…» replaced by `typed`, as deleting, cutting, pasting or
+        // typing over it do; then the lists at its ends count by one. `after` without the count:
+        // nothing to count.
+        func edited(_ name: String, _ before: String, _ typed: String, _ after: String) {
+            let (text, range) = marked(before)
+            let pending = ListEdit.pending(range: range, replacement: typed, in: text as NSString)
+            let made = (text as NSString).replacingCharacters(in: range, with: typed)
+            let caret = NSRange(location: range.location + (typed as NSString).length, length: 0)
+            var result = made
+            if let pending {
+                let map = Styler.style(made)
+                if let change = ListEdit.counted(pending, selection: caret, text: made as NSString, codeBlocks: map.codeBlocks,
+                                                 tables: map.tables, body: map.body) {
+                    result = (made as NSString).replacingCharacters(in: change.range, with: change.text)
+                }
+            }
+            record("lists: \(name)", result == after, "got \(result.debugDescription), want \(after.debugDescription)")
+        }
+        let five = "1. a\n2. b\n3. c\n4. d\n5. e"
+        edited("his case: the whole line 3. c deleted", "1. a\n2. b\n«3. c\n»4. d\n5. e", "", "1. a\n2. b\n3. d\n4. e")
+        edited("two lines deleted", "1. a\n«2. b\n3. c\n»4. d\n5. e", "", "1. a\n2. d\n3. e")
+        edited("a line deleted from its end to the end of the next", "1. a\n2. b«\n3. c»\n4. d\n5. e", "",
+               "1. a\n2. b\n3. d\n4. e")
+        edited("⌫ or forward delete joins two items", "1. a\n2. b«\n»3. c\n4. d\n5. e", "", "1. a\n2. b3. c\n3. d\n4. e")
+        edited("two items pasted in the middle", "1. a\n2. b\n«»3. c\n4. d\n5. e", "1. p\n2. q\n",
+               "1. a\n2. b\n3. p\n4. q\n5. c\n6. d\n7. e")
+        edited("one item pasted at the end of an item", "1. a\n2. b«»\n3. c", "\n9. p", "1. a\n2. b\n3. p\n4. c")
+        edited("typing over a selection across items", "1. a\n2. «b\n3. c»\n4. d\n5. e", "x", "1. a\n2. x\n3. d\n4. e")
+        edited("two lists joined by deleting what stood between", "1. a\n2. b\n\n«Text\n\n»1. c\n2. d", "",
+               "1. a\n2. b\n\n3. c\n4. d")
+        edited("a list from 5 stays from 5", "5. a\n«6. b\n»7. c\n8. d", "", "5. a\n6. c\n7. d")
+        edited("the first item deleted: the next takes its number", "«1. a\n»2. b\n3. c", "", "1. b\n2. c")
+        edited("the first item of a list from 5 deleted", "«5. a\n»6. b\n7. c", "", "5. b\n6. c")
+        edited("the first items deleted from a paragraph above", "Te«xt\n\n1. a\n2. b\n»3. c\n4. d", "", "Te3. c\n1. d")
+        edited("1. 1. 1. with a line deleted", "1. a\n«1. b\n»1. c\n1. d", "", "1. a\n2. c\n3. d")
+        edited("a gap above the edit is closed", "1. a\n4. b\n«5. c\n»6. d", "", "1. a\n2. b\n3. d")
+        edited("a nested list counts on its own", "1. a\n   1. x\n«   2. y\n»   3. z\n2. b", "",
+               "1. a\n   1. x\n   2. z\n2. b")
+        edited("an item deleted with its nested lines", "1. a\n«2. b\n   1. x\n»3. c\n4. d", "", "1. a\n2. c\n3. d")
+        edited("9 becomes 10 after a paste, its nested line moves", "8. a«»\n9. b\n   nested", "\n8. p",
+               "8. a\n9. p\n10. b\n    nested")
+        edited("in a quote", "> 1. a\n«> 2. b\n»> 3. c", "", "> 1. a\n> 2. c")
+        edited("with \\r\\n line endings", "1. a\r\n«2. b\r\n»3. c\r\n", "", "1. a\r\n2. c\r\n")
+        edited("the marker taken by a selection: the item below takes its number", "1. a\n2. b\n«3. »c\n4. d", "",
+               "1. a\n2. b\nc\n3. d")
+        edited("the last item deleted: nothing else changes", "1. a\n2. b«\n3. c»", "", "1. a\n2. b")
+        edited("a line deleted in a fence indented by one space: the code stays", "1. a\n ```\n1. x\n«2. y\n»3. z\n ```\n", "",
+               "1. a\n ```\n1. x\n3. z\n ```\n")
+        edited("a line deleted in a fence in an item: the code stays", "1. a\n   ```\n   1. x\n«   2. y\n»   3. z\n   ```\n2. b", "",
+               "1. a\n   ```\n   1. x\n   3. z\n   ```\n2. b")
+        edited("a bullet list: nothing", "- a\n«- b\n»- c", "", "- a\n- c")
+        edited("the last item cut: the list above counts by one", "1. a\n1. b\n«1. c\n»", "", "1. a\n2. b\n")
+        edited("the marker taken in the middle of 1. 1. 1. 1.: the list above counts too", "1. a\n1. b\n«1. »c\n1. d", "",
+               "1. a\n2. b\nc\n1. d")
+        edited("a quoted first item deleted, its > left: the next takes its number", "> «1. a\n> »2. b\n> 3. c", "",
+               "> 1. b\n> 2. c")
+        edited("a pasted item with no line end", "1. a\n«- »b\n2. c", "7. ", "1. a\n2. b\n3. c")
+        edited("three items pasted into an empty file, no line end after", "«»", "1. a\n2. b\n3. c", "1. a\n2. b\n3. c")
+        edited("a list from 3 pasted into an empty file stays from 3", "«»", "3. a\n3. b\n", "3. a\n4. b\n")
+        edited("a separate list pasted after a list keeps its own numbers", "1. a\n2. b«»", "\n\nNext\n\n1. c\n2. d",
+               "1. a\n2. b\n\nNext\n\n1. c\n2. d")
+        edited("two items pasted before the first of a list from 5: it stays from 5", "«»5. a\n6. b", "1. p\n2. q\n",
+               "5. p\n6. q\n7. a\n8. b")
+        do {
+            // ⇧⌘7 on a bullet between numbered items.
+            let (text, selection) = marked("1. a\n- b‸\n2. c\n3. d")
+            let made = FormatEdit.edit(.numberedList, selection: selection, text: text as NSString, clipboard: nil,
+                                       codeBlocks: Styler.style(text).codeBlocks)
+            var result = text
+            if let made, let pending = ListEdit.pending(range: made.range, replacement: made.text, in: text as NSString) {
+                result = (text as NSString).replacingCharacters(in: made.range, with: made.text)
+                let map = Styler.style(result)
+                if let change = ListEdit.counted(pending, selection: made.selection, text: result as NSString,
+                                                 codeBlocks: map.codeBlocks, tables: map.tables, body: map.body) {
+                    result = (result as NSString).replacingCharacters(in: change.range, with: change.text)
+                }
+            }
+            record("lists: ⇧⌘7 on a bullet between numbered items: the list counts by one", result == "1. a\n2. b\n3. c\n4. d",
+                   result.debugDescription)
+        }
+        record("lists: typing a letter in an item reads nothing", ListEdit.pending(range: NSRange(location: 4, length: 0),
+               replacement: "x", in: five as NSString) == nil, "a pending count")
+        record("lists: ⌫ on a digit of a marker reads nothing", ListEdit.pending(range: NSRange(location: 5, length: 1),
+               replacement: "", in: five as NSString) == nil, "a pending count")
+        record("lists: typing a digit in a marker reads nothing", ListEdit.pending(range: NSRange(location: 5, length: 0),
+               replacement: "1", in: five as NSString) == nil, "a pending count")
 
         // Return on an item Tab moved in goes out one level.
         let (text, caret) = marked("- one\n- ‸")

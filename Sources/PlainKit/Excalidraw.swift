@@ -1,5 +1,9 @@
-#if os(macOS)
+#if canImport(UIKit)
+import UIKit
+import CoreText
+#else
 import AppKit
+#endif
 
 /// An Excalidraw file, read and drawn natively: no web view, no network. The file is only read.
 ///
@@ -462,7 +466,7 @@ private struct Lettering {
         return max(box, CGFloat(lines.reduce(0) { $0 + CTLineGetGlyphCount($1) }) * size * size / 2)
     }
 
-    /// Excalidraw's own font when it is installed, else the hand-drawn font every Mac has.
+    /// Excalidraw's own font when it is installed, else the hand-drawn font every Mac and iPhone has.
     private static func font(family: Int, size: CGFloat) -> CTFont {
         let names: [String]
         switch family {
@@ -1033,5 +1037,3 @@ private struct Piece {
         }
     }
 }
-
-#endif

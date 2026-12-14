@@ -211,4 +211,44 @@ final class EditorTests: XCTestCase {
         XCTAssertLessThanOrEqual(rect.maxY,e.contentOffset.y+e.bounds.height-e.adjustedContentInset.bottom,"Typing must keep the actual drawn caret in view")
     }
 
+    /// Asked on 14 Dec 2026: striped squares in a table on the iPhone. A table row's glyphs are
+    /// placed one by one, which cleared UIKit's "not shown" flag of the hidden markers and of the
+    /// line ending, and UIKit drew them as striped boxes.
+    func testHiddenMarksInTableRowsStayNotShown() {
+        let source="""
+        | Type | To get |
+        |---|---|
+        | `/table` then Return | A new table |
+        | **Bold** and [a link](https://example.com) | A note<!-- note: check this --> here |
+        | Tab in a table | The next cell |
+
+        After the table.
+        """
+        let e=PlainPhoneEditor(frame:CGRect(x:0,y:0,width:393,height:600))
+        e.source=source
+        let s=source as NSString
+        for (state,caret) in [("caret after the table",s.range(of:"After the table").location),("caret in a cell",s.range(of:"The next cell").location)] {
+            e.selectedRange=NSRange(location:caret,length:0)
+            e.layoutIfNeeded()
+            RunLoop.main.run(until:Date().addingTimeInterval(0.5))
+            e.layoutIfNeeded()
+            let layout=e.layoutManager
+            var hidden=0
+            var line=s.lineRange(for:NSRange(location:0,length:0))
+            while s.substring(with:line).hasPrefix("|") {
+                let glyphs=layout.glyphRange(forCharacterRange:line,actualCharacterRange:nil)
+                for glyph in glyphs.location..<NSMaxRange(glyphs) {
+                    let character=layout.characterIndexForGlyph(at:glyph)
+                    let drawsNothing=layout.propertyForGlyph(at:glyph).contains(.null) || s.character(at:character) == 10
+                    guard drawsNothing else { continue }
+                    hidden += 1
+                    XCTAssertTrue(layout.notShownAttribute(forGlyphAt:glyph),"\(state): \(s.substring(with:NSRange(location:character,length:1)).debugDescription) at \(character) in \(s.substring(with:line).debugDescription) would draw as a striped box")
+                }
+                line=s.lineRange(for:NSRange(location:NSMaxRange(line),length:0))
+            }
+            XCTAssertGreaterThan(hidden,10,"\(state): the rows' hidden markers and line endings were found")
+        }
+        XCTAssertEqual(e.source,source)
+    }
+
 }

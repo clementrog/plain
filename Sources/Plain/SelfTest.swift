@@ -74,6 +74,7 @@ final class SelfTest {
             ("line-links", SelfTest.testLineLinks),
             ("mention", SelfTest.testMention),
             ("commands", SelfTest.testCommands),
+            ("media", SelfTest.testMedia),
             ("contents", SelfTest.testContents),
             ("notes", SelfTest.testNotes),
             ("block notes", SelfTest.testBlockNotes),

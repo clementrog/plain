@@ -21,7 +21,8 @@ Signed and notarized. Unzip it and drag it to Applications.
 - Leaves the file exactly as you typed it
 - Continues lists, tasks and quotes when you press <kbd>Return</kbd>
 - Draws tables. Type `/table`, then <kbd>Return</kbd>, to add one
-- Shows local pictures and Excalidraw drawings on their own line. Add a caption with `![Alt](shot.png "Login screen")`
+- Shows local pictures, Excalidraw drawings and videos (`.mov`, `.mp4`) on their own line. Add a caption with `![Alt](shot.png "Login screen")`
+- Adds one with `/picture`, `/movie` or `/drawing`, a drop from Finder, or <kbd>⌘V</kbd> with a screenshot. A file from elsewhere is copied next to your note
 - Links to another doc when you type `@`
 - Opens links like `plan.md:42` at that line
 - Opens YAML too
@@ -147,6 +148,17 @@ Contributions are welcome. For anything bigger than a small fix, open an [issue]
 The iOS 26 app uses the local PlainKit package. Run `ios/bin/build` with Xcodegen installed. It generates the Xcode project and runs hosted tests headlessly on a simulator named `Plain iphone-core`. Set `PLAIN_SIMULATOR='platform=iOS Simulator,id=UDID'` to use your isolated device. Do not open Simulator.app for these checks.
 
 Build the Mac file bridge with `swift build --product plain-bridge`. It listens only on `127.0.0.1:7493` and accepts files under `~/projects`, `~/clients` and `~/.claude/plans`. Every request checks the Tailscale host, owner login and pairing token. Recents includes up to 5,000 files changed in 14 days. Source files are written only after an explicit Save with a matching content hash. Send to Agent on the phone (a file from a Mac only) saves first, then asks the bridge, which checks the file is still the saved version and runs the installed Plain's `--send`: the same session and message as ⇧⌘D, with the Mac's reason when it cannot send. Each tap carries an id, so a retry never sends twice.
+
+The phone shows the pictures, Excalidraw drawings and local movies beside a note from a Mac through one more route, `GET /v1/asset?doc=<the note>&path=<the file, from the note's folder>`. It keeps every check above and adds its own:
+
+- Read only, and only for a note the phone could open at that moment: the same allowed folders, and the note must still be there.
+- Only a regular file beside the note or under its folder. No `..`, no absolute path, no hidden name, no symbolic link anywhere on the way (`O_NOFOLLOW_ANY`), no folder listing.
+- Only the kinds the phone renders: PNG, JPEG, GIF, WebP, HEIC, TIFF, BMP, PDF, `.excalidraw`, `.mov`, `.mp4` and `.m4v`. Anything else, a Markdown file too, is refused.
+- A `Range` header is required and an answer holds 4 MiB at most, so no movie is ever read whole into memory. A picture or drawing over 20 MB is refused with its size (413).
+- Each answer carries an `ETag` of the file's size, date and identity. The phone asks for the rest of a file with `If-Match`, so a file replaced on the way is never mixed with its older bytes, and checks a file it has with `If-None-Match`.
+- One asset is read at a time, apart from saves and the other routes.
+
+The phone keeps each picture or drawing it fetched whole in its Caches folder, for that Mac, note and path, 200 MB in all, and checks it with `If-None-Match` on the next open. It plays a movie from the Mac piece by piece without storing it.
 
 At landing, explicitly run `scripts/install-bridge.sh` to install the per-user LaunchAgent. Run the installed `~/Library/Application Support/PlainBridge/plain-bridge --token` locally to see its pairing token, or `--new-token` to rotate it. Configure Tailscale Serve with `tailscale serve --bg --https=7492 http://127.0.0.1:7493`, keep Funnel off, then add that Mac's HTTPS tailnet address and token in the phone's Settings. Serve supplies the owner login header.
 

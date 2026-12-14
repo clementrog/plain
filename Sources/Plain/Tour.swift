@@ -731,6 +731,38 @@ final class Tour {
         await driver.press("z", [.command])
         await contents()
         await tabRow()
+        await mediaDrop()
+    }
+
+    /// Two pictures dropped from Finder on a note: copied next to it, each on its own line.
+    private func mediaDrop() async {
+        let url = driver.write("tour/media/trip.md", "# Trip notes\n\nThe two views from the ridge, before and after the fog.\n\n")
+        let first = driver.write("tour/elsewhere/ridge morning.png", Array(driver.picture(width: 640, height: 360)))
+        let second = driver.write("tour/elsewhere/ridge noon.png", Array(driver.picture(width: 480, height: 320)))
+        guard let note = await driver.open(url), let window = driver.window(note) else { return miss("media-drop", "trip.md did not open") }
+        await front(note)
+        let view = driver.textView(note)
+        let end = (view.string as NSString).length
+        let line = view.firstRect(forCharacterRange: NSRange(location: end, length: 0), actualRange: nil)
+        let board = NSPasteboard(name: NSPasteboard.Name("plain-tour-drop-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.writeObjects([first as NSURL, second as NSURL])
+        _ = view.performDragOperation(MediaDrop(pasteboard: board, location: window.convertPoint(fromScreen: NSPoint(x: line.minX + 2, y: line.midY)),
+                                                window: window))
+        func drawn() -> Bool {
+            let places = view.diagrams.rects(in: view.bounds)
+            return places.count == 2 && places.allSatisfy { $0.reason == nil }
+        }
+        await driver.until(3) { drawn() }
+        await caret(at: 0, in: note)
+        print("TOUR: media places \(view.diagrams.rects(in: view.bounds).map { "\($0.shape.destination) \($0.rect) \($0.reason ?? "drawn")" })")
+        await state("media-drop", "Two pictures dropped from Finder on trip.md: copied next to it, each on its own line, light",
+                    drawn(), "\(note.content.snapshot().debugDescription)", settle: 1)
+        await appearance(true)
+        await state("media-drop-dark", "The same, dark", drawn(), "the pictures went", settle: 1)
+        await appearance(false)
+        await close(note)
     }
 
     /// A table of contents, the contents card and Go to Section.

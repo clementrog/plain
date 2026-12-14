@@ -29,6 +29,11 @@ package struct DiagramShape: Equatable {
     /// Where the file is, as written.
     package var destination: String
     package var caption: String?
+    /// Where the path and the words of the title are in the source, counted from the start of
+    /// `range`, so they go with it when it moves. Nil for a reference, `![alt][ref]`: they are in
+    /// its definition.
+    package var path: NSRange?
+    package var title: NSRange?
 }
 
 /// An inline element whose markers are hidden: bold, italic, struck, code, a link, an image, a note.
@@ -476,14 +481,11 @@ private struct Walker: MarkupVisitor {
         let content = contentEnd(of: image)
         if let range {
             style(link: range, textEndsAt: content, destination: image.source, bracketAt: 1)
-#if os(macOS)
             diagram(image, range)
-#endif
         }
         return range
     }
 
-#if os(macOS)
     private mutating func diagram(_ image: Image, _ range: Range<Int>) {
         guard let destination = image.source, Diagrams.fileExtension(destination) != nil,
               image.parent is Paragraph, image.parent?.parent is Markdown.Document,
@@ -495,7 +497,13 @@ private struct Walker: MarkupVisitor {
         guard range.upperBound <= source.lineEnds[line], isBlank(source.lineStarts[line]..<range.lowerBound),
               isBlank(range.upperBound..<source.lineEnds[line]) else { return }
         let title = image.title?.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        diagrams.append(DiagramShape(range: NSRange(range), destination: destination, caption: title?.isEmpty == false ? title : nil))
+        var shape = DiagramShape(range: NSRange(range), destination: destination, caption: title?.isEmpty == false ? title : nil)
+        if let address = inlines.last(where: { $0.range == shape.range })?.fold {
+            let parts = parts(ofAddress: address.location..<NSMaxRange(address))
+            shape.path = NSRange(location: parts.path.lowerBound - range.lowerBound, length: parts.path.count)
+            shape.title = parts.title.map { NSRange(location: $0.lowerBound - range.lowerBound, length: $0.count) }
+        }
+        diagrams.append(shape)
         paint(.diagram, source.lineStarts[line]..<source.lineLimit(line))
         // The alt text is dimmed like its markers when the source shows.
         for index in range where styles[index] & Style.link.rawValue != 0 {
@@ -503,7 +511,30 @@ private struct Walker: MarkupVisitor {
         }
     }
 
-#endif
+    /// In what is between the `(` and `)` of an image, `path "title"`: where the path is, and the
+    /// words of the title between their quotes.
+    private func parts(ofAddress address: Range<Int>) -> (path: Range<Int>, title: Range<Int>?) {
+        func isBlank(_ index: Int) -> Bool {
+            [Unit.space, Unit.tab, Unit.newline, Unit.carriageReturn].contains(source.units[index])
+        }
+        var index = address.lowerBound
+        while index < address.upperBound, isBlank(index) { index += 1 }
+        let start = index
+        if at(index) == Unit.less {
+            while index < address.upperBound, at(index) != Unit.greater { index += at(index) == Unit.backslash ? 2 : 1 }
+            index = min(index + 1, address.upperBound)
+        } else {
+            while index < address.upperBound, !isBlank(index) { index += 1 }
+        }
+        let path = start..<index
+        while index < address.upperBound, isBlank(index) { index += 1 }
+        var close = address.upperBound
+        while close > index, isBlank(close - 1) { close -= 1 }
+        let closes: [UInt16: UInt16] = [Unit.quote: Unit.quote, Unit.apostrophe: Unit.apostrophe, Unit.openParen: Unit.closeParen]
+        guard close - index >= 2, let open = at(index), let closing = closes[open], at(close - 1) == closing else { return (path, nil) }
+        return (path, index + 1..<close - 1)
+    }
+
     /// Visits the children and tells where the last of them ends.
     private mutating func contentEnd(of node: Markup) -> Int? {
         var end: Int?

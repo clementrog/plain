@@ -10,7 +10,7 @@ struct PlainApp: App {
     var body: some Scene { WindowGroup { PlainScreen(document:document).preferredColorScheme(fixtureScheme) } }
     private var fixtureScheme:ColorScheme? {
         #if DEBUG || PLAIN_TESTING
-        if let screen=ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] { return screen == "dark" ? .dark : .light }
+        if let screen=ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] { return screen == "dark" || screen.hasSuffix("-dark") ? .dark : .light }
         #endif
         return nil
     }
@@ -26,6 +26,7 @@ private struct PlainScreen: View {
     @State private var search=""
     @State private var settings=false
     @State private var files=false
+    @State private var folders=false
     @State private var contents=false
     @State private var share=false
     @State private var unsaved=false
@@ -81,11 +82,14 @@ private struct PlainScreen: View {
         .onReceive(incoming.$request) { request in if started,let request { receive(request) } }
         .onChange(of:document.current?.id) { _,_ in selected=false;compact=false;scrollAnchor=0;contents=false }
         .onChange(of:phase) { _,value in
-            if value == .active { document.startPolling();Task { await document.verifyCurrent();await document.refresh() } }
+            if value == .active { document.startPolling();document.embeds?.recheck();Task { await document.verifyCurrent();await document.refresh() } }
             else { document.stopPolling();Task { await document.flush() } }
         }
         .sheet(isPresented:$settings) { MacSettings(document:document) }
         .sheet(isPresented:$files) { FilePicker { url in files=false;receive(IncomingFile(url:url,inPlace:true)) } }
+        .sheet(isPresented:$folders) {
+            FilePicker(folder:document.current.map { URL(fileURLWithPath:$0.source.path).deletingLastPathComponent() }) { url in folders=false;Task { await document.grantFolder(url) } }
+        }
         .sheet(isPresented:$contents) {
             NavigationStack {
                 List(Array((editor?.headings ?? []).enumerated()),id:\.offset) { _,heading in
@@ -193,7 +197,7 @@ private struct PlainScreen: View {
                 if destination.hasPrefix("#") { editor?.jump(toAnchor:String(destination.dropFirst())) }
                 else if let url=URL(string:destination),["http","https","mailto"].contains(url.scheme ?? "") { UIApplication.shared.open(url) }
                 else { leaving { Task { await document.openRelative(destination) } } }
-            },onScroll:{ y in
+            },onEmbedAction:{ _ in folders=true },onScroll:{ y in
                 guard abs(y-scrollAnchor) >= 12 else { return }
                 let shrinking=y > scrollAnchor;scrollAnchor=y
                 withAnimation(reduceMotion ? .easeInOut(duration:0.2) : .spring(duration:shrinking ? 0.36 : 0.42,bounce:shrinking ? 0 : 0.18)) { compact=shrinking }
@@ -260,6 +264,8 @@ private struct EditorSurface: UIViewRepresentable {
     @ObservedObject var document:Document
     var onReady:(PlainPhoneEditor)->Void
     var onLink:(String)->Void
+    /// A block offers to choose the note's folder: see EmbedStore.
+    var onEmbedAction:(String)->Void
     var onScroll:(CGFloat)->Void
     func makeUIView(context:Context) -> PlainPhoneEditor {
         let view=PlainPhoneEditor()
@@ -267,6 +273,12 @@ private struct EditorSurface: UIViewRepresentable {
         view.accessibilityIdentifier="document-editor"
         view.isYAML=document.yaml;view.source=document.text;view.isEditable=document.editable;view.readOnlyReason=document.offline ? "Read-only: Mac offline" : "Read-only: file not yet verified"
         view.onLink=onLink
+        // The pictures, drawings and movies beside the note: asked of the note's own store.
+        if !document.yaml {
+            view.onEmbed={ [weak document] in document?.embeds?.file($0) ?? .pending }
+            view.onEmbedAction=onEmbedAction
+            document.embedsChanged={ [weak view] in view?.embedsChanged($0) }
+        }
         view.onTextChange={ [weak view,weak document] in if let view { document?.edit(view.source) } }
         view.onSelection={ [weak document,weak coordinator=context.coordinator] selection,top in
             guard coordinator?.restoring == false else { return }
@@ -318,11 +330,15 @@ private struct EditorSurface: UIViewRepresentable {
 }
 
 private struct FilePicker: UIViewControllerRepresentable {
+    /// Set to choose a folder instead of a file: the picker opens on this one.
+    var folder:URL??=nil
     var selected:(URL)->Void
     func makeCoordinator() -> Coordinator { Coordinator(selected) }
     func makeUIViewController(context:Context) -> UIDocumentPickerViewController {
-        let types=[UTType(filenameExtension:"md"),UTType(filenameExtension:"markdown"),UTType(filenameExtension:"yml"),UTType(filenameExtension:"yaml")].compactMap { $0 }
-        let picker=UIDocumentPickerViewController(forOpeningContentTypes:types,asCopy:false);picker.delegate=context.coordinator;return picker
+        let types=folder != nil ? [UTType.folder] : [UTType(filenameExtension:"md"),UTType(filenameExtension:"markdown"),UTType(filenameExtension:"yml"),UTType(filenameExtension:"yaml")].compactMap { $0 }
+        let picker=UIDocumentPickerViewController(forOpeningContentTypes:types,asCopy:false);picker.delegate=context.coordinator
+        if let folder,let folder { picker.directoryURL=folder }
+        return picker
     }
     func updateUIViewController(_ controller:UIDocumentPickerViewController,context:Context) {}
     final class Coordinator:NSObject,UIDocumentPickerDelegate {
@@ -355,7 +371,8 @@ private struct MacSettings: View {
     var body:some View {
         NavigationStack {
             Form {
-                if !document.macs.isEmpty { Section("Macs") { ForEach(document.macs) { mac in VStack(alignment:.leading) { Text(mac.name);Text(mac.address).font(.caption).foregroundStyle(.secondary) } } } }
+                if !document.macs.isEmpty { Section("Macs") { ForEach(document.macs) { mac in VStack(alignment:.leading) { Text(mac.name);Text(mac.address).font(.caption).foregroundStyle(.secondary) } }
+                    .onDelete { rows in for mac in rows.map({ document.macs[$0] }) { Task { await document.removeMac(mac) } } } } }
                 Section("Add a Mac") {
                     TextField("Name",text:$name)
                     TextField("HTTPS tailnet address",text:$address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()

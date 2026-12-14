@@ -5,7 +5,8 @@ import Foundation
 /// what the parser found in it in; one replacement and the caret after it out, or nil where
 /// Return types a plain line ending. The text view makes the replacement as one undo step.
 ///
-/// Not in front matter or tables, and in code only the line's leading blanks go on.
+/// Not in front matter or tables, and in code only the line's leading blanks go on. A numbered
+/// list counts by one again, see `ListEdit.Steps`.
 package enum ReturnEdit {
     /// The change Return makes, or nil for a plain line ending. `styles` are the parser's, one per
     /// UTF-16 unit, and `body` where the text after the front matter starts.
@@ -24,7 +25,8 @@ package enum ReturnEdit {
         if let block = codeBlocks.first(where: { NSLocationInRange(line.location, $0.range) }) {
             return inCode(block, line: line.location, contentsEnd: contentsEnd, selection: selection, text: text, styles: styles)
         }
-        return continued(line: NSRange(line.location..<contentsEnd), selection: selection, text: text)
+        return continued(line: NSRange(line.location..<contentsEnd), selection: selection, text: text,
+                         code: codeBlocks.map(\.range))
     }
 
     // MARK: Code
@@ -162,7 +164,7 @@ package enum ReturnEdit {
         blanks.reduce(0) { total, character in character == "\t" ? total + 4 - total % 4 : total + 1 }
     }
 
-    private static func continued(line: NSRange, selection: NSRange, text: NSString) -> FormatEdit.Change? {
+    private static func continued(line: NSRange, selection: NSRange, text: NSString, code: [NSRange]) -> FormatEdit.Change? {
         let found = prefix(of: line, in: text)
         guard found.depth > 0 || found.item != nil else { return nil }
         if isRule(NSRange(found.quote..<NSMaxRange(line)), in: text) { return nil }
@@ -171,10 +173,26 @@ package enum ReturnEdit {
         let quote = text.substring(with: NSRange(line.location..<found.quote))
         let isEmpty = (found.end..<NSMaxRange(line)).allSatisfy { TableEdit.isBlank(text.character(at: $0)) }
         if let item = found.item {
-            if !isEmpty { return newLine(quote + nextMarker(item, in: text), selection: selection) }
+            let number = item.number ?? 0
+            if !isEmpty {
+                // The items below count on from the new one.
+                return numbered(newLine(quote + nextMarker(item, in: text), selection: selection), item, found: found,
+                                line: line, in: text, code: code, first: number + 2)
+            }
             // An empty item ends the list: nested, it goes out one level; at the top, the marker goes.
-            let replacement = quote + (outer(item, depth: found.depth, line: line, in: text) ?? "")
-            return replaceLine(line, with: replacement)
+            let out = outer(item, depth: found.depth, line: line, in: text)
+            let change = replaceLine(line, with: quote + (out?.marker ?? ""))
+            // At the top, the item below takes its number: first in its place, or one more than the
+            // item above. Nested, the items left below are nested under it now: their own list, from 1.
+            guard let out else { return numbered(change, item, found: found, line: line, in: text, code: code, first: number) }
+            var joined: ListEdit.Count?
+            if let (_, parent) = out.parent, let parentNumber = parent.number {
+                // In the list it joins, the items below count on from it.
+                let level = ListEdit.Level(depth: found.depth, indent: ListEdit.indentColumns(parent, in: text),
+                                           delimiter: parent.delimiter)
+                joined = ListEdit.Count(start: line.location, level: level, first: parentNumber + 1, changed: line.location)
+            }
+            return numbered(change, item, found: found, line: line, in: text, code: code, first: 1, joined: joined)
         }
         if !isEmpty { return newLine(quote, selection: selection) }
         // An empty quote line steps out of one quote: `> > ` becomes `> `, `> ` an empty line.
@@ -183,10 +201,34 @@ package enum ReturnEdit {
         return replaceLine(line, with: text.substring(with: NSRange(line.location..<last)))
     }
 
+    /// Return's change on an item, then the numbers: its list counts by one, the items below it
+    /// from `first` when no item of the list is above them; `joined`, the list an item going out
+    /// joins, counts by one too, and so do the numbered lists next to the change, which an empty
+    /// bullet that goes may join. A bullet's own list has none.
+    private static func numbered(_ change: FormatEdit.Change, _ item: Item, found: Prefix, line: NSRange, in text: NSString,
+                                 code: [NSRange], first: Int, joined: ListEdit.Count? = nil) -> FormatEdit.Change {
+        var steps = ListEdit.Steps(text, selection: change.selection, code: code)
+        steps.apply([ListEdit.Edit(range: change.range, text: change.text)])
+        steps.selection = change.selection
+        var lists = (joined.map { [$0] } ?? [])
+            + ListEdit.around(change.range.location, change.range.location + (change.text as NSString).length,
+                              in: steps.text, code: steps.code)
+        guard item.number != nil || !lists.isEmpty else { return change }
+        if item.number != nil {
+            // From the line after the one the item ends on: after the new item, or the emptied one.
+            let level = ListEdit.Level(depth: found.depth, indent: ListEdit.indentColumns(item, in: text), delimiter: item.delimiter)
+            let end = change.range.location + (change.text as NSString).length
+            lists.append(ListEdit.Count(start: NSMaxRange(steps.text.lineRange(for: NSRange(location: end, length: 0))),
+                                        level: level, first: first, changed: change.range.location))
+        }
+        steps.count(lists)
+        return steps.change ?? change
+    }
+
     /// For an empty item with an indent: the marker of the next item of the list it is nested in,
-    /// found on a line above with less indent and as many `>`. Without one, the same marker with
-    /// no indent. Nil for an item with no indent.
-    private static func outer(_ item: Item, depth: Int, line: NSRange, in text: NSString) -> String? {
+    /// found on a line above with less indent and as many `>`, and that item with its line.
+    /// Without one, the same marker with no indent. Nil for an item with no indent.
+    private static func outer(_ item: Item, depth: Int, line: NSRange, in text: NSString) -> (marker: String, parent: (NSRange, Item)?)? {
         let indent = columns(text.substring(with: NSRange(item.indentStart..<item.markerStart)))
         guard indent > 0 else { return nil }
         var start = line.location
@@ -201,7 +243,7 @@ package enum ReturnEdit {
             guard found.depth == depth else { break }
             if let parent = found.item {
                 if columns(text.substring(with: NSRange(parent.indentStart..<parent.markerStart))) < indent {
-                    return nextMarker(parent, in: text)
+                    return (nextMarker(parent, in: text), (NSRange(above.location..<contentsEnd), parent))
                 }
             } else if found.quote < contentsEnd, !TableEdit.isBlank(text.character(at: found.quote)) {
                 // Text with no indent: the list ended above.
@@ -210,7 +252,7 @@ package enum ReturnEdit {
         }
         var flat = item
         flat.indentStart = item.markerStart
-        return nextMarker(flat, in: text)
+        return (nextMarker(flat, in: text), nil)
     }
 
     /// A line ending at the selection, then `prefix`: the caret after it.

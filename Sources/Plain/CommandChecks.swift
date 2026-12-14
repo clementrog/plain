@@ -48,7 +48,8 @@ extension StyleChecks {
         // The filter: title words, then aliases.
         let all = Commands.blocks.map(\.title)
         record("slash: the menu lists the blocks in order", all == ["Text", "Heading 1", "Heading 2", "Heading 3", "Bulleted List",
-                                                                  "Numbered List", "Task", "Quote", "Code Block", "Table", "Divider",
+                                                                  "Numbered List", "Task", "Quote", "Code Block", "Table", "Picture", "Movie",
+                                                                  "Drawing", "Divider",
                                                                   "Table of Contents"], "\(all)")
         for (query, expected) in [("", all), ("h2", ["Heading 2"]), ("#", ["Heading 1", "Heading 2", "Heading 3"]),
                                   ("head", ["Heading 1", "Heading 2", "Heading 3"]), ("heading 3", ["Heading 3"]),
@@ -170,8 +171,9 @@ extension StyleChecks {
                all.contains { $0.title == "Show Notes in Margin" && $0.section == .view }
                    && margin.map { Commands.keys($0.keyEquivalent, $0.keyEquivalentModifierMask) } == "⌃⌘M", "")
         let order = all.map(\.section).reduce(into: [Commands.Section]()) { if $0.last != $1 { $0.append($1) } }
-        record("palette: Agent, then Text (Bold to Open Link), Blocks (headings to Table of Contents), Table, Navigate, View, each once",
-               order == [.agent, .text, .blocks, .table, .navigate, .view] && all.filter { $0.section == .blocks }.last?.title == "Table of Contents" && all.filter { $0.section == .text }.map(\.title)
+        record("palette: Agent, then Text (Bold to Open Link), Blocks (headings to Insert Picture, Movie or Drawing…), Table, Navigate, View, each once",
+               order == [.agent, .text, .blocks, .table, .navigate, .view]
+                   && all.filter { $0.section == .blocks }.suffix(2).map(\.title) == ["Table of Contents", "Insert Picture, Movie or Drawing\u{2026}"] && all.filter { $0.section == .text }.map(\.title)
                    == ["Bold", "Italic", "Strikethrough", "Code", "Link", "Open Link"], "\(all.map(\.title))")
         record("palette: no Agent row when the host gives none", Commands.commands(Commands.paletteItems, agent: nil).first?.title == "Bold", "")
         // The Agent row's writer: the record's last write of this very file, not of one whose path starts the same.

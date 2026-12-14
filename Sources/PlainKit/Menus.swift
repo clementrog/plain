@@ -57,6 +57,8 @@ extension PlainEditorView {
         }
         // A list of links to the headings, kept in line with them: see Contents.swift.
         add(format, "Table of Contents", #selector(EditorTextView.insertContents(_:)), "")
+        // A file from the host's chooser, on its own line: see Media.swift.
+        add(format, "Insert Picture, Movie or Drawing\u{2026}", #selector(EditorTextView.insertMedia(_:)), "")
         return format
     }
 
