@@ -41,8 +41,9 @@ final class NoteTests:XCTestCase {
     func testTableNoteUsesMacPlacement() async throws {
         let source="| A | B |\n| --- | --- |\n| one | two |\n"
         editor.source=source;editor.selectedRange=(source as NSString).range(of:"two")
-        try await submit("check this")
-        XCTAssertEqual(editor.source,"<!-- note: check this -->\n"+source)
+        try await submit("a | b")
+        XCTAssertEqual(editor.source,"| A | B |\n| --- | --- |\n| one | two<!-- note: a \\| b --> |\n")
+        editor.undoManager?.undo();XCTAssertEqual(editor.source,source)
     }
     func testFormatCommandsUseMarkdownAndOneUndo() {
         UIPasteboard.general.string=nil

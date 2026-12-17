@@ -214,7 +214,7 @@ enum Remote {
     static func startSync(_ origin: RemoteOrigin) -> Result {
         let path = quote(origin.path)
         return ssh(origin.host, "[ -f \(path) ] || exit 3; [ -x \"$HOME/bin/rex-float\" ] || exit 127; "
-                   + "nohup \"$HOME/bin/rex-float\" sync \(path) >/dev/null 2>&1 </dev/null &")
+                   + "REX_FLOAT_QUIET_OPEN=1 nohup \"$HOME/bin/rex-float\" sync \(path) >/dev/null 2>&1 </dev/null &")
     }
 
     // MARK: On the Mac that owns the file

@@ -789,6 +789,70 @@ extension SelfTest {
         await press("s", [.command])
     }
 
+    /// The note is made where the selection is: in a table and in a code block both taller than the
+    /// window, ⌥⌘M opens the field at the selection, and nothing scrolls, before or after Return.
+    func testNotesInPlace() async {
+        let rows = (1...80).map { "| step \($0) | done \($0) |" }.joined(separator: "\n")
+        let wrapped = (1...30).map { "| step \($0) | done \($0) " + String(repeating: "and a long text that wraps in its cell ", count: 8) + "| again \($0) "
+            + String(repeating: "and another long text that wraps ", count: 8) + "|" }.joined(separator: "\n")
+        let code = (1...80).map { "echo \($0)" }.joined(separator: "\n")
+        let cases = [("a table", "| a | b |\n|---|---|\n\(rows)\n\nlast\n", "done 60", false),
+                     ("a wrapped table", "| a | b | c |\n|---|---|---|\n\(wrapped)\n\nlast\n", "done 20", false),
+                     ("a code block", "Code:\n\n```sh\n\(code)\n```\n\nlast\n", "echo 60", true)]
+        for (index, (name, text, word, isCode)) in cases.enumerated() {
+            let url = write("notes/place-\(index).md", text)
+            guard let document = await open(url) else {
+                check("notes in place: \(name) opens", false)
+                continue
+            }
+            guard await keysArrive(in: document, "notes in place") else { return }
+            let view = textView(document), page = editor(document)
+            func now() -> String { document.content.snapshot() }
+            func top() -> CGFloat { page.contentView.bounds.minY }
+            var field: Notes.Field? { Notes.field?.isShown == true ? Notes.field?.contentViewController as? Notes.Field : nil }
+            let place = (text as NSString).range(of: word)
+            // The caret in a cell; the code selected, as its line is named.
+            view.arm(caret: NSMaxRange(place))
+            if isCode { view.setSelectedRange(place) }
+            view.scrollRangeToVisible(place)
+            let caretAt = page.caretRect(at: NSMaxRange(place))
+            page.contentView.scroll(to: NSPoint(x: page.contentView.bounds.minX, y: (caretAt.maxY + 60 - page.contentView.bounds.height).rounded()))
+            page.reflectScrolledClipView(page.contentView)
+            await drain()
+            let before = top()
+            let nearBottom = abs(page.contentView.bounds.maxY - caretAt.maxY - 60) < 2
+            var shown: NSPopover?
+            let observer = NotificationCenter.default.addObserver(forName: NSPopover.didShowNotification, object: nil, queue: .main) { notification in
+                MainActor.assumeIsolated { shown = notification.object as? NSPopover }
+            }
+            await press("m", [.command, .option])
+            await until(3) { shown != nil && shown === Notes.field }
+            NotificationCenter.default.removeObserver(observer)
+            let box = field?.view.window?.frame ?? .zero
+            let caretOnScreen = view.window!.convertToScreen(view.convert(caretAt, to: nil))
+            check("notes in place: ⌥⌘M in \(name) opens the field at the selection, nothing scrolls",
+                  nearBottom && before > 0 && top() == before && box.insetBy(dx: -8, dy: -8).intersects(caretOnScreen),
+                  "near the bottom \(nearBottom), scroll \(before) → \(top()), field \(box), caret \(caretOnScreen)")
+            await type("check it")
+            await press(.returnKey)
+            await until(2) { field == nil }
+            await drain()
+            let added = isCode ? text.replacingOccurrences(of: "```sh", with: "<!-- note: line 60: check it -->\n```sh")
+                : (text as NSString).replacingCharacters(in: NSRange(location: NSMaxRange(place), length: 0), with: "<!-- note: check it -->")
+            check("notes in place: Return puts the note of \(name) in its place, nothing scrolls", now() == added && abs(top() - before) < 0.5,
+                  "scroll \(before) → \(top()), text \(now() == added ? "as expected" : now().debugDescription)")
+            // The caret still where Return left it: the mark is drawn where the note was made.
+            let mark = view.noteMarks.visibleMarks().first?.mark
+            check("notes in place: the mark of \(name) is beside the text it is on", mark.map { caretAt.contains(NSPoint(x: caretAt.midX, y: $0.midY)) } == true,
+                  "mark \(String(describing: mark)), text at \(caretAt)")
+            await press("z", [.command])
+            check("notes in place: one ⌘Z takes the note of \(name) back", now() == text)
+            document.updateChangeCount(.changeCleared)
+            document.close()
+            await drain()
+        }
+    }
+
     /// A view and every view in it, depth first.
     static func descendants(of view: NSView) -> [NSView] { [view] + view.subviews.flatMap { descendants(of: $0) } }
 }

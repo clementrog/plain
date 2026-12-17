@@ -6,8 +6,8 @@ import QuartzCore
 /// finds them (`Walker.findNotes`), hides them like markers, and the layout manager draws a small
 /// mark in place of each one's first character. The pointer over a mark shows the note's text on a
 /// card; a click on it, or on its comment shown beside the caret, opens it to edit or delete
-/// (`editNote`). Add Note puts one after the selection, or on a line of its own above
-/// a code block or a table, whose mark is then in the right margin. Next and Previous Note go
+/// (`editNote`). Add Note puts one after the selection, in a table cell too, or on a line of its
+/// own above a code block, whose mark is then in the right margin. Next and Previous Note go
 /// from one to the next, Delete Note takes the one at the caret out. Each is an ordinary edit.
 package enum Notes {
     /// The room a note's mark takes in its line, off the revealed line.
@@ -789,14 +789,14 @@ extension EditorTextView {
 
     /// Notes > Add Note…: a field at the end of the selection, or at the caret. Closing puts
     /// `<!-- note: what was typed -->` there, one undo step; Escape changes nothing. In a fenced code
-    /// block or a table, or on whole blocks, the note goes on a line of its own above the block.
+    /// block, or on whole blocks, the note goes on a line of its own above the block; the field still
+    /// opens at the selection, and the window stays where it is.
     /// Beeps where a note would only be text: in YAML, indented code, front matter.
     @objc package func addNote(_ sender: Any?) {
         noteMarks.margin.closeEditor()
         Notes.closeField()
         guard let place = noteSpot(), window != nil else { return NSSound.beep() }
-        let spot = place.spot
-        scrollRangeToVisible(NSRange(location: spot, length: 0))
+        show(NoteEdit.end(of: selectedRange(), in: string as NSString))
         let generation = content?.generation
         let field = Notes.Field(editor: self) { [weak self] field, typed in
             guard let self, let text = Notes.cleaned(typed) else { return typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -806,7 +806,18 @@ extension EditorTextView {
             self.insertNote(text, at: place, focusEditor: field.returningToEditor)
             return true
         }
-        field.show(relativeTo: rect(at: spot), of: self)
+        field.show(relativeTo: noteAnchor(), of: self)
+    }
+
+    /// Where the field opens: the end of the selection, or the caret.
+    package func noteAnchor() -> NSRect { rect(at: NoteEdit.end(of: selectedRange(), in: string as NSString)) }
+
+    /// Scrolls to a place only when it is out of view.
+    private func show(_ index: Int) {
+        let rect = rect(at: index)
+        if rect.minY < visibleRect.minY || rect.maxY > visibleRect.maxY {
+            scrollRangeToVisible(NSRange(location: index, length: 0))
+        }
     }
 
     /// Where Add Note puts a note: after the selection, or at the caret. Nil where it cannot go.
@@ -814,8 +825,8 @@ extension EditorTextView {
     /// A selection that ends with a line break: at the end of its last line. Inside a note: after it.
     /// At the start of a line's text, after only an indent, `>`, a list marker or a task box, the
     /// note goes at the end of that line: a comment there would make the line raw HTML.
-    /// In a fenced code block or a table, or on a selection of whole blocks over several lines: on
-    /// a line of its own above the block (`blockNotePlace`).
+    /// In a table cell: in that cell (`cellSpot`). In a fenced code block, or on a selection of whole
+    /// blocks over several lines: on a line of its own above the block (`blockNotePlace`).
     package func noteSpot() -> NotePlace? {
         guard isEditable, !hasMarkedText(), let content, !content.isYAML,
               let styled = content.styledTables() else { return nil }
@@ -823,23 +834,18 @@ extension EditorTextView {
             codeBlocks: content.codeBlocks, tables: styled.tables, styles: styled.styles, body: styled.body)
     }
 
-    /// Where a character is drawn, as a thin rect, in the view's coordinates.
+    /// Where a character is drawn, as a thin rect, in the view's coordinates. Before a pipe, the end
+    /// of the character before it: in a wrapped row the pipe is drawn at the top of the next column.
     private func rect(at index: Int) -> NSRect {
-        guard let layoutManager, let textContainer, let storage = textStorage else { return .zero }
-        let length = storage.length
-        var rect: NSRect
-        if length == 0 || (index >= length && layoutManager.extraLineFragmentTextContainer != nil) {
-            rect = layoutManager.extraLineFragmentRect
-        } else {
-            let glyph = layoutManager.glyphIndexForCharacter(at: min(index, length - 1))
-            let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            var point = layoutManager.location(forGlyphAt: glyph)
-            if index >= length {
-                point.x += layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).width
-            }
-            rect = NSRect(x: line.minX + point.x, y: line.minY, width: 1, height: line.height)
+        guard let editor = enclosingScrollView as? PlainEditorView, let storage = textStorage else { return .zero }
+        let text = storage.string as NSString
+        guard index > 0, index < text.length, text.character(at: index) == 124, let layoutManager, let textContainer else {
+            return editor.caretRect(at: index)
         }
-        return rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+        var rect = editor.caretRect(at: index - 1)
+        let glyph = layoutManager.glyphIndexForCharacter(at: index - 1)
+        rect.origin.x = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).maxX + textContainerOrigin.x
+        return rect
     }
 
     /// Puts the note in the text the way typing does: one undo step, "Add Note". The caret goes
@@ -848,10 +854,11 @@ extension EditorTextView {
         guard let storage = textStorage, place.spot <= storage.length else { return }
         let change = NoteEdit.insertion(text, at: place, source: storage.string as NSString, selection: selectedRange())
         if focusEditor { window?.makeFirstResponder(self) }
+        content?.noteAdded = place.inCell
         replace(change.range, with: change.text, named: "Add Note")
         arm(caret: change.selection.location)
         setSelectedRange(change.selection)
-        scrollRangeToVisible(selectedRange())
+        show(NoteEdit.end(of: change.selection, in: string as NSString))
     }
 
     private func replace(_ range: NSRange, with text: String, named name: String) {

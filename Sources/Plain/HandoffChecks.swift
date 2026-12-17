@@ -1424,7 +1424,7 @@ import PlainKit
         }
         let plain = arrive("fresh", edit: false, mirrorOpen: false)
         check("remote: a download asks the other Mac to sync the real file, detached",
-              plain.sync.contains("rex-float\" sync '/p/fresh.md'") && plain.sync.contains("nohup"), plain.sync)
+              plain.sync.contains("rex-float\" sync '/p/fresh.md'") && plain.sync.contains("nohup") && plain.sync.contains("REX_FLOAT_QUIET_OPEN=1 "), plain.sync)
         check("remote: the synced copy opens: the untouched download's tab closes", plain.closed)
         check("remote: the synced copy was already open: the download's tab closes too", arrive("again", edit: false, mirrorOpen: true).closed)
         let typed = arrive("saved", edit: true, mirrorOpen: false)

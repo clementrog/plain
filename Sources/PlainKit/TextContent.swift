@@ -471,6 +471,8 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
     private var hold: TableLayout.Hold?
     private var holdLines = NSRange(location: 0, length: 0)
     private var holdWidth: CGFloat?
+    /// A note is being added in a cell: a held column grows by the room of its mark, and no more.
+    var noteAdded = false
 
     private func holdEdited(_ edited: NSRange, _ delta: Int) {
         guard hold != nil else { return }
@@ -575,7 +577,8 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
         }
         let wanted = TableLayout.plan(for: tables, text: text, styles: styles, revealed: view.revealedLine,
                                       inlineMarkers: view.typesetting.inlineMarkers, folded: view.typesetting.folded,
-                                      hold: hold, available: view.lineWidth)
+                                      hold: hold, slack: noteAdded ? 0 : TableLayout.slack, available: view.lineWidth)
+        noteAdded = false
         // The table the selection is in keeps the widths it is drawn with now.
         let selection = view.selectedRange()
         if view.isArmed, let table = tables.first(where: { lines(of: $0).map { touches(selection, $0) } ?? false }),

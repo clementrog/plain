@@ -33,6 +33,16 @@ No settings, no themes, no autosave. On purpose.
 
 ## Working with agents
 
+### Teach your agent
+
+The [Plain skill](skills/plain/SKILL.md) tells your agent how to apply your notes, keep your edits and draw diagrams. Install it with the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh skill install clementrog/plain plain --agent claude-code --scope user
+```
+
+For Codex, use `--agent codex`. Or copy the `skills/plain` folder into `~/.claude/skills/` or `~/.agents/skills/`.
+
 ### Review changes
 
 When an agent rewrites a file, Plain marks what changed since you last read it. New words are underlined in green. A red dash in the margin shows where lines were removed. Click it to put them back.

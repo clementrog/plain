@@ -98,7 +98,143 @@ extension StyleChecks {
         add("in front matter: refused", "---\nt: ‸x\n---\nbody\n", nil)
         add("in YAML: refused", "k: ‸v\n", nil, yaml: true)
 
-        // In a code block or a table, or on whole blocks, the note goes on its own
+        // In a table, the note goes in the cell where it is made, never outside its pipes.
+        let rule = "|---|---|\n"
+        func addInCell(_ name: String, _ marked: String, _ expected: String, _ typed: String = "hi") {
+            let view = editor(marked)
+            let rows = view.content.tables.first?.rows.map(\.pipes.count)
+            guard let place = view.textView.noteSpot() else { return record("cell note: " + name, false, "refused") }
+            view.textView.insertNote(typed, at: place)
+            let notes = view.content.styledNotes()
+            let caret = view.textView.selectedRange().location
+            record("cell note: " + name, view.text == expected && view.content.tables.first?.rows.map(\.pipes.count) == rows
+                       && notes.contains { $0.text == typed && NSMaxRange($0.range) == caret && $0.block == nil },
+                   "\(view.text.debugDescription), caret \(caret), notes \(notes)")
+        }
+        addInCell("at the caret", "| a | b |\n\(rule)| one t‸wo | d |\n", "| a | b |\n\(rule)| one t<!-- note: hi -->wo | d |\n")
+        addInCell("after the selection", "| a | b |\n\(rule)| «one» two | d |\n", "| a | b |\n\(rule)| one<!-- note: hi --> two | d |\n")
+        addInCell("at the start of a cell: at the end of its text", "| a | b |\n\(rule)| ‸one two | d |\n",
+                  "| a | b |\n\(rule)| one two<!-- note: hi --> | d |\n")
+        addInCell("before the row's first pipe: in the first cell", "| a | b |\n\(rule)‸| one | d |\n",
+                  "| a | b |\n\(rule)| one<!-- note: hi --> | d |\n")
+        addInCell("after the row's last pipe: in the last cell", "| a | b |\n\(rule)| one | d |‸\n",
+                  "| a | b |\n\(rule)| one | d<!-- note: hi --> |\n")
+        addInCell("in an empty cell", "| a | b |\n\(rule)| one | ‸ |\n", "| a | b |\n\(rule)| one | <!-- note: hi --> |\n")
+        addInCell("in the header row", "| a | b‸ |\n\(rule)| c | d |\n", "| a | b<!-- note: hi --> |\n\(rule)| c | d |\n")
+        addInCell("a row selected with its line break: in its last cell", "| a | b |\n\(rule)«| c | d |\n»| e | f |\n",
+                  "| a | b |\n\(rule)| c | d<!-- note: hi --> |\n| e | f |\n")
+        addInCell("two cells selected: in the second", "| a | b |\n\(rule)| «c | d» |\n", "| a | b |\n\(rule)| c | d<!-- note: hi --> |\n")
+        addInCell("from the text above to a cell: in that cell", "«x\n\n| a | b |\n\(rule)| c» | d |\n",
+                  "x\n\n| a | b |\n\(rule)| c<!-- note: hi --> | d |\n")
+        addInCell("in inline code: after it", "| a | b |\n\(rule)| do `co‸de` now | d |\n",
+                  "| a | b |\n\(rule)| do `code`<!-- note: hi --> now | d |\n")
+        addInCell("inline code selected without its last backtick: after it", "| a | b |\n\(rule)| `«code»` | d |\n",
+                  "| a | b |\n\(rule)| `code`<!-- note: hi --> | d |\n")
+        addInCell("after an escaped pipe", "| a | b |\n\(rule)| x \\‸| y | d |\n", "| a | b |\n\(rule)| x \\|<!-- note: hi --> y | d |\n")
+        addInCell("after a path that ends with a backslash", "| a | b |\n\(rule)| C:\\x\\‸ | d |\n",
+                  "| a | b |\n\(rule)| C:\\x\\ <!-- note: hi -->| d |\n")
+        addInCell("inside a note: after it", "| a | b |\n\(rule)| c<!-- no‸te: x --> | d |\n",
+                  "| a | b |\n\(rule)| c<!-- note: x --><!-- note: hi --> | d |\n")
+        addInCell("no pipes around the row, with CRLF", "a | b\r\n---|---\r\n‸c | d\r\n", "a | b\r\n---|---\r\nc<!-- note: hi --> | d\r\n")
+        addInCell("in a quote", "> | a | b |\n> \(rule)> | c‸ | d |\n", "> | a | b |\n> \(rule)> | c<!-- note: hi --> | d |\n")
+        addInCell("a typed | written \\|, shown as typed", "| a | b |\n\(rule)| c‸ | d |\n",
+                  "| a | b |\n\(rule)| c<!-- note: x \\| y \\\\\\| z --> | d |\n", "x | y \\| z")
+        addInCell("a typed | after a cell that holds one", "| a | b |\n\(rule)| `p \\| q`‸ | d |\n",
+                  "| a | b |\n\(rule)| `p \\| q`<!-- note: x \\| y --> | d |\n", "x | y")
+
+        // Edit Note in a cell: the same text changes nothing, a typed `|` is written `\\|`.
+        let piped = Styler.style("| a | b |\n\(rule)| c <!-- note: x \\| y --> | d |\n").notes.first
+        record("cell note: edited, its | still written \\|, and nothing typed changes nothing",
+               piped?.said == "x | y" && piped.map { NoteEdit.replacement($0, typed: "x | y", selection: NSRange()) == nil
+                   && NoteEdit.replacement($0, typed: "x | z", selection: NSRange())?.text == "<!-- note: x \\| z -->" } == true, "\(String(describing: piped))")
+
+        // A file can hold thousands of backslashes in a row: read at once, not for seconds.
+        let run = String(repeating: "\\", count: 3000)
+        let began = Date()
+        let slashes = Styler.style("| a | b |\n\(rule)| c <!-- note: \(run)x --> | d |\n").notes.first
+        let took = Date().timeIntervalSince(began)
+        record("cell note: 3,000 backslashes are read at once", slashes?.said == run + "x" && took < 0.5, String(format: "%.0f ms", took * 1000))
+        let pipes = String(repeating: "\\|", count: 6400)
+        let started = Date()
+        let typed = editor("| a | b |\n\(rule)| c <!-- note: \(pipes)x --> | d‸ |\n").content.notes.first
+        let spent = Date().timeIntervalSince(started)
+        record("cell note: 6,400 escaped pipes are read and laid out at once", typed?.said == String(repeating: "|", count: 6400) + "x" && spent < 1,
+               String(format: "%.0f ms", spent * 1000))
+
+        // In a cell the note stays its mark with the caret at it: columns move by the mark's room at
+        // most, and the caret, typing and ⌫ take the mark as one character.
+        let noted = "<!-- note: a note much longer than its column, which it must not widen -->"
+        func edges(_ view: PlainEditorView) -> [CGFloat] {
+            view.layoutManager.ensureLayout(for: view.container)
+            return (view.content.tables.first?.rows ?? []).flatMap(\.pipes).map {
+                view.layoutManager.boundingRect(forGlyphRange: NSRange(location: view.layoutManager.glyphIndexForCharacter(at: $0), length: 1), in: view.container).minX
+            }
+        }
+        for (name, marked) in [("caret in a word", "| a | b |\n\(rule)| one t‸wo | d |\n"),
+                               ("caret after a word", "| a | b |\n\(rule)| one two‸ | d |\n| three | e |\n"),
+                               ("text selected", "| a | b |\n\(rule)| one | «two» |\n")] {
+            let view = editor(marked)
+            let before = edges(view)
+            guard let place = view.textView.noteSpot() else { record("cell note: columns, " + name, false, "refused"); continue }
+            view.textView.insertNote("a note much longer than its column, which it must not widen", at: place)
+            view.content.restyleNow()
+            func moved() -> CGFloat { zip(before, edges(view)).map { abs($0 - $1) }.max() ?? .infinity }
+            let after = moved(), marks = view.textView.noteMarks.visibleMarks().count
+            view.textView.setSelectedRange(NSRange(location: 0, length: 0))
+            let away = moved()
+            view.textView.setSelectedRange((view.text as NSString).range(of: noted))
+            let selected = moved()
+            record("cell note: after Return it is its mark, the columns move by no more than the mark, " + name,
+                   max(after, away, selected) <= Notes.markRoom + 0.5 && marks == 1 && before.count == edges(view).count,
+                   "after Return \(after), caret away \(away), note selected \(selected), marks \(marks)")
+        }
+        let cell = "| a | b |\n\(rule)| one\(noted) two | d |\n"
+        let start = (cell as NSString).range(of: noted).location, end = start + noted.utf16.count
+        func atNote(_ name: String, from location: Int, length: Int = 0, _ act: (EditorTextView) -> Void, text: String = cell, selection: NSRange) {
+            let view = editor("‸" + cell)
+            view.textView.setSelectedRange(NSRange(location: location, length: length))
+            act(view.textView)
+            view.content.restyleNow()
+            record("cell note: " + name, view.text == text && view.textView.selectedRange() == selection,
+                   "\(view.text.debugDescription), selection \(view.textView.selectedRange()), note \(start)..<\(end)")
+        }
+        func replaced(_ range: Range<Int>, _ with: String) -> String { (cell as NSString).replacingCharacters(in: NSRange(range), with: with) }
+        func at(_ location: Int, _ length: Int = 0) -> NSRange { NSRange(location: location, length: length) }
+        atNote("→ steps over the mark", from: start, { $0.moveRight(nil) }, selection: at(end))
+        atNote("← steps over the mark", from: end, { $0.moveLeft(nil) }, selection: at(start))
+        atNote("⌥→ ends after the mark", from: start, { $0.moveWordRight(nil) }, selection: at(end))
+        atNote("⌥← ends before the mark", from: end, { $0.moveWordLeft(nil) }, selection: at(start))
+        atNote("⇧→ selects the mark", from: start, { $0.moveRightAndModifySelection(nil) }, selection: at(start, end - start))
+        atNote("⇧→ then ⇧← selects nothing", from: start, { $0.moveRightAndModifySelection(nil); $0.moveLeftAndModifySelection(nil) }, selection: at(start))
+        atNote("words of the note found: the mark is selected", from: 0, { $0.setSelectedRange(at(start + 12, 4)) }, selection: at(start, end - start))
+        atNote("typing just before the mark", from: start, { $0.insertText("x", replacementRange: at(NSNotFound)) }, text: replaced(start..<start, "x"), selection: at(start + 1))
+        atNote("typing just after the mark", from: end, { $0.insertText("x", replacementRange: at(NSNotFound)) }, text: replaced(end..<end, "x"), selection: at(end + 1))
+        atNote("⌫ just after the mark takes the note out", from: end, { $0.deleteBackward(nil) }, text: replaced(start..<end, ""), selection: at(start))
+        atNote("⌦ just before the mark takes the note out", from: start, { $0.deleteForward(nil) }, text: replaced(start..<end, ""), selection: at(start))
+        atNote("⌥⌫ just after the mark takes the note out", from: end, { $0.deleteWordBackward(nil) }, text: replaced(start..<end, ""), selection: at(start))
+        atNote("⌥⌦ just before the mark takes the note out", from: start, { $0.deleteWordForward(nil) }, text: replaced(start..<end, ""), selection: at(start))
+        atNote("⌫ just before the mark takes one letter", from: start, { $0.deleteBackward(nil) }, text: replaced(start - 1..<start, ""), selection: at(start - 1))
+        atNote("Delete Note with the caret after the mark", from: end, { $0.deleteNote(nil) }, text: replaced(start..<end, ""), selection: at(start))
+        atNote("Delete Note with the caret before the mark", from: start, { $0.deleteNote(nil) }, text: replaced(start..<end, ""), selection: at(start))
+        atNote("Next Note goes to the mark", from: 0, { $0.nextNote(nil) }, selection: at(start))
+        atNote("Previous Note goes to the mark", from: end, { $0.previousNote(nil) }, selection: at(start))
+
+        // The field opens at the end of the selection, in a wrapped table and a code block too.
+        let wide = String(repeating: "one long cell that wraps ", count: 12)
+        for (name, marked) in [("wrapped, compact cell", "|a|b|\n|-|-|\n|\(wide)|\(wide)«last»|\n"),
+                               ("wrapped cell", "| a | b |\n\(rule)| \(wide)«last» | \(wide) |\n"),
+                               ("code block", "```\none\n«two»\n```\n")] {
+            let view = editor(marked)
+            view.layoutManager.ensureLayout(for: view.container)
+            let end = NSMaxRange(view.textView.selectedRange())
+            let last = view.layoutManager.boundingRect(forGlyphRange: NSRange(location: view.layoutManager.glyphIndexForCharacter(at: end - 1), length: 1), in: view.container)
+                .offsetBy(dx: view.textView.textContainerOrigin.x, dy: view.textView.textContainerOrigin.y)
+            let at = view.textView.noteAnchor()
+            record("add note: the field opens at the end of the selection, " + name,
+                   abs(at.minX - last.maxX) < 1 && abs(at.minY - last.minY) < Theme.lineHeight / 2 && at.height < 2 * Theme.lineHeight, "\(at), selected text ends \(last)")
+        }
+
+        // In a code block, on whole blocks or on a whole table, the note goes on its own
         // line above the block, the selection staying on what it was on.
         func addAbove(_ name: String, _ marked: String, _ expected: String) {
             let view = editor(marked)
@@ -128,8 +264,12 @@ extension StyleChecks {
         addAbove("in a list item: with its indent", "- item\n\n  ```\n  co‸de\n  ```\n",
                  "- item\n\n  <!-- note: hi -->\n  ```\n  code\n  ```\n")
         addAbove("with CRLF: its line ended so", "```\r\nco‸de\r\n```\r\n", "<!-- note: hi -->\r\n```\r\ncode\r\n```\r\n")
-        addAbove("in a table: above its header row", "Text.\n\n| a | b |\n|---|---|\n| c‸ | d |\n",
+        addAbove("on the --- row: above the header row", "Text.\n\n| a | b |\n|--‸-|---|\n| c | d |\n",
                  "Text.\n\n<!-- note: hi -->\n| a | b |\n|---|---|\n| c | d |\n")
+        addAbove("the whole table selected: above its header row", "> | «a | b |\n> |---|---|\n> | c | d» |\n",
+                 "> <!-- note: hi -->\n> | a | b |\n> |---|---|\n> | c | d |\n")
+        addAbove("a cell the header has no column for: above the header row", "| a | b |\n|---|---|\n| c | d | e‸ |\n",
+                 "<!-- note: hi -->\n| a | b |\n|---|---|\n| c | d | e |\n")
         addAbove("whole paragraphs over several lines: above the first", "a\n\n«one\ntwo\n\nthree»\n\nb\n",
                  "a\n\n<!-- note: hi -->\none\ntwo\n\nthree\n\nb\n")
         addAbove("a whole list: above it", "«- one\n- two»\n", "<!-- note: hi -->\n- one\n- two\n")

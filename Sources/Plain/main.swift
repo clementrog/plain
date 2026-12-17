@@ -10,6 +10,8 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments.first == "--wait" {
     exit(Wait.run(Array(arguments.dropFirst())))
 }
+// `Plain --open file…`: an agent opens docs for him; Plain comes forward once, on the last one.
+if arguments.first == "--open" { exit(Wait.runOpen(Array(arguments.dropFirst()))) }
 
 // `Plain --record-write`, the hook an agent runs after each write (see Handoff.swift): no app, fast.
 if arguments.first == "--record-write" { exit(Writers.runHook(Array(arguments.dropFirst()))) }
@@ -52,7 +54,7 @@ if let status = Checks.runHeadless(arguments) {
 
 // A check command that is not known must not open the app in its place.
 if let first = arguments.first, first.hasPrefix("--"), !["--selftest", "--bench", "--tour", "--film"].contains(first) {
-    print("Plain: unknown command \(first). Known: --roundtrip --render --render-shortcuts --dump --check-files --check-styles --check-changes --check-seen --check-merge --check-handoff --changes --diagram --wait --owner --deliver --open-session --send --record-write --record-stop --wait-turn --bench --selftest --tour --film --feedback")
+    print("Plain: unknown command \(first). Known: --roundtrip --render --render-shortcuts --dump --check-files --check-styles --check-changes --check-seen --check-merge --check-handoff --changes --diagram --wait --open --owner --deliver --open-session --send --record-write --record-stop --wait-turn --bench --selftest --tour --film --feedback")
     exit(2)
 }
 

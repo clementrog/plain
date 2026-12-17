@@ -153,7 +153,7 @@ package enum TableLayout {
     enum Shown {
         /// None: they take no room.
         case none
-        /// Every one.
+        /// Every one, but a note's: it stays its mark.
         case all
         /// Those the revealed line draws: see `Typesetting.shows`. A folded address takes the room of its `…`.
         case drawn
@@ -173,9 +173,10 @@ package enum TableLayout {
     ///
     /// The revealed line is measured as it is drawn: with `inlineMarkers`, the markers of the
     /// inline elements it shows, and `folded`, the addresses drawn as `…` (nil: every marker shows).
-    /// `hold` gives the widths of the table the selection is in: see `Hold`.
+    /// `hold` gives the widths of the table the selection is in: see `Hold`. A column of it that
+    /// must grow grows by `slack` more than its text needs.
     static func plan(for tables: [TableShape], text: NSString, styles: [UInt64], revealed: NSRange?,
-                     inlineMarkers: [NSRange]? = nil, folded: [NSRange] = [], hold: Hold? = nil,
+                     inlineMarkers: [NSRange]? = nil, folded: [NSRange] = [], hold: Hold? = nil, slack: CGFloat = slack,
                      available: CGFloat?) -> Plan {
         var plan = Plan()
         let marker = Style.marker.rawValue
@@ -210,7 +211,7 @@ package enum TableLayout {
                 defer { position = max(NSMaxRange(character), position + 1) }
                 let hidden: Bool
                 switch shown {
-                case .all: hidden = false
+                case .all: hidden = styles[position] & Style.cellNote.rawValue != 0
                 case .none: hidden = styles[position] & marker != 0
                 case .drawn: hidden = styles[position] & marker != 0
                     && !Typesetting.shows(position, Style(rawValue: styles[position]), revealed, inlineMarkers)
@@ -551,7 +552,7 @@ package enum TableLayout {
                 }
                 return (edges, widths, cellStart, grew)
             }
-            var lined = lineUp(keep == nil ? 0 : Self.slack)
+            var lined = lineUp(keep == nil ? 0 : slack)
             // The few characters more would push a column out of the window: a held grid is laid out
             // cell by cell below; any other table grows by only what its text needs.
             let wrapsHeld = keep?.count == columns && allClosed && columns > 0 && available != nil
@@ -571,7 +572,7 @@ package enum TableLayout {
                         let needs = rows.filter { column < $0.cells.count }
                             .map { walk($0.cells[column].content, from: 0, $0.measure).end }.max() ?? 0
                         guard needs > widths[column] + 0.01 else { continue }
-                        let grow = min(needs + Self.slack - widths[column], room)
+                        let grow = min(needs + slack - widths[column], room)
                         widths[column] += grow
                         room -= grow
                     }

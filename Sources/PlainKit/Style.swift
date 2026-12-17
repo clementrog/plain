@@ -77,6 +77,9 @@ package struct Style: OptionSet, Hashable {
     /// Every character of the line of an image of an Excalidraw file: one line, as a fence's, so that
     /// showing its source never moves the drawing.
     static let diagram = Style(rawValue: 1 << 36)
+    /// Every character of a note in a table cell, with `note`: it stays its mark on the revealed line
+    /// too, so its comment never widens a column.
+    static let cellNote = Style(rawValue: 1 << 38)
 
 #if canImport(UIKit)
     /// Phone tables use the compact reader font, including while measuring their columns.

@@ -52,7 +52,7 @@ package struct InlineShape: Equatable {
 package struct NoteShape: Equatable {
     /// The whole comment, from `<!--` to `-->`.
     package var range: NSRange
-    /// What follows `note:`, without the blanks around it.
+    /// What follows `note:`, without the blanks around it. In a table cell, a `\|` is read as `|`.
     package var text: String
     /// A note alone on its line right above a fenced code block or a table is on that block: from
     /// the start of the block's first line to the end of its last. Nil for any other note.
@@ -65,6 +65,8 @@ package struct NoteShape: Equatable {
     package var marked: NSRange?
     /// The block is a table.
     package var onTable = false
+    /// In a cell of a table.
+    package var inCell = false
 
     package init(range: NSRange, text: String) {
         self.range = range
@@ -169,6 +171,7 @@ package enum Styler {
             }
         }
         walker.bareURLs()
+        walker.findCellNotes()
         walker.findBlockNotes()
         walker.keepLoneMarkersVisible()
         let rawBit = Style.raw.rawValue
@@ -385,10 +388,22 @@ private struct Walker: MarkupVisitor {
     /// Where the last node started. Nodes come in the order of the text, so the next one starts further on.
     private var lastStart: Source.Place?
 
+    /// The columns of the `\|` in the table cell being read, as the parser counts them, in order: it
+    /// counts each as one character, so what follows it in the cell is one column further on.
+    private var escapedPipes: [Int] = []
+
     private mutating func range(_ node: Markup) -> Range<Int>? {
+        func column(_ parsed: Int) -> Int {
+            var low = 0, high = escapedPipes.count
+            while low < high {
+                let middle = (low + high) / 2
+                if escapedPipes[middle] < parsed { low = middle + 1 } else { high = middle }
+            }
+            return parsed + low
+        }
         guard let parsed = node.range,
-              let low = source.place(line: parsed.lowerBound.line + lineOffset, column: parsed.lowerBound.column, after: lastStart),
-              let high = source.place(line: parsed.upperBound.line + lineOffset, column: parsed.upperBound.column, after: low),
+              let low = source.place(line: parsed.lowerBound.line + lineOffset, column: column(parsed.lowerBound.column), after: lastStart),
+              let high = source.place(line: parsed.upperBound.line + lineOffset, column: column(parsed.upperBound.column), after: low),
               low.index <= high.index else { return nil }
         lastStart = low
         return low.index..<high.index
@@ -600,6 +615,22 @@ private struct Walker: MarkupVisitor {
         return defaultVisit(table)
     }
 
+    mutating func visitTableCell(_ cell: Table.Cell) -> Range<Int>? {
+        defer { escapedPipes = [] }
+        if let range = range(cell), range.contains(where: { at($0) == Unit.backslash && at($0 + 1) == Unit.pipe }) {
+            // One pass from the start of the row: a cell can hold thousands of them.
+            var index = source.lineStarts[source.line(of: range.lowerBound)], column = 1
+            for scalar in String(decoding: source.units[index..<range.upperBound], as: UTF16.self).unicodeScalars {
+                if index >= range.lowerBound, scalar == "\\", at(index + 1) == Unit.pipe {
+                    escapedPipes.append(column - escapedPipes.count)
+                }
+                index += UTF16.width(scalar)
+                column += UTF8.width(scalar)
+            }
+        }
+        return defaultVisit(cell)
+    }
+
     mutating func visitThematicBreak(_ thematicBreak: ThematicBreak) -> Range<Int>? {
         if let range = range(thematicBreak) {
             paint([.marker, .rule], range.lowerBound..<source.lineEnds[source.line(of: range.lowerBound)])
@@ -669,6 +700,18 @@ private struct Walker: MarkupVisitor {
             styles[start] |= Style.noteStart.rawValue
             let said = String(decoding: units[(text + note.count)..<close], as: UTF16.self)
             notes.append(NoteShape(range: NSRange(start..<index), text: said.trimmingCharacters(in: .whitespaces)))
+        }
+    }
+
+    /// A `|` in a table cell is written `\|`, in a note too. On the Mac the note stays its mark there.
+    mutating func findCellNotes() {
+        guard !notes.isEmpty, !tables.isEmpty else { return }
+        for index in notes.indices where tables.contains(where: { NSLocationInRange(notes[index].range.location, $0.range) }) {
+            notes[index].inCell = true
+            notes[index].text = NoteEdit.unescapingPipes(notes[index].text)
+#if os(macOS)
+            paint(.cellNote, notes[index].range.location..<NSMaxRange(notes[index].range))
+#endif
         }
     }
 

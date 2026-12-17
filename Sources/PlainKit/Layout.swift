@@ -75,8 +75,9 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
     package func shows(_ character: Int, _ style: Style) -> Bool { Self.shows(character, style, revealed, inlineMarkers) }
 
     static func shows(_ character: Int, _ style: Style, _ revealed: NSRange?, _ inlineMarkers: [NSRange]?) -> Bool {
-        // What a task's box hides stays hidden on the revealed line too: the box keeps its room.
-        guard let revealed, NSLocationInRange(character, revealed), !style.contains(.box) else { return false }
+        // What a task's box hides stays hidden on the revealed line too: the box keeps its room. So
+        // does the mark of a note in a table cell.
+        guard let revealed, NSLocationInRange(character, revealed), style.intersection([.box, .cellNote]).isEmpty else { return false }
         guard style.contains(.inline), let inlineMarkers else { return true }
         return inlineMarkers.contains { NSLocationInRange(character, $0) }
     }
@@ -123,6 +124,9 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
             ? view?.diagrams.hidden(in: NSRange(location: characterIndexes[0], length: max(0, characterIndexes[count - 1] - characterIndexes[0]) + 1), revealed: revealed) ?? []
             : []
 #endif
+        // The last hidden character, and whether only hidden ones come before it on its line: the same
+        // goes for the one right after it. Looking back from each would take seconds in a long note.
+        var last: (character: Int, starts: Bool)?
         for index in 0..<count {
             let character = characterIndexes[index]
             guard character < length else { continue }
@@ -142,8 +146,15 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
             }
             guard runStyle.isHidden, !shows(character, runStyle) else { continue }
             if changed == nil { changed = Array(UnsafeBufferPointer(start: properties, count: count)) }
+            let starts: Bool
+            if let last, last.character == character - 1, ![10, 13].contains((storage.string as NSString).character(at: last.character)) {
+                starts = last.starts
+            } else {
+                starts = Self.startsLine(character, in: storage)
+            }
+            last = (character, starts)
             // The first character of a note is a control glyph too, given the room of its mark.
-            changed![index] = runStyle.contains(.noteStart) || Self.startsLine(character, in: storage) ? .controlCharacter : .null
+            changed![index] = runStyle.contains(.noteStart) || starts ? .controlCharacter : .null
         }
         guard let changed else { return 0 }
         changed.withUnsafeBufferPointer { buffer in

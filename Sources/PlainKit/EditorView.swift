@@ -313,7 +313,61 @@ package final class EditorTextView: NSTextView {
 
     /// At the start of a list item's text, ⌫ takes it one level out, or takes its marker at the top.
     package override func deleteBackward(_ sender: Any?) {
-        if !listKey(.deleteBackward) { super.deleteBackward(sender) }
+        if !deleteCellNote(to: selectedRange().location - 1), !listKey(.deleteBackward) { super.deleteBackward(sender) }
+    }
+    package override func deleteForward(_ sender: Any?) {
+        if !deleteCellNote(to: selectedRange().location + 1) { super.deleteForward(sender) }
+    }
+    package override func deleteWordBackward(_ sender: Any?) {
+        let caret = selectedRange().location
+        if !deleteCellNote(to: caret > 0 ? textStorage?.nextWord(from: caret, forward: false) ?? 0 : 0) { super.deleteWordBackward(sender) }
+    }
+    package override func deleteWordForward(_ sender: Any?) {
+        let caret = selectedRange().location, length = textStorage?.length ?? 0
+        if !deleteCellNote(to: caret < length ? textStorage?.nextWord(from: caret, forward: true) ?? length : length) { super.deleteWordForward(sender) }
+    }
+
+    /// From the caret to here, when a note in a table cell is on the way: it goes whole. Its comment
+    /// is not drawn, so a part of it must never go unseen.
+    private func deleteCellNote(to end: Int) -> Bool {
+        let caret = selectedRange()
+        guard isEditable, caret.length == 0, !hasMarkedText(), end >= 0, end <= textStorage?.length ?? 0 else { return false }
+        var range = NSRange(location: min(caret.location, end), length: abs(end - caret.location))
+        guard let first = (range.location..<NSMaxRange(range)).lazy.compactMap({ self.cellNote(at: $0) }).first else { return false }
+        range.formUnion(first)
+        if let last = cellNote(at: NSMaxRange(range) - 1) { range.formUnion(last) }
+        insertText("", replacementRange: range)
+        return true
+    }
+
+    /// The note in a table cell one of whose characters is here, from its style: it goes with the
+    /// text when the styles are behind.
+    private func cellNote(at index: Int) -> NSRange? {
+        guard let storage = textStorage, index >= 0, index < storage.length else { return nil }
+        func style(_ index: Int) -> Style { Style.of(storage.attribute(.plainStyle, at: index, effectiveRange: nil)) }
+        guard style(index).contains(.cellNote) else { return nil }
+        var start = index, end = index + 1
+        while start > 0, !style(start).contains(.noteStart), style(start - 1).contains(.cellNote) { start -= 1 }
+        while end < storage.length, style(end).contains(.cellNote), !style(end).contains(.noteStart) { end += 1 }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// The caret and the ends of a selection stay out of the comment of a note in a table cell, which
+    /// is not drawn: its mark is stepped over, or selected, as one character.
+    private func outsideCellNotes(_ range: NSRange) -> NSRange {
+        func around(_ index: Int) -> NSRange? { cellNote(at: index).flatMap { $0.location < index ? $0 : nil } }
+        let old = selectedRange()
+        if range.length == 0 {
+            guard let note = around(range.location) else { return range }
+            // To the far side of where it came from; a click lands after the mark.
+            return NSRange(location: mouseIsDown || old.location <= note.location ? NSMaxRange(note) : note.location, length: 0)
+        }
+        var start = range.location, end = NSMaxRange(range)
+        let first = around(start), last = around(end)
+        // One end moved back over the mark, the other still where it was: the mark is let go.
+        if let first { start = first != last && !mouseIsDown && NSMaxRange(old) == end && old.location <= first.location ? NSMaxRange(first) : first.location }
+        if let last { end = first != last && !mouseIsDown && old.location == range.location && NSMaxRange(old) >= NSMaxRange(last) ? last.location : NSMaxRange(last) }
+        return NSRange(location: start, length: end - start)
     }
 
     /// Tab, ⇧Tab and ⌫ on a list item or a task, see `ListEdit`. False: the key does what it did
@@ -758,7 +812,7 @@ package final class EditorTextView: NSTextView {
     }
 
     package override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
-        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        super.setSelectedRanges(ranges.map { NSValue(range: outsideCellNotes($0.rangeValue)) }, affinity: affinity, stillSelecting: stillSelecting)
         changeMarks?.selectionChanged()
         conflictBoxes?.release()
         mention?.refresh()
@@ -1488,9 +1542,9 @@ public final class PlainEditorView: NSScrollView {
     /// The image or drawing files changed: `onEmbed` or `onDiagram` is asked again for each of them.
     public func diagramsChanged() { textView.diagrams.reload() }
 
-    /// Where the caret is drawn, in the text view's coordinates.
-    package func caretRect() -> NSRect {
-        let location = textView.selectedRange().location
+    /// Where the caret is drawn, in the text view's coordinates, or would be at another place.
+    package func caretRect(at index: Int? = nil) -> NSRect {
+        let location = index ?? textView.selectedRange().location
         let length = layoutManager.textStorage?.length ?? 0
         var rect: NSRect
         if length == 0 || (location >= length && layoutManager.extraLineFragmentTextContainer != nil) {

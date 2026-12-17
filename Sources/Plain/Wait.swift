@@ -2,12 +2,16 @@ import AppKit
 import CryptoKit
 
 /// `Plain --wait file…`: Plain as the editor a terminal tool waits on (`$EDITOR`, `GIT_EDITOR`).
+/// `Plain --open file…`: an agent opening docs for him to read; it returns once they are open.
 ///
 /// The command runs in the terminal, outside the app, and never becomes an app itself. It opens the
 /// files in the Plain with its own bundle id, the one running or one it launches, through LaunchServices,
-/// the way `open -a` does. The app says what it did with each file, and when each tab closes, in
-/// distributed notifications named after its bundle id, so Plain Dev and Plain never answer each other.
-/// The command returns once every one of its tabs is closed, or once that Plain quits.
+/// the way `open -g -a` does: without bringing Plain forward. The app says what it did with each file,
+/// and when each tab closes, in distributed notifications named after its bundle id, so Plain Dev and
+/// Plain never answer each other. Once every file has its tab, the command brings Plain forward, once,
+/// already on the last file's tab. An open that brings the app forward with it raises the tab in front
+/// first, before the app has the file, then the new tab over it: Plain moved twice. `--wait` then returns
+/// once every one of its tabs is closed, or once that Plain quits; `--open` returns at once.
 enum Wait {
     /// The app opened a file in a tab, or refused it. userInfo: `path` and `file`, hashes of the real
     /// path and of the file's device and inode, `pid` of the app, and `tab`, a token for the tab, or
@@ -94,7 +98,7 @@ enum Wait {
             printError("usage: Plain --wait file [file …]")
             return 2
         }
-        guard let id = Bundle.main.bundleIdentifier, Bundle.main.bundlePath.hasSuffix(".app") else {
+        guard Bundle.main.bundleIdentifier != nil, Bundle.main.bundlePath.hasSuffix(".app") else {
             printError("Plain: run --wait from the Plain inside Plain.app (Plain.app/Contents/MacOS/Plain).")
             return 2
         }
@@ -110,6 +114,33 @@ enum Wait {
             }
             urls.append(url)
         }
+        start(urls, untilClosed: true)
+    }
+
+    /// `Plain --open file…`, for an agent showing him docs on this Mac: the files open in Plain, which
+    /// then comes forward once, on the last one. Exit 0 once they are open, 1 when a file does not
+    /// exist (nothing is made, Plain is not brought forward) or Plain cannot open it, 2 for a wrong call.
+    static func runOpen(_ arguments: [String]) -> Int32 {
+        guard !arguments.isEmpty else {
+            printError("usage: Plain --open file [file …]")
+            return 2
+        }
+        guard Bundle.main.bundleIdentifier != nil, Bundle.main.bundlePath.hasSuffix(".app") else {
+            printError("Plain: run --open from the Plain inside Plain.app (Plain.app/Contents/MacOS/Plain).")
+            return 2
+        }
+        let urls = arguments.map { URL(fileURLWithPath: $0) }
+        for url in urls where !FileManager.default.fileExists(atPath: url.path) {
+            printError("Plain: \(url.path) does not exist.")
+            return 1
+        }
+        start(urls, untilClosed: false)
+    }
+
+    /// Opens the files in the Plain of this bundle id without bringing it forward, and brings it
+    /// forward once they all have their tab. Never returns: the waiter exits.
+    private static func start(_ urls: [URL], untilClosed: Bool) -> Never {
+        let id = Bundle.main.bundleIdentifier ?? ""
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let me = ProcessInfo.processInfo.processIdentifier
         // The Plain of this bundle id that runs, wherever it is; else this one, which LaunchServices
@@ -118,9 +149,11 @@ enum Wait {
             .first { $0.processIdentifier != me && !$0.isTerminated }
         let app = running?.bundleURL ?? Bundle.main.bundleURL
 
-        let waiter = Waiter(files: urls, front: front)
+        let waiter = Waiter(files: urls, app: app, front: front, untilClosed: untilClosed)
         waiter.listen()
-        NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+        let quietly = NSWorkspace.OpenConfiguration()
+        quietly.activates = false
+        NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: quietly) { _, error in
             if let error {
                 DispatchQueue.main.async { waiter.finish(1, "Plain: \(error.localizedDescription)") }
             }
@@ -143,12 +176,17 @@ enum Wait {
         }
         private var files: [File]
         private var closedTabs = Set<String>()
+        private let app: URL
         private let front: pid_t?
+        private let untilClosed: Bool
         private var pid: pid_t?
         private var exitWatch: DispatchSourceProcess?
+        private var broughtForward = false
 
-        init(files urls: [URL], front: pid_t?) {
+        init(files urls: [URL], app: URL, front: pid_t?, untilClosed: Bool) {
+            self.app = app
             self.front = front
+            self.untilClosed = untilClosed
             files = urls.map { url in
                 let key = Wait.keys(url)
                 return File(name: url.lastPathComponent, path: key.path, file: key.file)
@@ -172,14 +210,41 @@ enum Wait {
             guard let index = files.firstIndex(where: { mine in
                 mine.tab == nil && ((file != nil && file == mine.file) || path == mine.path)
             }) else { return }
+            let number = (info["pid"] as? Int).map { pid_t($0) }
             if let error = info["error"] as? String {
-                finish(1, "Plain: " + error.replacingOccurrences(of: "{file}", with: files[index].name))
+                // Plain shows the message too, and it waits for a click: Plain comes forward with it.
+                bringForward(number, then: 1, "Plain: " + error.replacingOccurrences(of: "{file}", with: files[index].name))
                 return
             }
             guard let tab = info["tab"] as? String else { return }
             files[index].tab = tab
-            if pid == nil, let number = info["pid"] as? Int { watch(pid_t(number)) }
-            checkDone()
+            if untilClosed, pid == nil, let number { watch(number) }
+            guard files.allSatisfy({ $0.tab != nil }) else { return }
+            if untilClosed {
+                bringForward(number)
+                checkDone()
+            } else {
+                bringForward(number, then: 0)
+            }
+        }
+
+        /// Plain comes forward through LaunchServices, as `open -a` brings it, once its tabs are
+        /// there: the last file's tab is the one in front. With `then`, the command exits once that is done.
+        private func bringForward(_ pid: pid_t?, then status: Int32? = nil, _ message: String? = nil) {
+            if broughtForward {
+                if let status { finish(status, message) }
+                return
+            }
+            broughtForward = true
+            let url = pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleURL } ?? app
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
+                DispatchQueue.main.async { [self] in
+                    if let error, status == nil { Wait.printError("Plain: could not bring Plain forward: \(error.localizedDescription)") }
+                    if let status { finish(status, message) }
+                }
+            }
         }
 
         /// Plain quitting, or stopping, ends the wait too: its tabs are gone.
