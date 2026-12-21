@@ -1,9 +1,10 @@
 #!/bin/sh
 # Reports what rebuilding the daily app from main would change. Reads only.
 set -eu
+[ "$#" -le 1 ] || { echo "usage: ./release-check.sh [path/to/Plain.app]" >&2; exit 2; }
+app=${1:-/Applications/Plain.app}
+case "$app" in /*) ;; *) app="$PWD/$app" ;; esac
 cd "$(dirname "$0")"
-
-app=dist/Plain.app
 plist="$app/Contents/Info.plist"
 binary="$app/Contents/MacOS/Plain"
 [ -f "$plist" ] && [ -f "$binary" ] \

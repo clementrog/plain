@@ -75,6 +75,22 @@ enum Handoff {
         }
     }
 
+    /// Saved notes only. No app, window or record of the file needed.
+    @MainActor static func runNotes(_ arguments: [String]) -> Int32 {
+        guard arguments.count == 1, let path = arguments.first else {
+            fputs("usage: Plain --notes <file>\n", stderr)
+            return 2
+        }
+        let url = FileCodec.resolve(URL(fileURLWithPath: path))
+        guard let data = try? Data(contentsOf: url), let file = FileCodec.decode(data) else {
+            fputs("Plain cannot read \(path) as UTF-8 text.\n", stderr)
+            return 1
+        }
+        let yaml = DocumentController.type(of: url) == DocumentController.yamlType
+        for note in notes(in: file.text, yaml: yaml) { print("\(note.line): \(note.text)") }
+        return 0
+    }
+
     /// Every note in the text, in order. YAML has none: notes are Markdown comments.
     static func notes(in text: String, yaml: Bool) -> [OpenNote] {
         guard !yaml else { return [] }

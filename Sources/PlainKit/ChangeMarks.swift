@@ -414,11 +414,13 @@ package final class ChangeMarks {
             if hunk.reach.location > NSMaxRange(characters) { break }
             let inFocus = hunk == focused || hunk.block == panelSelection
             for whole in hunk.added {
-                // Words only: a space at either end gets no fill and no line.
+                // Trim spaces around words, but keep the fill for a YAML indent on its own.
                 guard NSMaxRange(whole) <= text.length else { continue }
                 var added = whole
                 while added.length > 0, [32, 9].contains(text.character(at: added.location)) { added.location += 1; added.length -= 1 }
                 while added.length > 0, [32, 9].contains(text.character(at: NSMaxRange(added) - 1)) { added.length -= 1 }
+                let indent = added.length == 0 && view?.content?.isYAML == true
+                if indent { added = whole }
                 let part = NSIntersectionRange(added, characters)
                 guard part.length > 0 else { continue }
                 if !inFocus, Self.isWholeLine(added, in: text) { continue }
@@ -442,7 +444,7 @@ package final class ChangeMarks {
                     } else {
                         // Not under the space a wrapped line ends with.
                         var chars = layout.characterRange(forGlyphRange: piece, actualGlyphRange: nil)
-                        while chars.length > 0, [32, 9].contains(text.character(at: NSMaxRange(chars) - 1)) { chars.length -= 1 }
+                        while !indent, chars.length > 0, [32, 9].contains(text.character(at: NSMaxRange(chars) - 1)) { chars.length -= 1 }
                         guard chars.length > 0 else { return }
                         bounds = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: chars, actualCharacterRange: nil), in: container)
                         let glyph = piece.location

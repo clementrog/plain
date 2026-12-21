@@ -29,9 +29,15 @@ struct Recent: Codable, Identifiable, Equatable, Sendable {
     var place:String
     var modified:Double
     var id:String { source.key }
+    func matches(_ search:String) -> Bool {
+        search.split(whereSeparator:\.isWhitespace).allSatisfy { term in
+            name.localizedCaseInsensitiveContains(String(term)) || place.localizedCaseInsensitiveContains(String(term))
+                || source.path.localizedCaseInsensitiveContains(String(term))
+        }
+    }
 }
 struct CachedFile: Codable, Sendable { var bytes:Data;var hash:String;var modified:Double }
-struct SavedConflict: Codable, Sendable { var location:Int;var length:Int;var yours:String;var theirs:String;var base:String? }
+struct SavedConflict: Codable, Sendable { var location:Int;var length:Int;var yours:String;var theirs:String;var base:String?;var theirLines:Range<Int>? }
 struct Recovery: Codable, Sendable {
     var recent:Recent
     var base:Data

@@ -44,7 +44,7 @@ extension ChangeMarks {
     // MARK: The changes
 
     /// The changes, in order: each edit the diff found, exactly, with its new words. An edit of
-    /// only spaces or tabs on both sides is no change to review: it has no mark.
+    /// only spaces or tabs on both sides counts only if the diff marked it as a YAML indent.
     package var hunks: [Hunk] {
         if let hunkCache { return hunkCache }
         let text = (view?.textStorage?.string ?? "") as NSString
@@ -63,7 +63,7 @@ extension ChangeMarks {
                 }
                 guard NSMaxRange(edit.range) <= text.length else { continue }
                 let new = text.substring(with: edit.range)
-                if blank(edit.text), blank(new) { continue }
+                if blank(edit.text), blank(new), added.isEmpty, !block.removed.contains(edit) { continue }
                 parts.append(Hunk(range: edit.range, old: edit.text.isEmpty ? nil : edit.text, added: added, block: index))
             }
             // A change with no edit of its own left: the whole block.
@@ -442,7 +442,7 @@ extension ChangeMarks {
         card.isHidden = false
         card.title = writer ?? "Changed on disk"
         card.position = "\(index + 1) of \(hunks.count)"
-        card.putBack = hunk.old.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } == false ? "Put back" : "Remove"
+        card.putBack = hunk.old.map { view.content?.isYAML == true || !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } == true ? "Put back" : "Remove"
         card.count = hunks.count
         card.canEdit = view.isEditable
         card.active = cardActive

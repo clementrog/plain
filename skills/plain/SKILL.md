@@ -49,12 +49,12 @@ A note on a code block or on whole paragraphs sits alone on the line above them.
 
 When the user says "apply my notes":
 
-1. Find them with `grep -n '<!-- note:' plan.md`
+1. Run `Plain --notes plan.md` for the line number and text of each saved note. Empty output on success means there are none
 2. Do what each one asks, at that place in the text
 3. Delete the comment of each note you did, and its line when nothing else is on it
 4. Leave a note you could not do, and say why in your reply
 
-Don't delete a note you have not done. An example of a note inside a code block is not a note.
+If an older Plain reports an unknown command, read the Markdown in context. Look for both `<!-- note: … -->` and `<!--note:…-->`. Skip examples in inline or block code, front matter and YAML files. Leave any ambiguous comment in place. If Plain reports a read error, resolve it before editing.
 
 To leave the user a note of your own, use the same form: on one line, with no `--` in its text. Put it after the words it is about, not at the start of their line: Markdown would read the whole line as HTML. In a table cell, write `|` as `\|`.
 

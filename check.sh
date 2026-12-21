@@ -41,6 +41,12 @@ build=$?
 note "BUILD: ./build.sh --dev exit $build, $(ls -d dev/Plain.app 2>/dev/null || echo 'no dev/Plain.app')"
 [ $build -eq 0 ] || { note "CHECKS: FAILED (build)"; exit 1; }
 
+# The bridge has its own tests, including a listener with temporary pairing credentials.
+swift test --disable-automatic-resolution > logs/bridge.log 2>&1
+bridge=$?
+note "BRIDGE: swift test --disable-automatic-resolution exit $bridge (logs/bridge.log)"
+[ $bridge -eq 0 ] || failed="$failed bridge"
+
 # For the default run, repeat complete blocks from the element sample to make a large fixture.
 if [ -z "${PLAIN_REAL_FILES:-}" ]; then
     fixture_dir=$(mktemp -d "${TMPDIR:-/tmp}/plain-check.XXXXXX") || { note "CHECKS: FAILED (fixture folder)"; exit 1; }

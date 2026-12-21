@@ -28,7 +28,8 @@ private struct PlainScreen: View {
     @State private var files=false
     @State private var folders=false
     @State private var contents=false
-    @State private var share=false
+    @State private var share:ShareFile?
+    @State private var shareChoices:(clean:ShareFile,original:ShareFile)?
     @State private var unsaved=false
     @State private var keepConflicts=false
     @State private var pending:(()->Void)?
@@ -58,7 +59,13 @@ private struct PlainScreen: View {
                     }
                     ToolbarItem(placement:.topBarTrailing) {
                         Menu {
-                            Button("Share",systemImage:"square.and.arrow.up") { share=true }
+                            Button("Share",systemImage:"square.and.arrow.up") {
+                                guard document.loaded,document.current?.id == current.id else { return }
+                                let original=ShareFile(bytes:document.bytes,name:current.name)
+                                if let clean=document.bytesWithoutNotes {
+                                    shareChoices=(ShareFile(bytes:clean,name:current.name),original)
+                                } else { share=original }
+                            }.disabled(!document.loaded)
                         } label: { Image(systemName:"ellipsis") }.accessibilityLabel("More")
                     }
                 }
@@ -73,6 +80,8 @@ private struct PlainScreen: View {
         .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible=true }
         .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible=false }
         .task {
+            // Dismissing full-screen media can run this task again. Keep the open editor.
+            guard !started else { return }
             await document.start {
                 started=true
                 openForProcessMeasurement()
@@ -101,20 +110,26 @@ private struct PlainScreen: View {
                 .toolbar { ToolbarItem(placement:.topBarTrailing) { Button("Close",systemImage:"xmark") { contents=false }.labelStyle(.iconOnly).tint(.primary) } }
             }.presentationDetents([.medium,.large]).presentationDragIndicator(.visible).presentationBackground(Color.phoneBackground)
         }
-        .sheet(isPresented:$share) { ShareFile(bytes:document.bytes,name:document.current?.name ?? "note.md") }
+        .sheet(item:$share) { $0 }
+        .confirmationDialog("Share a copy",isPresented:Binding(get:{ shareChoices != nil },set:{ if !$0 { shareChoices=nil } }),presenting:shareChoices) { copies in
+            Button("Share Without Notes") { share=copies.clean }
+            Button("Share With Notes") { share=copies.original }
+            Button("Cancel",role:.cancel) {}
+        }
         .alert("Save changes to \(document.current?.name ?? "this file")?",isPresented:$unsaved) {
             Button("Save") { save() }.disabled(!document.editable)
             Button("Don't Save",role:.destructive) { Task { await document.discard();let action=pending;pending=nil;action?() } }
             Button("Cancel",role:.cancel) { pending=nil }
         }
-        .confirmationDialog("Keep your version of unresolved lines?",isPresented:$keepConflicts,titleVisibility:.visible) { Button("Save keeping mine") { Task { if await document.save() { let action=pending;pending=nil;action?() } } };Button("Cancel",role:.cancel) { pending=nil } }
+        .confirmationDialog("Keep your version of unresolved lines?",isPresented:$keepConflicts,titleVisibility:.visible) { Button("Save keeping mine") { Task { if await document.save(keepingMine:true) { let action=pending;pending=nil;action?() } } };Button("Cancel",role:.cancel) { pending=nil } }
         .confirmationDialog("Choose where this copy belongs",isPresented:Binding(get:{ !choices.isEmpty },set:{ if !$0 { choices=[] } }),titleVisibility:.visible) {
             ForEach(choices) { recent in Button(recent.place) { choices=[];Task { await document.open(recent) } } }
             Button("Cancel",role:.cancel) { choices=[] }
         }
     }
     private var recentList: some View {
-        VStack(spacing:0) {
+        let matches=document.recents.filter { $0.matches(search) }
+        return VStack(spacing:0) {
             HStack {
                 Text("Plain").font(.system(size:34,weight:.bold)).tracking(-0.85)
                 Spacer()
@@ -123,18 +138,17 @@ private struct PlainScreen: View {
             }.foregroundStyle(.primary).frame(height:52).padding(.horizontal,20).padding(.top,5)
             HStack(spacing:8) {
                 Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search file names",text:$search).accessibilityIdentifier("Search")
+                TextField("Search files and folders",text:$search).accessibilityIdentifier("Search")
             }.font(.system(size:17)).padding(.horizontal,12).frame(height:44).background(Color(.systemGray6),in:.capsule).padding(.horizontal,20).padding(.top,13)
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {
                     Text("Recents").font(.system(size:20,weight:.bold)).padding(.horizontal,20).padding(.bottom,11)
                     if document.recents.isEmpty {
                         ContentUnavailableView { Label("No recent files",systemImage:"doc.text") } actions: { Button("Open from Files") { files=true };Button("Add a Mac") { settings=true } }
-                    }
-                    if !search.isEmpty && !document.recents.contains(where:{ $0.name.localizedCaseInsensitiveContains(search) }) {
+                    } else if matches.isEmpty {
                         ContentUnavailableView("No results for \"\(search)\"",systemImage:"magnifyingglass")
                     }
-                    ForEach(document.recents.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { recent in
+                    ForEach(matches) { recent in
                         Button { FrameMetrics.beginOpen();Task { await document.open(recent) } } label: {
                             HStack(spacing:0) {
                                 Color.clear.frame(width:16,height:1)
@@ -175,9 +189,10 @@ private struct PlainScreen: View {
         VStack(spacing:0) {
             if !document.editable && document.loaded {
                 HStack {
-                    Image(systemName:document.offline ? "wifi.slash" : "lock")
-                    Text(document.offline ? "Read-only: Mac offline" : "Read-only: file not yet verified").font(.caption)
+                    Image(systemName:document.offline && !document.macReachable ? "wifi.slash" : "lock")
+                    Text(document.readOnlyReason).font(.caption)
                     Spacer()
+                    if document.offline { Button("Retry") { Task { await document.verifyCurrent() } } }
                 }.foregroundStyle(.secondary).padding(.horizontal,20).padding(.vertical,10)
             }
             if let message=document.error,!document.offline,document.loaded {
@@ -201,9 +216,11 @@ private struct PlainScreen: View {
                 guard abs(y-scrollAnchor) >= 12 else { return }
                 let shrinking=y > scrollAnchor;scrollAnchor=y
                 withAnimation(reduceMotion ? .easeInOut(duration:0.2) : .spring(duration:shrinking ? 0.36 : 0.42,bounce:shrinking ? 0 : 0.18)) { compact=shrinking }
-            }).id(recent.id)
+            }).id(recent.id).id(document.identity)
             } else if let error=document.error {
-                ContentUnavailableView("Couldn't open file",systemImage:"doc.questionmark",description:Text(error))
+                ContentUnavailableView { Label("Couldn't open file",systemImage:"doc.questionmark") } description: {
+                    Text(error)
+                } actions: { Button("Retry") { Task { await document.verifyCurrent() } } }
             } else { ProgressView().frame(maxWidth:.infinity,maxHeight:.infinity) }
         }
         .background(Color.phoneBackground.ignoresSafeArea(edges:.bottom))
@@ -271,7 +288,12 @@ private struct EditorSurface: UIViewRepresentable {
         let view=PlainPhoneEditor()
         view.onStyleTiming={ FrameMetrics.addStyle($0) }
         view.accessibilityIdentifier="document-editor"
-        view.isYAML=document.yaml;view.source=document.text;view.isEditable=document.editable;view.readOnlyReason=document.offline ? "Read-only: Mac offline" : "Read-only: file not yet verified"
+        view.isYAML=document.yaml;view.source=document.text;view.isEditable=document.editable;view.readOnlyReason=document.readOnlyReason
+        view.noteEditIssue={ [weak document,session=document.identity] original in
+            guard let document,document.identity == session,document.loaded,document.text.utf8.elementsEqual(original.utf8)
+                else { return "The file changed. Copy your note and reopen it." }
+            return document.editable ? nil : document.readOnlyReason
+        }
         view.onLink=onLink
         // The pictures, drawings and movies beside the note: asked of the note's own store.
         if !document.yaml {
@@ -302,7 +324,7 @@ private struct EditorSurface: UIViewRepresentable {
     }
     func updateUIView(_ view:PlainPhoneEditor,context:Context) {
         document.undoManager=view.undoManager
-        view.isEditable=document.editable;view.readOnlyReason=document.offline ? "Read-only: Mac offline" : "Read-only: file not yet verified"
+        view.isEditable=document.editable;view.readOnlyReason=document.readOnlyReason
         if !document.editable,view.isFirstResponder { view.resignFirstResponder() }
         if Data(view.source.utf8) != Data(document.text.utf8) {
             let selection=view.selectedRange,top=view.topSourcePosition
@@ -347,7 +369,8 @@ private struct FilePicker: UIViewControllerRepresentable {
         func documentPicker(_ controller:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]) { if let url=urls.first { selected(url) } }
     }
 }
-private struct ShareFile: UIViewControllerRepresentable {
+private struct ShareFile: UIViewControllerRepresentable, Identifiable {
+    let id=UUID()
     let bytes:Data
     let name:String
     func makeUIViewController(context:Context) -> UIActivityViewController {

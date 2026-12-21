@@ -8,19 +8,26 @@ package enum MergeDiff {
     /// it counts as code. Leaving it out of just one version would make it appear as a change.
     package static func diff(from baseline: [UInt16], to text: [UInt16], yaml: Bool) -> (blocks: [ChangeDiff.Block], baseline: [UInt16]) {
         let found = noted(from: baseline, to: text, yaml: yaml)
-        return withoutSpaces((found.blocks, found.baseline), in: text, notes: found.notes)
+        return withoutSpaces((found.blocks, found.baseline), in: text, notes: found.notes, yaml: yaml)
     }
 
-    /// Changes made only of spaces or tabs are not shown: no mark, not counted. A change whose
+    /// Keep a YAML line's indent. Other changes made only of spaces or tabs are not shown. A change whose
     /// lines are the same as before once spaces and tabs are left out goes, and the baseline takes
     /// the text there, as if it had been seen. In the others, a red mark of only spaces or tabs
     /// goes, whatever took their place, and so does a tint over only spaces or tabs. A line break added or removed is a change. The lines are compared as the diff
     /// saw them: without the notes, `notes` in `text`, which the baseline of a change holds none of.
     private static func withoutSpaces(_ found: (blocks: [ChangeDiff.Block], baseline: [UInt16]), in text: [UInt16],
-                                      notes: [NSRange]) -> (blocks: [ChangeDiff.Block], baseline: [UInt16]) {
+                                      notes: [NSRange], yaml: Bool) -> (blocks: [ChangeDiff.Block], baseline: [UInt16]) {
         func space(_ unit: UInt16) -> Bool { unit == 32 || unit == 9 }
         func blank<C: Collection>(_ units: C) -> Bool where C.Element == UInt16 { units.allSatisfy(space) }
         func units(_ range: NSRange) -> ArraySlice<UInt16> { text[range.location..<NSMaxRange(range)] }
+        // The word diff treats a run of spaces and tabs as one token. An outdent to column
+        // zero has an empty new range, immediately before the first character on the line.
+        func indent(_ range: NSRange) -> Bool {
+            let end = NSMaxRange(range)
+            return yaml && (range.location == 0 || text[range.location - 1] == 10)
+                && end < text.count && text[end] != 10 && text[end] != 13 && !space(text[end])
+        }
         var blocks: [ChangeDiff.Block] = []
         var baseline: [UInt16] = []
         var dropped = false
@@ -37,7 +44,8 @@ package enum MergeDiff {
                 new = ChangeDiff.hiding(inside.map { NSRange(location: $0.location - block.lines.location, length: $0.length) },
                                         in: lines).units[...]
             }
-            if old.lazy.filter({ !space($0) }).elementsEqual(new.lazy.filter({ !space($0) })) {
+            if old.lazy.filter({ !space($0) }).elementsEqual(new.lazy.filter({ !space($0) })),
+               !block.edits.contains(where: { indent($0.range) && blank($0.text.utf16) && blank(units($0.range)) }) {
                 // Up to here the baseline stays as it was; from here on it holds the text.
                 if !dropped {
                     baseline = Array(found.baseline[..<oldStart])
@@ -46,8 +54,8 @@ package enum MergeDiff {
                 }
                 continue
             }
-            block.removed.removeAll { blank($0.text.utf16) }
-            block.added.removeAll { blank(units($0)) }
+            block.removed.removeAll { blank($0.text.utf16) && !indent($0.range) }
+            block.added.removeAll { blank(units($0)) && !indent($0) }
             if dropped {
                 baseline += text[kept..<block.lines.location]
                 baseline += old

@@ -285,10 +285,14 @@ import PlainKit
         let path = SeenStore.path(of: url)
         SeenStore.write(SeenEntry(path: path, seen: agent, saved: mine, savedStamp: FileStamp.of(url), other: agent))
         let report = Changes.report(path, unsavedTabs: false)
-        let cli = changesProcess(url)
+        let cli = fileCommand("--changes", url)
         check("file: the changes are exactly what Plain --changes prints", report.status == 0 && report.text == cli && report.text.contains("+One, said better."),
               "report \(report.text.debugDescription)\ncli \(cli.debugDescription)")
         let notes = Handoff.notes(in: mine, yaml: false)
+        let examples = "---\na: <!-- note: header -->\n---\nA<!--note:one--> and " + "`<!-- note: example -->`\n"
+            + "~~~\n<!-- note: code -->\n~~~\n<!-- note: two -->\n"
+        check("file: --notes lists only the notes Plain shows", fileCommand("--notes", write("file/examples.md", examples)) == "4: one\n8: two\n")
+        check("file: --notes skips YAML", fileCommand("--notes", write("file/example.yml", examples)).isEmpty)
         check("file: every open note, with its line", notes.map(\.line) == [4, 11] && notes.map(\.text) == ["split this in two", "and a `quote`"],
               "\(notes.map { ($0.line, $0.text) })")
         check("file: with the two lines before and after it, numbered",
@@ -317,17 +321,18 @@ import PlainKit
         check("file: a second one the same second does not replace the first", again != nil && again != saved)
     }
 
-    private static func changesProcess(_ url: URL) -> String {
+    private static func fileCommand(_ command: String, _ url: URL) -> String {
         SeenStore.flush()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
-        process.arguments = ["--changes", url.path]
+        process.arguments = [command, url.path]
         process.environment = ProcessInfo.processInfo.environment.merging(["PLAIN_STORE": SeenStore.folder.path]) { $1 }
         let pipe = Pipe()
         process.standardOutput = pipe
         do { try process.run() } catch { return "\(error)" }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return "Failed: \(process.terminationStatus)" }
         return String(decoding: data, as: UTF8.self)
     }
 

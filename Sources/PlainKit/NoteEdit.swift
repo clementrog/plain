@@ -19,6 +19,22 @@ package struct NotePlace: Equatable {
 }
 
 package enum NoteEdit {
+    /// Parse the whole document first, even if the selection starts or ends inside a note.
+    /// Nil means there was no note to remove.
+    package static func withoutNotes(in source: String, selection: NSRange? = nil) -> String? {
+        guard source.contains("<!--") else { return nil }
+        let notes = Styler.style(source).notes
+        guard !notes.isEmpty else { return nil }
+        let text = source as NSString
+        let range = selection ?? NSRange(location: 0, length: text.length)
+        let copy = NSMutableString(string: text.substring(with: range))
+        for note in notes.reversed() {
+            let cut = NSIntersectionRange(removal(note, text: text), range)
+            if cut.length > 0 { copy.deleteCharacters(in: NSRange(location: cut.location - range.location, length: cut.length)) }
+        }
+        return copy as String
+    }
+
     /// Follow an untouched note across a rewrite. A changed span containing the note cannot
     /// identify it safely, especially when another note has the same words.
     package static func reloadedRange(_ range: NSRange, before: String, after: String) -> NSRange? {

@@ -17,7 +17,7 @@ struct PhoneDoor: Sendable {
     static let localPort: UInt16 = 7493
     let login: String
     let host: String
-    let token: String
+    let token: @Sendable () throws -> String?
 
     func authorize(method: String, path: String, headers: [String: String], bodySize: Int) throws {
         let endpoint=path.split(separator:"?",maxSplits:1).first.map(String.init) ?? path
@@ -31,6 +31,8 @@ struct PhoneDoor: Sendable {
         guard headers["tailscale-user-login"]?.lowercased() == login.lowercased() else {
             throw DoorError(status: 403, message: "Wrong Tailscale login.")
         }
+        // A running listener must see rotation immediately. Never create a missing token here.
+        guard let token = try? token() else { throw DoorError(status: 401, message: "Wrong token.") }
         // Hash both sides to compare a fixed number of bytes, even for an invalid-length token.
         let given = Array(SHA256.hash(data: Data((headers["authorization"] ?? "").utf8)))
         let expected = Array(SHA256.hash(data: Data(("Bearer " + token).utf8)))
@@ -121,8 +123,8 @@ enum PairingToken {
         return token
     }
 
-    private static func existing(at url: URL) throws -> String? {
-        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    static func existing(at url: URL) throws -> String? {
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else {
             if errno == ENOENT { return nil }
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

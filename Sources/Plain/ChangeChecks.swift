@@ -267,6 +267,22 @@ enum ChangeChecks {
         editor.text = "name: plain\nversion: 2\n"
         editor.baseline = "name: plain\nversion: 1\n"
         expect("YAML: one change", editor.changeCount == 1 && editor.text == "name: plain\nversion: 2\n")
+        let nested = "launch:\n  owner: Ana\n", flat = "launch:\nowner: Ana\n"
+        let review = editor.changeMarks
+        editor.text = flat
+        editor.baseline = nested
+        expect("YAML: removing an indent reaches review with the old spaces intact",
+               editor.changeCount == 1 && review.hunks.first?.old == "  " && review.diffBlocks.first?.old.first?.text == "  owner: Ana")
+        review.focus(0, activate: true)
+        review.putBackFocused()
+        expect("YAML: Put Back restores the nested key", editor.text == nested && editor.changeCount == 0)
+        editor.baseline = flat
+        expect("YAML: adding an indent is marked", review.hunks.first?.added == [NSRange(location: 8, length: 2)])
+        review.keepBlock(0)
+        expect("YAML: Keep accepts the new indent", editor.text == nested && editor.changeCount == 0)
+        editor.text = "launch: \n  owner:  Ana\n \t\n"
+        editor.baseline = nested + "\n"
+        expect("YAML: spacing within a line and on blank lines stays quiet", editor.changeCount == 0)
         editor.mode = .markdown
         PlainEditorView.font = .systemSans
         editor.text = new

@@ -49,6 +49,8 @@ When an agent rewrites a file, Plain marks what changed since you last read it. 
 
 Press <kbd>⌥⌘R</kbd> to see every change beside your text, or <kbd>⌥⌘G</kbd> to go through them one at a time. Keep each one or put it back.
 
+In YAML, moving a key in or out changes where it belongs. Review Edits shows that change too.
+
 What you last read stays on your Mac.
 
 ### Merge edits
@@ -59,12 +61,15 @@ Your unsaved edits are safe when an agent writes to the same file. If you change
 
 Select some text, press <kbd>⌥⌘M</kbd> and type. The note is saved in the file as `<!-- note: … -->`. Click a note's mark to change it or delete it. Turn on View > Show Notes in Margin to read and edit notes beside the text in a wide window. Then tell your agent "apply my notes".
 
+Choose Edit > Copy Without Notes to copy the selection, or the whole file if nothing is selected. Your notes stay in the file.
+
 ### Show your edits
 
-Agents can see what you changed since they last wrote the file:
+Agents can see what you saved since they last wrote the file and list your notes by line number.
 
 ```sh
 /Applications/Plain.app/Contents/MacOS/Plain --changes plan.md
+/Applications/Plain.app/Contents/MacOS/Plain --notes plan.md
 ```
 
 ### Let agents draw
@@ -137,7 +142,9 @@ To check your changes:
 ./check.sh --no-wait
 ```
 
-This builds Plain Dev and checks it with the included samples. Reports and pictures go into `logs/`. With `--no-wait` it skips the self-test and the speed run, and exits 3 if everything else passes. A full run can use a virtual machine. Pass `--here` only if you want the window checks to use your screen.
+This builds Plain Dev, checks it with the included samples and runs the bridge tests. See `logs/check.log` for the summary and `logs/bridge.log` for the bridge results. To run just the bridge tests, use `swift test --disable-automatic-resolution`.
+
+A full `./check.sh` run uses a test Mac for the window checks. Exit 0 means all checks passed, 1 means a check failed and 3 means the run was incomplete. With `--no-wait` the self-test and speed run are skipped, so a successful quick run exits 3. Pass `--here` only if you want the window checks to use your screen.
 
 You can also embed the editor, PlainKit, in your own Mac app. The [manual](docs/manual.md) shows how. Its API may change before 1.0.
 
@@ -155,7 +162,9 @@ Contributions are welcome. For anything bigger than a small fix, open an [issue]
 
 ## iPhone development
 
-The iOS 26 app uses the local PlainKit package. Run `ios/bin/build` with Xcodegen installed. It generates the Xcode project and runs hosted tests headlessly on a simulator named `Plain iphone-core`. Set `PLAIN_SIMULATOR='platform=iOS Simulator,id=UDID'` to use your isolated device. Do not open Simulator.app for these checks.
+In Recents, search by folder and file name together. For example, `plain plan` finds `plain/PLAN.md`. Tap More > Share to send the current copy with or without notes. If a file changes or becomes read-only while you're writing a note, the sheet keeps your text so you can copy it.
+
+The iOS 26 app uses the local PlainKit package. Run `ios/bin/build` with Xcodegen installed. It generates the Xcode project and runs hosted tests headlessly on a simulator named `Plain iphone-core`. Set `PLAIN_SIMULATOR='platform=iOS Simulator,id=UDID'` to use your isolated device. Do not open Simulator.app for these checks. Run the iPhone and bridge tests separately as both use port 7494.
 
 Build the Mac file bridge with `swift build --product plain-bridge`. It listens only on `127.0.0.1:7493` and accepts files under `~/projects`, `~/clients` and `~/.claude/plans`. Every request checks the Tailscale host, owner login and pairing token. Recents includes up to 5,000 files changed in 14 days. Source files are written only after an explicit Save with a matching content hash. Send to Agent on the phone (a file from a Mac only) saves first, then asks the bridge, which checks the file is still the saved version and runs the installed Plain's `--send`: the same session and message as ⇧⌘D, with the Mac's reason when it cannot send. Each tap carries an id, so a retry never sends twice.
 
@@ -170,6 +179,6 @@ The phone shows the pictures, Excalidraw drawings and local movies beside a note
 
 The phone keeps each picture or drawing it fetched whole in its Caches folder, for that Mac, note and path, 200 MB in all, and checks it with `If-None-Match` on the next open. It plays a movie from the Mac piece by piece without storing it.
 
-At landing, explicitly run `scripts/install-bridge.sh` to install the per-user LaunchAgent. Run the installed `~/Library/Application Support/PlainBridge/plain-bridge --token` locally to see its pairing token, or `--new-token` to rotate it. Configure Tailscale Serve with `tailscale serve --bg --https=7492 http://127.0.0.1:7493`, keep Funnel off, then add that Mac's HTTPS tailnet address and token in the phone's Settings. Serve supplies the owner login header.
+At landing, explicitly run `scripts/install-bridge.sh` to install the per-user LaunchAgent. Run the installed `~/Library/Application Support/PlainBridge/plain-bridge --token` locally to see its pairing token, or `--new-token` to rotate it. The next request needs the new token, even while the bridge is running. Configure Tailscale Serve with `tailscale serve --bg --https=7492 http://127.0.0.1:7493`, keep Funnel off, then add that Mac's HTTPS tailnet address and token in the phone's Settings. Serve supplies the owner login header.
 
 For the simulator harness only, `plain-bridge --loopback-test owner@example.test` uses the identity `127.0.0.1:7493`. Token and login checks remain enabled. The LaunchAgent never passes this flag. Bridge tests create temporary files and use this loopback identity without reading or writing personal documents.

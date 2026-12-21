@@ -21,6 +21,8 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
     private let tapDelegate=PhoneTapDelegate()
     private var previousSize: CGSize = .zero
     public var readOnlyReason="Read-only: file not yet verified"
+    /// Ask the host too. A refresh can reach its document before it reaches this view.
+    public var noteEditIssue: ((String) -> String?)?
     public var onTextChange: (() -> Void)?
     public var onLink: ((String) -> Void)?
     public var onScroll: ((CGFloat) -> Void)?
@@ -376,8 +378,9 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
         }
         return Style.of(textStorage.attribute(.plainStyle,at:character,effectiveRange:nil)).contains(.box)
     }
-    package func apply(_ change: FormatEdit.Change) {
-        guard isEditable, change.range.location >= 0, NSMaxRange(change.range) <= textStorage.length else { return }
+    @discardableResult
+    package func apply(_ change: FormatEdit.Change) -> Bool {
+        guard isEditable, change.range.location >= 0, NSMaxRange(change.range) <= textStorage.length else { return false }
         let previous=(source as NSString).substring(with:change.range), selection=selectedRange
         // UITextInput.replace may apply keyboard substitutions even to command text. Commands
         // write their exact Markdown and register the inverse as one ordinary undoable edit.
@@ -390,6 +393,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
         undoManager?.endUndoGrouping()
         selectedRange=change.selection;content.restyleNow();updateReveal(immediate:true)
         updateSelectionBar();onTextChange?()
+        return true
     }
     package func run(_ command: FormatEdit.Command) {
         guard !isYAML else { return }

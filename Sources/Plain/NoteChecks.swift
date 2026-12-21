@@ -71,6 +71,17 @@ extension StyleChecks {
             view.textView.setSelectedRange(selection)
             return view
         }
+        func copy(_ source: String, _ expected: String, yaml: Bool = false) {
+            let view = editor(source, yaml: yaml)
+            let before = view.text
+            let got = view.textView.textWithoutNotes()
+            record("Copy Without Notes: \(source.debugDescription)", got == expected && view.text == before, got)
+        }
+        let header = "---\r\ntitle: <!-- note: example -->\r\n---\r\n"
+        let example = "`<!-- note: example -->`\r\n"
+        copy(header + "A<!--note:one-->\r\n<!-- note: two -->\r\n" + example, header + "A\r\n" + example)
+        copy("A<!-- note: pri«vate --> B<!-- note: se»cret --> C", " B")
+        copy("k: <!-- note: text -->", "k: <!-- note: text -->", yaml: true)
         func add(_ name: String, _ marked: String, _ expected: String?, yaml: Bool = false) {
             let view = editor(marked, yaml: yaml)
             guard let spot = view.textView.noteSpot() else {

@@ -30,6 +30,7 @@ if arguments.first == "--send" { exit(PhoneSend.run(Array(arguments.dropFirst())
 
 // Agents also run these from sandboxes or SSH sessions, where AppKit cannot register an app.
 if arguments.first == "--changes" { exit(Changes.run(Array(arguments.dropFirst()))) }
+if arguments.first == "--notes" { exit(MainActor.assumeIsolated { Handoff.runNotes(Array(arguments.dropFirst())) }) }
 if arguments.first == "--diagram" { exit(DiagramCommand.run(Array(arguments.dropFirst()))) }
 
 if arguments.first == "--selftest" {
@@ -54,7 +55,7 @@ if let status = Checks.runHeadless(arguments) {
 
 // A check command that is not known must not open the app in its place.
 if let first = arguments.first, first.hasPrefix("--"), !["--selftest", "--bench", "--tour", "--film"].contains(first) {
-    print("Plain: unknown command \(first). Known: --roundtrip --render --render-shortcuts --dump --check-files --check-styles --check-changes --check-seen --check-merge --check-handoff --changes --diagram --wait --open --owner --deliver --open-session --send --record-write --record-stop --wait-turn --bench --selftest --tour --film --feedback")
+    print("Plain: unknown command \(first). Known: --roundtrip --render --render-shortcuts --dump --check-files --check-styles --check-changes --check-seen --check-merge --check-handoff --changes --notes --diagram --wait --open --owner --deliver --open-session --send --record-write --record-stop --wait-turn --bench --selftest --tour --film --feedback")
     exit(2)
 }
 

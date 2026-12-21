@@ -14,7 +14,7 @@ final class NoteTests:XCTestCase {
         editor=PlainPhoneEditor(frame:CGRect(x:0,y:0,width:402,height:700));host.view.addSubview(editor);window.makeKeyAndVisible()
     }
     override func tearDown() async throws { host.dismiss(animated:false);editor.resignFirstResponder();window.isHidden=true;window=nil;host=nil;editor=nil }
-    private func submit(_ typed:String) async throws {
+    private func startNote(_ typed:String) async throws -> UITextField {
         editor.addNote()
         try await Task.sleep(for:.milliseconds(400))
         let sheet=try XCTUnwrap(host.presentedViewController)
@@ -23,8 +23,31 @@ final class NoteTests:XCTestCase {
             return view.subviews.compactMap { input($0) }.first
         }
         let field=try XCTUnwrap(input(sheet.view));field.text=typed
+        return field
+    }
+    private func submit(_ typed:String) async throws {
+        let field=try await startNote(typed)
         _=field.delegate?.textFieldShouldReturn?(field)
         try await Task.sleep(for:.milliseconds(350))
+    }
+    func testFailedNoteKeepsDraftAndOffersCopy() async throws {
+        editor.source="Draft";editor.selectedRange=NSRange(location:0,length:5)
+        let field=try await startNote("keep these words")
+        let sheet=try XCTUnwrap(host.presentedViewController)
+        editor.isEditable=false
+        _=field.delegate?.textFieldShouldReturn?(field)
+        XCTAssertFalse(sheet.isBeingDismissed);XCTAssertEqual(editor.source,"Draft")
+        func copyButton(_ view:UIView)->UIButton? {
+            if let button=view as? UIButton,button.currentTitle == "Copy" { return button }
+            return view.subviews.compactMap { copyButton($0) }.first
+        }
+        let copy=try XCTUnwrap(copyButton(sheet.view))
+        XCTAssertFalse(copy.isHidden);copy.sendActions(for:.touchUpInside)
+        XCTAssertEqual(UIPasteboard.general.string,"keep these words")
+        editor.isEditable=true;editor.source="Another draft"
+        _=field.delegate?.textFieldShouldReturn?(field)
+        XCTAssertFalse(sheet.isBeingDismissed);XCTAssertEqual(editor.source,"Another draft")
+        XCTAssertEqual(field.text,"keep these words")
     }
     func testWordNoteUsesMacBytesAndOneUndo() async throws {
         editor.source="A quiet first build.\n";editor.selectedRange=NSRange(location:2,length:5)

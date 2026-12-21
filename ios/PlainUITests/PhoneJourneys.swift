@@ -111,6 +111,15 @@ final class PhoneJourneys:XCTestCase {
         editor.coordinate(withNormalizedOffset:CGVector(dx:0,dy:0)).withOffset(CGVector(dx:100,dy:88)).tap()
         XCTAssertTrue(app.staticTexts["launch-notes.md"].waitForExistence(timeout:5))
     }
+    func testOfflineNoteOpensReadOnly() throws {
+        let app=app("offline");app.launch();defer { app.terminate() }
+        let editor=app.textViews["document-editor"];XCTAssertTrue(editor.waitForExistence(timeout:10))
+        XCTAssertTrue(app.staticTexts["Read-only: Mac offline"].waitForExistence(timeout:3))
+        editor.coordinate(withNormalizedOffset:.zero).withOffset(CGVector(dx:325,dy:62)).tap()
+        XCTAssertTrue(app.textViews["note-preview"].waitForExistence(timeout:3))
+        XCTAssertTrue(app.buttons["Copy"].exists)
+        XCTAssertFalse(app.textFields["note-input"].exists);XCTAssertFalse(app.buttons["Delete Note"].exists)
+    }
     func testNoteMarkTapOpensEditingSheet() throws {
         let app=app("reading");app.launch();defer { app.terminate() }
         let editor=app.textViews["document-editor"];XCTAssertTrue(editor.waitForExistence(timeout:10))

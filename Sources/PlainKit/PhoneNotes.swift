@@ -13,10 +13,7 @@ extension PlainPhoneEditor {
         guard let place=noteSpot() else { return }
         presentNote(nil,place:place)
     }
-    package func insertNote(_ typed:String,at place:NotePlace) {
-        guard let text=NoteEdit.cleaned(typed) else { return }
-        apply(NoteEdit.insertion(text,at:place,source:source as NSString,selection:selectedRange))
-    }
+    public static func withoutNotes(in source:String) -> String? { NoteEdit.withoutNotes(in:source) }
     package func showNote(_ note:NoteShape) { presentNote(note,place:nil) }
     private func presentNote(_ note:NoteShape?,place:NotePlace?) {
         var responder:UIResponder?=self
@@ -25,22 +22,28 @@ extension PlainPhoneEditor {
         let selection=selectedRange, original=source
         let context=note?.lines.map { $0.count == 1 ? "Line \($0.lowerBound)" : "Lines \($0.lowerBound)–\($0.upperBound)" }
             ?? (source as NSString).substring(with:selection)
-        let sheet=PhoneNoteSheet(text:note?.said ?? "",context:context,isEditingNote:note != nil)
+        let locked=noteEditIssue?(original) ?? (isEditable ? nil : readOnlyReason)
+        let sheet=PhoneNoteSheet(text:note?.said ?? "",context:context,isEditingNote:note != nil,locked:locked)
         activeNote=note?.range.location;setNeedsDisplay()
         sheet.closed={ [weak self] in self?.activeNote=nil;self?.setNeedsDisplay() }
         sheet.commit={ [weak self] typed in
-            guard let self, self.source.utf8.elementsEqual(original.utf8) else { return false }
-            guard NoteEdit.cleaned(typed) != nil else { return typed.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
-            self.selectedRange=selection
-            if let note {
-                if let change=NoteEdit.replacement(note,typed:typed,selection:selection) { self.apply(change) }
-            } else if let place { self.insertNote(typed,at:place) }
-            return true
-        }
-        sheet.remove={ [weak self] in
-            guard let self, self.source.utf8.elementsEqual(original.utf8),let note else { return }
-            let range=NoteEdit.removal(note,text:self.source as NSString)
-            self.apply(FormatEdit.Change(range:range,text:"",selection:NoteEdit.keeping(selection,around:range,becoming:0)))
+            let changed="The file changed. Copy your note and reopen it."
+            guard let self,!self.isYAML,self.source.utf8.elementsEqual(original.utf8) else { return changed }
+            if let issue=self.noteEditIssue?(original) { return issue }
+            guard self.isEditable else { return self.readOnlyReason }
+            let change:FormatEdit.Change
+            if let typed {
+                guard let text=NoteEdit.cleaned(typed) else { return typed.contains("--") ? "Remove the double hyphen from your note." : "Enter a note first." }
+                if let note {
+                    guard let replacement=NoteEdit.replacement(note,typed:text,selection:selection) else { return nil }
+                    change=replacement
+                } else if let place { change=NoteEdit.insertion(text,at:place,source:original as NSString,selection:selection) }
+                else { return changed }
+            } else if let note {
+                let range=NoteEdit.removal(note,text:original as NSString)
+                change=FormatEdit.Change(range:range,text:"",selection:NoteEdit.keeping(selection,around:range,becoming:0))
+            } else { return changed }
+            return self.apply(change) ? nil : changed
         }
         sheet.modalPresentationStyle = .pageSheet
         if let presentation=sheet.sheetPresentationController {
@@ -135,11 +138,12 @@ extension PlainPhoneEditor {
 @MainActor
 private final class PhoneNoteSheet:UIViewController,UITextFieldDelegate {
     let input=UITextField()
-    var commit:((String)->Bool)?
-    var remove:(()->Void)?
+    /// Nil input deletes the note. Nil result means the edit succeeded.
+    var commit:((String?)->String?)!
     var closed:(()->Void)?
-    private let initial:String,context:String,isEditingNote:Bool
-    init(text:String,context:String,isEditingNote:Bool) { initial=text;self.context=context;self.isEditingNote=isEditingNote;super.init(nibName:nil,bundle:nil) }
+    private let initial:String,context:String,isEditingNote:Bool,locked:String?
+    private let label=UILabel(),copy=UIButton(type:.system)
+    init(text:String,context:String,isEditingNote:Bool,locked:String?) { initial=text;self.context=context;self.isEditingNote=isEditingNote;self.locked=locked;super.init(nibName:nil,bundle:nil) }
     required init?(coder:NSCoder) { fatalError("Use init") }
     override func viewDidLoad() {
         super.viewDidLoad();view.backgroundColor = .textBackgroundColor
@@ -148,26 +152,41 @@ private final class PhoneNoteSheet:UIViewController,UITextFieldDelegate {
         let title=UILabel();title.text="Note";title.font = .systemFont(ofSize:20,weight:.bold);title.textAlignment = .center
         let add=UIButton(type:.system);add.setTitle(isEditingNote ? "Done" : "Add",for:.normal);add.titleLabel?.font = .systemFont(ofSize:17,weight:.bold);add.tintColor = .label
         add.addAction(UIAction { [weak self] _ in self?.finish() },for:.touchUpInside)
+        copy.setTitle("Copy",for:.normal)
+        copy.addAction(UIAction { [weak self] _ in UIPasteboard.general.string=self?.input.text },for:.touchUpInside)
         let row=UIStackView(arrangedSubviews:[cancel,title,add]);row.distribution = .equalCentering
-        let label=UILabel();label.text=context;label.font = .systemFont(ofSize:15);label.textColor = .secondaryLabel;label.lineBreakMode = .byTruncatingTail
+        label.text=locked ?? context;label.font = .systemFont(ofSize:15);label.textColor = .secondaryLabel;label.numberOfLines=2
         input.text=initial;input.placeholder="Note for the agent";input.font = .systemFont(ofSize:17);input.delegate=self
         input.accessibilityIdentifier="note-input";input.returnKeyType = .done;input.autocorrectionType = .no;input.smartDashesType = .no;input.smartQuotesType = .no
-        let field=UIStackView(arrangedSubviews:[input]);field.spacing=12
-        if isEditingNote {
+        let field=UIStackView();field.spacing=12
+        if locked != nil {
+            cancel.setTitle("Close",for:.normal);add.isHidden=true
+            let note=UITextView();note.text=initial;note.isEditable=false;note.font=input.font;note.backgroundColor = .clear
+            note.accessibilityIdentifier="note-preview";field.addArrangedSubview(note)
+        } else { field.addArrangedSubview(input) }
+        if locked == nil && isEditingNote {
             let trash=UIButton(type:.system);trash.setImage(UIImage(systemName:"trash"),for:.normal);trash.tintColor = .secondaryLabel;trash.accessibilityLabel="Delete Note"
             trash.widthAnchor.constraint(equalToConstant:44).isActive=true;trash.heightAnchor.constraint(equalToConstant:44).isActive=true
-            trash.addAction(UIAction { [weak self] _ in self?.remove?();self?.dismiss(animated:true) },for:.touchUpInside);field.addArrangedSubview(trash)
+            trash.addAction(UIAction { [weak self] _ in self?.finish(delete:true) },for:.touchUpInside);field.addArrangedSubview(trash)
         }
+        field.addArrangedSubview(copy);copy.isHidden=locked == nil
+        copy.setContentCompressionResistancePriority(.required,for:.horizontal)
         for child in [row,label,field] { child.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(child) }
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo:view.leadingAnchor,constant:20),row.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-20),row.topAnchor.constraint(equalTo:view.topAnchor,constant:19),row.heightAnchor.constraint(equalToConstant:46),
-            label.leadingAnchor.constraint(equalTo:view.leadingAnchor,constant:20),label.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-20),label.topAnchor.constraint(equalTo:view.topAnchor,constant:75),label.heightAnchor.constraint(equalToConstant:21),
-            field.leadingAnchor.constraint(equalTo:view.leadingAnchor,constant:20),field.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-20),field.topAnchor.constraint(equalTo:view.topAnchor,constant:104),field.heightAnchor.constraint(equalToConstant:44)
+            label.leadingAnchor.constraint(equalTo:view.leadingAnchor,constant:20),label.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-20),label.topAnchor.constraint(equalTo:view.topAnchor,constant:71),label.heightAnchor.constraint(equalToConstant:40),
+            field.leadingAnchor.constraint(equalTo:view.leadingAnchor,constant:20),field.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-20),field.topAnchor.constraint(equalTo:view.topAnchor,constant:114),field.heightAnchor.constraint(equalToConstant:locked == nil ? 44 : 80)
         ])
     }
-    override func viewDidAppear(_ animated:Bool) { super.viewDidAppear(animated);input.becomeFirstResponder() }
+    override func viewDidAppear(_ animated:Bool) { super.viewDidAppear(animated);if locked == nil { input.becomeFirstResponder() } }
     override func viewDidDisappear(_ animated:Bool) { super.viewDidDisappear(animated);closed?() }
-    private func finish() { if commit?(input.text ?? "") == true { dismiss(animated:true) } }
+    private func finish(delete:Bool=false) {
+        guard locked == nil else { return }
+        if let message=commit(delete ? nil : (input.text ?? "")) {
+            isModalInPresentation=true;label.text=message;label.textColor = .label;copy.isHidden=false
+            UIAccessibility.post(notification:.announcement,argument:message)
+        } else { dismiss(animated:true) }
+    }
     func textFieldShouldReturn(_ textField:UITextField)->Bool { finish();return false }
 }
 #endif

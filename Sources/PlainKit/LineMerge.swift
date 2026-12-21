@@ -245,7 +245,7 @@ public enum LineMerge {
     }
 
     /// Each line with its line end, the last one without when the text has none.
-    package static func lines(_ text: String) -> [[UInt16]] {
+    public static func lines(_ text: String) -> [[UInt16]] {
         var result: [[UInt16]] = [], line: [UInt16] = []
         for unit in text.utf16 {
             line.append(unit)

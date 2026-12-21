@@ -51,6 +51,23 @@ final class DocumentTests: XCTestCase {
     nonisolated static func file(_ bytes:Data,status:Int=200,delay:Double=0) -> (Int,Data,[String:String],Double) {
         (status,bytes,["ETag":"\"\(BridgeClient.hash(bytes))\"","X-Plain-Modified":"42"],delay)
     }
+    func testRecentsSearchCombinesFolderAndFileName() {
+        let file=Recent(source:.mac(id:"mac",path:"/projects/plain/PLAN.md"),name:"PLAN.md",place:"Mac › plain",modified:0)
+        XCTAssertTrue(file.matches("plain plan"));XCTAssertTrue(file.matches("  PLAN  PLAIN "))
+        XCTAssertTrue(file.matches("   "));XCTAssertFalse(file.matches("plain launch"))
+    }
+    func testShareUsesCurrentTextAndPreservesBOMAndLineEndings() throws {
+        let d=Document(store:store)
+        let bom=Data([0xEF,0xBB,0xBF])
+        d.current=try local(bom+Data("Old".utf8))
+        d.bom=true;d.text="New<!--note:private-->\r\n"
+        XCTAssertNil(d.bytesWithoutNotes)
+        d.loaded=true
+        XCTAssertEqual(d.bytesWithoutNotes,bom+Data("New\r\n".utf8))
+        XCTAssertEqual(d.bytes,bom+Data("New<!--note:private-->\r\n".utf8))
+        d.current=Recent(source:.copy(path:"/note.yaml"),name:"note.yaml",place:"",modified:0)
+        XCTAssertNil(d.bytesWithoutNotes)
+    }
     func testRecentsKeepsSavedListThroughLoadingAndFailureThenClearsHint() async throws {
         let (d,recent)=remote { request in
             XCTAssertEqual(request.timeoutInterval,30)
@@ -237,6 +254,46 @@ final class DocumentTests: XCTestCase {
         let recovered=await store.recovery()
         XCTAssertEqual(recovered?.draft,Data("My line\n".utf8));XCTAssertEqual(recovered?.conflicts.count,1)
     }
+    func testConflictSurvivesForegroundAndRecoveryUntilChosen() async throws {
+        let original=Data("Monday\n\nParis\n".utf8),friday=Data("Friday\n\nParis\n".utf8)
+        let (d,recent)=remote { request in
+            request.httpMethod == "PUT" ? Self.file(friday,status:409) : Self.file(original)
+        }
+        await d.open(recent);d.stopPolling()
+        d.edit("Tuesday\n\nParis\n")
+        let saved=await d.save();XCTAssertFalse(saved)
+        XCTAssertEqual(d.conflicts.first?.theirs,"Friday\n")
+        StubProtocol.reply={ request in
+            XCTAssertEqual(request.httpMethod,"GET")
+            return Self.file(Data("Friday\n\nLyon\n".utf8))
+        }
+        await d.verifyCurrent()
+        XCTAssertEqual(d.text,"Tuesday\n\nLyon\n")
+        XCTAssertEqual(d.conflicts.first?.theirs,"Friday\n")
+        let refused=await d.save();XCTAssertFalse(refused)
+        await d.flush()
+
+        let (restored,_)=remote { request in
+            if request.url?.path == "/v1/recents" { return (200,Data("[]".utf8),[:],0) }
+            return Self.file(Data("Friday\n\nLyon\nNew line\n".utf8))
+        }
+        let paired=restored.macs
+        await restored.start { restored.macs=paired };restored.stopPolling()
+        XCTAssertEqual(restored.text,"Tuesday\n\nLyon\nNew line\n")
+        XCTAssertEqual(restored.conflicts.first?.theirs,"Friday\n")
+        XCTAssertEqual(restored.conflicts.first?.base,"Monday\n")
+        restored.resolve(0,takeMac:true)
+        XCTAssertEqual(restored.text,"Friday\n\nLyon\nNew line\n")
+        XCTAssertFalse(restored.dirty)
+
+        d.resolve(0,takeMac:false)
+        StubProtocol.reply={ request in
+            XCTAssertEqual(request.httpMethod,"PUT")
+            return (200,try! JSONEncoder().encode(RemoteVersion(hash:"saved",modified:43)),[:],0)
+        }
+        let kept=await d.save();XCTAssertTrue(kept)
+        XCTAssertEqual(d.base,Data("Tuesday\n\nLyon\n".utf8))
+    }
     func testTypingDuringSaveRetainsLaterDraft() async throws {
         let base=Data("base".utf8)
         let (d,recent)=remote { request in
@@ -274,8 +331,12 @@ final class DocumentTests: XCTestCase {
         try FileManager.default.removeItem(atPath:recent.source.path)
         await d.verifyCurrent();await d.flush();d.stopPolling()
         XCTAssertTrue(d.offline);XCTAssertFalse(d.editable);XCTAssertEqual(d.text,"typed draft")
+        XCTAssertFalse(d.readOnlyReason.contains("Mac offline"));XCTAssertTrue(d.readOnlyReason.contains(try XCTUnwrap(d.error)))
         let restored=Document(store:store);await restored.start();defer { restored.stopPolling() }
         XCTAssertEqual(restored.text,"typed draft");XCTAssertTrue(restored.offline);XCTAssertEqual(restored.selection,3)
+        try Data("base".utf8).write(to:URL(fileURLWithPath:recent.source.path))
+        await restored.verifyCurrent()
+        XCTAssertTrue(restored.editable);XCTAssertNil(restored.error);XCTAssertEqual(restored.text,"typed draft")
     }
     func testDocumentDeclarationsMatchSystemTypesAndAllowOpeningInPlace() throws {
         let types=try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey:"CFBundleDocumentTypes") as? [[String:Any]])
@@ -316,6 +377,28 @@ final class DocumentTests: XCTestCase {
         guard case .copy=d.current?.source else { return XCTFail("Mismatched copy must stay local") }
         XCTAssertEqual(d.text,"different");d.stopPolling()
     }
+    func testTypingDuringCopyLookupKeepsCurrentNoteAndRecovery() async throws {
+        let requested=expectation(description:"Checking a same-name note on the Mac")
+        requested.assertForOverFulfill=false
+        let incoming=Data("incoming".utf8),copy=try local(incoming)
+        let (d,candidate)=remote { _ in
+            requested.fulfill()
+            return Self.file(incoming,delay:0.2)
+        }
+        let current=Recent(source:.mac(id:"mac",path:"/projects/current.md"),name:"current.md",place:"Test Mac",modified:0)
+        d.current=current;d.text="old";d.base=d.bytes;d.verified=true;d.loaded=true
+        d.recents=[current,candidate]
+        let opening=Task { await d.openImported(source:copy.source,bytes:incoming,name:copy.name,inPlace:false) }
+        await fulfillment(of:[requested],timeout:1)
+        d.edit("new typing");await d.flush()
+        let choices=await opening.value
+        await d.flush();d.stopPolling()
+        XCTAssertTrue(choices.isEmpty);XCTAssertEqual(d.current?.id,current.id)
+        XCTAssertEqual(d.text,"new typing");XCTAssertTrue(d.dirty)
+        let recovery=await store.recovery()
+        XCTAssertEqual(recovery?.recent.id,current.id)
+        XCTAssertEqual(recovery?.draft,Data("new typing".utf8))
+    }
     func testUncachedOpenRequestsFileBeforePollingWithForegroundVerification() async throws {
         let requested=expectation(description:"Initial file request, before the three-second poll")
         let bytes=Data("uncached file".utf8)
@@ -344,6 +427,7 @@ final class DocumentTests: XCTestCase {
             let opening=Task { await d.open(recent) }
             try await Task.sleep(for:.milliseconds(20))
             XCTAssertTrue(d.loaded);XCTAssertEqual(d.text,"cached");XCTAssertFalse(d.editable)
+            XCTAssertEqual(d.readOnlyReason,"Read-only: checking the saved copy")
             let cachedGeneration=d.generation
             await opening.value;d.stopPolling()
             XCTAssertEqual(d.bytes,remoteBytes);XCTAssertTrue(d.editable)

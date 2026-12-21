@@ -117,7 +117,7 @@ func writeMovie(to url:URL,width:Int=640,height:Int=360,seconds:Int=6) -> Bool {
     return writer.status == .completed
 }
 guard writeMovie(to:root.appending(path:"walk.mov")) else { fputs("Fixture movie could not be written\n",stderr);exit(1) }
-let files=BridgeFiles(roots:[root]),door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:"plain-fixture-token")
+let files=BridgeFiles(roots:[root]),door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:{ "plain-fixture-token" })
 let parameters=NWParameters.tcp
 parameters.requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:7494)
 let listener=try NWListener(using:parameters),queue=DispatchQueue(label:"plain.fixture.http")

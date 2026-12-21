@@ -433,6 +433,7 @@ package final class EditorTextView: NSTextView {
     }
 
     package override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(copyWithoutNotes(_:)) { return !string.isEmpty }
         if let ownUndo, item.action == #selector(undo(_:)) {
             item.title = ownUndo.undoMenuItemTitle
             return ownUndo.canUndo
@@ -1058,7 +1059,20 @@ package final class EditorTextView: NSTextView {
 
     // MARK: Copy buttons
 
-    /// Where a copy button puts the code. The checks give it a pasteboard of their own.
+    package func textWithoutNotes() -> String {
+        let selection = selectedRange()
+        let range = selection.length > 0 ? selection : NSRange(location: 0, length: (string as NSString).length)
+        let clean = content?.isYAML == false ? NoteEdit.withoutNotes(in: string, selection: range) : nil
+        return clean ?? (string as NSString).substring(with: range)
+    }
+
+    @objc package func copyWithoutNotes(_ sender: Any?) {
+        let text = textWithoutNotes()
+        copyBoard.clearContents()
+        copyBoard.setString(text, forType: .string)
+    }
+
+    /// Where the copy commands put text. The checks give them a pasteboard of their own.
     package var copyBoard = NSPasteboard.general
     /// The block whose button the pointer is over, and the one just copied, by where each starts.
     private var hoveredCopy: Int?

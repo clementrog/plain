@@ -43,7 +43,7 @@ final class PlainBridgeTests: XCTestCase {
         return try files.send.queue.sync { try files.handle(h,body:Data()) }
     }
     func testSendRouteIsPostOnlyBehindTheSameDoor() throws {
-        let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:"test-token")
+        let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:{ "test-token" })
         let good=try head("POST",path:"/v1/send?path=x")
         XCTAssertNoThrow(try door.authorize(method:"POST",path:good.path,headers:good.headers,bodySize:0))
         for key in ["host","tailscale-user-login","authorization"] {
@@ -101,7 +101,7 @@ final class PlainBridgeTests: XCTestCase {
         XCTAssertEqual(late.uncertain,true);XCTAssertEqual(late.outcome,"held")
     }
     func testEveryRouteRequiresHostLoginAndToken() throws {
-        let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:"test-token")
+        let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:{ "test-token" })
         for path in ["/v1/recents","/v1/file?path=x","/v1/version?path=x"] {
             let good=try head(path:path)
             XCTAssertNoThrow(try door.authorize(method:good.method,path:good.path,headers:good.headers,bodySize:0))
@@ -310,7 +310,9 @@ final class PlainBridgeTests: XCTestCase {
         parameters.requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:7494)
         let listener=try NWListener(using:parameters)
         // URLSession supplies Host. The fixture identity matches that exact loopback authority.
-        let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:"test-token")
+        let tokenFile=folder.appending(path:"pairing/phone-token")
+        let first=try PairingToken.loadOrCreate(at:tokenFile)
+        let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:{ try PairingToken.existing(at:tokenFile) })
         listener.stateUpdateHandler={ if case .ready=$0 { ready.fulfill() };if case .failed=$0 { ready.fulfill() } }
         listener.newConnectionHandler={ HTTPConnection($0,queue:queue,door:door,bridge:self.files).start() }
         listener.start(queue:queue);defer { listener.cancel() }
@@ -325,7 +327,7 @@ final class PlainBridgeTests: XCTestCase {
             var request=URLRequest(url:URL(string:"http://127.0.0.1:7494"+route(url))!)
             request.timeoutInterval=0.5
             request.setValue("owner@example.test",forHTTPHeaderField:"Tailscale-User-Login")
-            request.setValue("Bearer test-token",forHTTPHeaderField:"Authorization")
+            request.setValue("Bearer "+first,forHTTPHeaderField:"Authorization")
             let (bytes,response)=try await URLSession.shared.data(for:request)
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode,200)
             XCTAssertEqual(bytes,Data("base\n".utf8),"A busy scan queue cannot delay a file read")
@@ -336,7 +338,7 @@ final class PlainBridgeTests: XCTestCase {
             XCTAssertEqual((reply as? HTTPURLResponse)?.statusCode,200)
             XCTAssertEqual(try JSONDecoder().decode([RecentFile].self,from:cached).first?.path,url.path)
         }
-        for (login,token,status) in [("owner@example.test","test-token",200),("wrong","test-token",403),("owner@example.test","wrong",401)] {
+        func check(_ token:String,_ status:Int,login:String="owner@example.test") async throws {
             var request=URLRequest(url:URL(string:"http://127.0.0.1:7494/v1/recents")!)
             request.setValue(login,forHTTPHeaderField:"Tailscale-User-Login")
             request.setValue("Bearer "+token,forHTTPHeaderField:"Authorization")
@@ -349,6 +351,17 @@ final class PlainBridgeTests: XCTestCase {
                 XCTAssertEqual(recents.first?.path,url.path,"URLSession decodes gzip for existing phones")
             }
         }
+        try await check(first,200)
+        try await check(first,403,login:"wrong")
+        try await check("wrong",401)
+        let rotated=try PairingToken.loadOrCreate(at:tokenFile,replace:true)
+        try await check(first,401)
+        try await check(rotated,200)
+        XCTAssertEqual(chmod(tokenFile.path,0o644),0)
+        try await check(rotated,401)
+        try FileManager.default.removeItem(at:tokenFile)
+        try await check(rotated,401)
+        XCTAssertFalse(FileManager.default.fileExists(atPath:tokenFile.path))
     }
 
     // MARK: Assets beside a note
@@ -360,7 +373,7 @@ final class PlainBridgeTests: XCTestCase {
         try files.assetQueue.sync { try files.handle(head(path:assetRoute(note,path),headers:(range.map { "\r\nRange: \($0)" } ?? "")+headers),body:Data()) }
     }
     func testAssetRouteIsGetOnlyBehindTheSameDoor() throws {
-        let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:"test-token")
+        let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:{ "test-token" })
         let good=try head(path:"/v1/asset?doc=x&path=y")
         XCTAssertNoThrow(try door.authorize(method:"GET",path:good.path,headers:good.headers,bodySize:0))
         for key in ["host","tailscale-user-login","authorization"] {
@@ -390,7 +403,7 @@ final class PlainBridgeTests: XCTestCase {
         _=try file("notes/img.png/inner.png",png)
         XCTAssertEqual(try asset(note,"img.png").status,404,"A folder with a picture's name is not listed")
         // A bridge without this route answers 404 too, from its door: with no mark.
-        XCTAssertThrowsError(try PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:"test-token").authorize(method:"GET",path:"/v1/nothing",headers:try head(path:"/v1/nothing").headers,bodySize:0)) { XCTAssertEqual(($0 as? DoorError)?.status,404) }
+        XCTAssertThrowsError(try PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:{ "test-token" }).authorize(method:"GET",path:"/v1/nothing",headers:try head(path:"/v1/nothing").headers,bodySize:0)) { XCTAssertEqual(($0 as? DoorError)?.status,404) }
         // No way up or out, no hidden name, no other kind of file.
         _=try file("secret.png",png);_=try file("notes/.hidden.png",png);_=try file("notes/.git/shot.png",png)
         _=try file("notes/other.md");_=try file("notes/keys.txt");_=try file("notes/.env");_=try file("notes/plain")
@@ -508,7 +521,7 @@ final class PlainBridgeTests: XCTestCase {
         parameters.requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:7494)
         parameters.allowLocalEndpointReuse=true
         let listener=try NWListener(using:parameters)
-        let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:"test-token")
+        let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:{ "test-token" })
         listener.stateUpdateHandler={ if case .ready=$0 { ready.fulfill() };if case .failed=$0 { ready.fulfill() } }
         listener.newConnectionHandler={ HTTPConnection($0,queue:queue,door:door,bridge:self.files).start() }
         listener.start(queue:queue);defer { listener.cancel() }

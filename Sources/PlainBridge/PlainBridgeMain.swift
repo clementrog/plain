@@ -23,7 +23,8 @@ enum PlainBridgeMain {
         } catch { FileHandle.standardError.write(Data(("plain-bridge: \(error.localizedDescription)\n").utf8));exit(1) }
     }
     private static func serve(identity:PhoneDoor.Identity) throws -> Never {
-        let door=PhoneDoor(login:identity.login,host:identity.host,token:try PairingToken.loadOrCreate()), files=BridgeFiles()
+        _=try PairingToken.loadOrCreate()
+        let door=PhoneDoor(login:identity.login,host:identity.host,token:{ try PairingToken.existing(at:PairingToken.live) }), files=BridgeFiles()
         files.startScanning()
         let parameters=NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:NWEndpoint.Port(rawValue:PhoneDoor.localPort)!)

@@ -2,7 +2,7 @@
 # Builds dist/Plain.app, signed ad hoc. Nothing is installed anywhere else.
 # With --dev it builds dev/Plain.app instead: the same code under another bundle id and name
 # (com.clementrog.plain.dev, "Plain Dev"), which claims no file type. The checks run on that one,
-# so the Plain in dist/, which may be the default app and running, is never replaced or met by a test.
+# so a check leaves the staged and installed copies alone.
 # With --release <folder> it signs <folder>/Plain.app with PLAIN_SIGN_IDENTITY and the hardened runtime.
 # Set the identity in the environment or in the ignored local.env file, whose assignments take precedence.
 set -eu
@@ -23,6 +23,19 @@ case "$mode" in
         ;;
     *) echo "usage: ./build.sh [--dev | --release <folder>]" >&2; exit 2 ;;
 esac
+
+# Even an explicit release folder must never turn this build into an install.
+if [ "$(dirname "$APP")" -ef /Applications ]; then
+    echo "build.sh: choose a staging folder outside /Applications" >&2
+    exit 1
+fi
+
+# Older installs linked the daily app to dist. Even a dangling link would
+# turn the next default build into an install.
+if [ "$APP" -ef /Applications/Plain.app ] || { [ -z "$mode" ] && [ -L /Applications/Plain.app ]; }; then
+    echo "build.sh: keep /Applications/Plain.app as a separate app before building $APP" >&2
+    exit 1
+fi
 
 commit=$(git rev-parse --verify HEAD)
 dirty=false
