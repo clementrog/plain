@@ -401,8 +401,33 @@ package final class EditorLayoutManager: NSLayoutManager {
         rect.size.height=max(rect.height,phoneTables.documentBottom-rect.minY)
         return rect
     }
+#else
+    /// From the top of the text, the room above a first heading too. AppKit leaves it out until the
+    /// whole text is laid out, and draws the page that much higher until then.
+    package override func usedRect(for container: NSTextContainer) -> NSRect {
+        var rect = super.usedRect(for: container)
+        rect.size.height = rect.maxY
+        rect.origin.y = 0
+        return rect
+    }
 #endif
     private var revealed: Typesetting? { delegate as? Typesetting }
+
+#if os(macOS)
+    /// A line of a table that changes is laid out again whole. The text system goes on from the line
+    /// drawn before the change, and in a row whose cells are each in their own column that is the
+    /// middle of a cell.
+    package override func processEditing(for textStorage: NSTextStorage, edited editMask: NSTextStorageEditActions,
+                                         range newCharRange: NSRange, changeInLength delta: Int,
+                                         invalidatedRange invalidatedCharRange: NSRange) {
+        var range = invalidatedCharRange
+        if let content = textStorage.delegate as? TextContent, content.hasWrappedRows,
+           content.isInTable(range.location) || content.isInTable(max(range.location, NSMaxRange(range) - 1)) {
+            range = (textStorage.string as NSString).lineRange(for: range)
+        }
+        super.processEditing(for: textStorage, edited: editMask, range: newCharRange, changeInLength: delta, invalidatedRange: range)
+    }
+#endif
 
     /// AppKit finds a point's character as if lines ran from top to bottom in the order of the text.
     /// In a wrapped table row each cell starts again at the row's top: the cell nearest the point is
@@ -840,7 +865,8 @@ package final class EditorLayoutManager: NSLayoutManager {
         for index in rects.indices {
             let rect = rects[index]
             let point = NSPoint(x: rect.midX - origin.x, y: rect.midY - origin.y)
-            let glyph = glyphIndex(for: point, in: container, fractionOfDistanceThroughGlyph: nil)
+            // Without laying out what is above it, in a large text: the page would move while it is drawn.
+            let glyph = glyphRange(forBoundingRectWithoutAdditionalLayout: NSRect(x: point.x, y: point.y, width: 1, height: 1), in: container).location
             guard glyph < numberOfGlyphs else { continue }
             var line = NSRange(location: 0, length: 0)
             let fragment = lineFragmentRect(forGlyphAt: glyph, effectiveRange: &line)

@@ -1278,6 +1278,7 @@ enum StyleChecks {
         caretReveal()
         calmReveal("")
         calmTables("")
+        steadyTyping("")
         diagrams()
 
         tablesAndWraps()
@@ -1302,6 +1303,7 @@ enum StyleChecks {
         listRoom("sans: ")
         calmReveal("sans: ")
         calmTables("sans: ")
+        steadyTyping("sans: ")
         Theme.use(.mono)
         yaml()
         outline()
@@ -1381,17 +1383,13 @@ extension StyleChecks {
                    "caret \(view.textView.selectedRange().location), \(moved?.visible ?? "no line") then \(line?.visible ?? "no line")")
         }
 
-        // Typed text is never hidden: until the text is styled again, its whole line shows as typed.
+        // Typed text shows styled at once (22 Dec 2026): no frame of the whole line as typed.
         if let (document, view) = editor("a **b** c\n") {
             let text = view.textView
             text.arm(caret: 9)
             text.insertText(" **x**", replacementRange: text.selectedRange())
-            let typed = Dump.lines(of: view).first
-            record("caret reveal: right after typing, the whole line as typed",
-                   typed?.visible == "a **b** c **x**" && typed?.hiddenCount == 0, typed?.visible ?? "no line")
-            document.content.restyleNow()
             let styled = Dump.lines(of: view).first
-            record("caret reveal: once styled, the markers of what was typed, next to the caret, and no other",
+            record("caret reveal: right after typing, the markers of what was typed, next to the caret, and no other",
                    styled?.visible == "a b c **x**" && runs(styled!) == "plain:a ¦bold:b¦plain: c ¦dim:**¦bold:x¦dim:**"
                     && document.content.snapshot() == "a **b** c **x**\n", styled.map(runs) ?? "no line")
         }

@@ -24,21 +24,22 @@ final class Tabs {
         return group(of: window)?.windows ?? [window]
     }
 
-    /// A new tab goes at the end of the group of the window in front, or of the first group on
-    /// screen. Returns false when there is none: the window starts a group of its own.
-    @discardableResult
-    static func join(_ window: TabWindow) -> Bool {
+    /// The group a new tab goes in: that of the window in front, or the first on screen.
+    static var host: Tabs? {
         let shown = groups.filter { group in group.selected.map { $0.isVisible || $0.isMiniaturized } == true }
-        let host = shown.first { $0.windows.contains { $0 === NSApp.mainWindow } } ?? shown.first
+        return shown.first { $0.windows.contains { $0 === NSApp.mainWindow } } ?? shown.first
+    }
+
+    /// A new tab goes at the end of its group. With none on screen, the window starts a group of its own.
+    static func join(_ window: TabWindow) {
         guard let host, let front = host.selected else {
             let group = Tabs()
             groups.append(group)
             group.insert(window, at: 0)
-            return false
+            return
         }
         window.setFrame(front.frame, display: false)
         host.insert(window, at: host.windows.count)
-        return true
     }
 
     private func insert(_ window: TabWindow, at index: Int) {

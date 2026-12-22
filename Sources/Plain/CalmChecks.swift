@@ -367,17 +367,17 @@ extension StyleChecks {
             record("\(face)table calm: deleting them again moves no line while the caret is in the table",
                    verticals(view) == typed && document.content.snapshot() == fits, "\(show(typed)) → \(show(verticals(view)))")
             view.textView.setSelectedRange(NSRange(location: 2, length: 0))
-            record("\(face)table calm: the caret leaving the table puts its columns back as they were at rest",
-                   verticals(view) == rest, "rest \(show(rest)), after \(show(verticals(view)))")
+            record("\(face)table calm: the caret leaving the table moves no line: a column that grew keeps its width",
+                   verticals(view) == typed && typed != rest, "in the table \(show(typed)), after \(show(verticals(view))), at rest \(show(rest))")
 
-            // The same, then a click on the paragraph after the table: back once the click is done.
+            // The same, then a click on the paragraph after the table.
             view.textView.arm(caret: NSMaxRange((fits as NSString).range(of: "Alice")))
             for key in ["x", "y", "z"] { type(view, key) }
             for _ in 0..<3 { delete(view) }
             let held = verticals(view)
             click(view, at: (fits as NSString).range(of: "After").location + 2)
-            record("\(face)table calm: after typing and deleting, a click on a paragraph outside the table puts its columns back",
-                   held != rest && verticals(view) == rest && view.textView.selectedRange().location > (fits as NSString).range(of: "After").location,
+            record("\(face)table calm: after typing and deleting, a click on a paragraph outside the table moves no line",
+                   held != rest && verticals(view) == held && view.textView.selectedRange().location > (fits as NSString).range(of: "After").location,
                    "held \(show(held)), after the click \(show(verticals(view))), rest \(show(rest)), caret \(view.textView.selectedRange().location)")
 
             // A double click, then a triple click, on a held table wider than at rest: the word and
@@ -426,9 +426,10 @@ extension StyleChecks {
             let folded = Dump.lines(of: view)[4].visible
             record("\(face)table calm: the caret on a link's text in a row shows its address folded, as on any line",
                    folded.contains("[site](…)") && !folded.contains("example") && !link.contains("example"), "\(link) / \(folded)")
+            let last = verticals(view)
             view.textView.setSelectedRange(NSRange(location: 0, length: 0))
-            record("\(face)table calm: the caret leaving the row puts the table back as it was at rest",
-                   verticals(view) == rest, "\(show(rest)) → \(show(verticals(view)))")
+            record("\(face)table calm: the caret leaving the row moves no line",
+                   verticals(view) == last, "\(show(last)) → \(show(verticals(view)))")
         }
 
         // 3. A table that just fits: typing until it no longer does. The other columns stay, the cell wraps.
@@ -547,6 +548,273 @@ extension StyleChecks {
             let row = (open as NSString).lineRange(for: NSRange(location: cell.location, length: 0))
             record("\(face)table calm: a triple click in a cell selects its text, across two cells the whole row",
                    triple == cell && across == row, "triple \(triple) want \(cell), across \(across) want \(row)")
+        }
+    }
+}
+
+/// No frame of half-styled text (22 Dec 2026). What is drawn right after an edit, before the run
+/// loop goes on, is what is drawn once the text is styled: the picture of the page is the same.
+/// In a text over 100 KB too, where styling comes later, and there the page does not scroll either.
+extension StyleChecks {
+    static func steadyTyping(_ face: String) {
+        func spin(_ seconds: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        func editor(_ text: String, width: CGFloat = 900) -> (Document, PlainEditorView, NSWindow)? {
+            let document = Document()
+            guard (try? document.load(Data(text.utf8), name: "check.md")) != nil else { return nil }
+            let editor = PlainEditorView(content: document.content, frame: NSRect(x: 0, y: 0, width: width, height: 500))
+            let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = editor
+            window.makeFirstResponder(editor.textView)
+            window.layoutIfNeeded()
+            return (document, editor, window)
+        }
+        /// The page on screen, as drawn now.
+        func picture(_ view: PlainEditorView) -> NSBitmapImageRep? {
+            let visible = view.textView.visibleRect
+            guard let bitmap = view.textView.bitmapImageRepForCachingDisplay(in: visible) else { return nil }
+            view.textView.cacheDisplay(in: visible, to: bitmap)
+            return bitmap
+        }
+        /// How many of the pixels differ, and how far down the page they start.
+        func differ(_ a: NSBitmapImageRep?, _ b: NSBitmapImageRep?) -> String? {
+            guard let a, let b, let left = a.bitmapData, let right = b.bitmapData,
+                  a.bytesPerRow == b.bytesPerRow, a.pixelsHigh == b.pixelsHigh else { return "no picture" }
+            var rows: [Int] = [], count = 0
+            for row in 0..<a.pixelsHigh {
+                let start = row * a.bytesPerRow
+                guard memcmp(left + start, right + start, a.bytesPerRow) != 0 else { continue }
+                rows.append(row)
+                for byte in 0..<a.bytesPerRow where left[start + byte] != right[start + byte] { count += 1 }
+            }
+            return rows.isEmpty ? nil : "\(count) bytes differ, in pixel rows \(rows.first!)–\(rows.last!) of \(a.pixelsHigh)"
+        }
+
+        let wraps = """
+            | Area | What we saw in the test | What to do about it | Owner |
+            |---|---|---|---|
+            | Sign in | The **reset link** is sent twice when the user clicks fast, and the second one is the only one that works | Send one link per minute and say so next to the button, then check the mail queue for older ones | Ana |
+            | Billing | Invoices show the old address until the next day, see [the ticket](https://example.com/tickets/1234) | Refresh the address when it is saved, not at night | Ben |
+
+            """
+        let fits = "| Name | Role | Notes |\n|---|---|---|\n| Alice | **Dev** | ok |\n| Bob | Design | fine |\n"
+        let open = "| Key | Value |\n|---|---|\n| one | \(String(repeating: "words that go on ", count: 12))|\n| two | short |\n"
+        let words = "Some **bold**, `code` and [a link](https://example.com/a/long/address) then here <!-- note: check this --> and *more* words.\n"
+        let after = "\n```swift\nlet x = 1\n```\n\nAfter the **end**.\n"
+        enum Act { case key(String), delete, paste(String), accent }
+        // What is typed, where, in which text.
+        let edits: [(name: String, text: String, at: String, act: Act)] = [
+            ("a letter in a cell that wraps", wraps, "per minute", .key("x")),
+            ("a letter in the last cell that wraps", wraps, "not at night", .key("x")),
+            ("a letter in a cell next to a link that wraps", wraps, "Ana", .key("x")),
+            ("a letter deleted in a cell that wraps", wraps, "per minute", .delete),
+            ("a paste in a cell that wraps", wraps, "per minute", .paste(" and **only** one")),
+            ("an accent begun in a cell that wraps", wraps, "per minute", .accent),
+            ("a letter right after the pipe of a cell that wraps", wraps, "only one that works |", .key("x")),
+            ("a space more at the start of a cell that wraps", wraps, "only one that works | ", .key(" ")),
+            ("the space at the start of a cell that wraps deleted", wraps, "only one that works | ", .delete),
+            ("a letter in a table that fits", fits, "Design", .key("x")),
+            ("a letter deleted in a table that fits", fits, "Design", .delete),
+            ("an accent begun in a table that fits", fits, "Design", .accent),
+            ("a letter in a table whose last column wraps", open, "one", .key("x")),
+            ("a letter in the last column that wraps", open, "that go on words", .key("x")),
+            ("a letter on a line with bold, code, a link and a note", words, "then here", .key("x")),
+            ("a letter in bold", words, "bol", .key("x")),
+            ("a letter in the text of a link", words, "a lin", .key("x")),
+            ("a letter in the address of a link", words, "long/address", .key("x")),
+            ("a letter deleted next to bold", words, "more", .delete),
+            ("a paste on a line with a link", words, "then here", .paste(" **new** [part](https://example.com)")),
+            ("an accent begun on a line with a link", words, "then here", .accent),
+        ]
+        let page = "A plain line of text that is there to fill the page with words. "
+        for large in [false, true] {
+            let before = large ? (0..<1650).map { "\(page)\($0)\n\n" }.joined() : "# A title\n\nIntro.\n\n"
+            let rest = large ? "\n" + (0..<60).map { "\(page)\($0)\n\n" }.joined() : ""
+            let size = large ? ", in a large text" : ""
+            for (name, text, at, act) in edits {
+                // The address of a link is dimmed: a letter in it is once the text is styled.
+                if large, at == "long/address" { continue }
+                let source = before + text + after + rest
+                let place = NSMaxRange((source as NSString).range(of: at))
+                guard let (document, view, window) = editor(source) else { continue }
+                defer { window.close() }
+                let typing = view.textView, clip = view.contentView
+                typing.arm(caret: place)
+                // The caret well inside the page. A large text is laid out in pieces: until those above
+                // the caret are, it is not where it was said to be.
+                for _ in 0..<4 {
+                    clip.scroll(to: NSPoint(x: 0, y: max(0, view.caretRect().minY - 200)))
+                    view.reflectScrolledClipView(clip)
+                    _ = picture(view)
+                    spin(0.01)
+                }
+                let top = clip.bounds.minY
+                var tops: [CGFloat] = []
+                let watch = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { _ in
+                    tops.append(clip.bounds.minY)
+                }
+                defer { NotificationCenter.default.removeObserver(watch) }
+                /// Right after the edit, then once the text is styled.
+                func steady(_ what: String, composing: Bool = false, _ edit: () -> Void) {
+                    tops = []
+                    edit()
+                    let ahead = !document.content.isStyled
+                    let first = picture(view)
+                    if composing { document.content.restyleNow() }
+                    var waited = 0.0
+                    while !document.content.isStyled, waited < 5 { spin(0.01); waited += 0.01 }
+                    spin(0.02)
+                    let last = picture(view)
+                    let moved = tops.filter { abs($0 - top) > 0.5 }
+                    record("\(face)steady: \(what)\(size): drawn at once as once styled, the page still",
+                           differ(first, last) == nil && moved.isEmpty,
+                           "\(differ(first, last) ?? "same picture"), styled \(ahead ? "later" : "at once"), page at \(top), scrolled \(moved)")
+                }
+                switch act {
+                case .key(let key): steady(name) { typing.insertText(key, replacementRange: typing.selectedRange()) }
+                case .delete:
+                    steady(name) { typing.deleteBackward(nil) }
+                    steady(name + ", undone") { typing.undoManager?.undo() }
+                case .paste(let pasted):
+                    let board = NSPasteboard(name: NSPasteboard.Name("com.clementrog.plain.check.steady"))
+                    board.clearContents()
+                    board.setString(pasted, forType: .string)
+                    typing.pasteBoard = board
+                    steady(name) { typing.paste(nil) }
+                    steady(name + ", undone") { typing.undoManager?.undo() }
+                    steady(name + ", made again") { typing.undoManager?.redo() }
+                case .accent:
+                    steady(name, composing: true) {
+                        typing.setMarkedText("^", selectedRange: NSRange(location: 1, length: 0),
+                                             replacementRange: NSRange(location: NSNotFound, length: 0))
+                    }
+                    typing.unmarkText()
+                }
+            }
+        }
+
+        func verticals(_ view: PlainEditorView, _ index: Int = 0) -> [CGFloat] {
+            view.layoutManager.ensureLayout(for: view.container)
+            guard view.content.grids.indices.contains(index) else { return [] }
+            return view.layoutManager.lines(of: view.content.grids[index]).verticals
+        }
+        func type(_ view: PlainEditorView, _ keys: [String], after place: String) {
+            view.textView.arm(caret: NSMaxRange((view.content.storage.string as NSString).range(of: place)))
+            for key in keys { view.textView.insertText(key, replacementRange: view.textView.selectedRange()) }
+        }
+
+        // Another width of the window: the first picture at that width is the last one.
+        if let (_, view, window) = editor("Intro.\n\n" + wraps + after) {
+            defer { window.close() }
+            _ = picture(view)
+            var states: [String] = []
+            for width: CGFloat in [820, 700, 960] {
+                window.setContentSize(NSSize(width: width, height: 500))
+                window.layoutIfNeeded() // as before any drawing
+                let first = picture(view)
+                spin(0.05)
+                if let differ = differ(first, picture(view)) { states.append("\(width): \(differ)") }
+            }
+            record("\(face)steady: a table is drawn for the new width of the window at once", states.isEmpty, states.joined(separator: "; "))
+        }
+
+        // The same right after a key in a large text, before its styling caught up.
+        let far = (0..<1650).map { "\(page)\($0)\n\n" }.joined()
+        if let (document, view, window) = editor(wraps + after + far) {
+            defer { window.close() }
+            type(view, ["x"], after: "per minute")
+            let behind = !document.content.isStyled
+            window.setContentSize(NSSize(width: 820, height: 500))
+            window.layoutIfNeeded()
+            let first = picture(view)
+            var waited = 0.0
+            while !document.content.isStyled, waited < 5 { spin(0.01); waited += 0.01 }
+            spin(0.05)
+            let differ = differ(first, picture(view))
+            record("\(face)steady: a table is drawn for the new width at once right after a key in a large text", behind && differ == nil,
+                   "\(behind ? "" : "already styled, ")\(differ ?? "same picture")")
+        }
+
+        // ↑ and ↓ over the `---` row of a grid: the text under it stays where it is.
+        for (name, table, above, below) in [("that fits", fits, "Role", "Dev"), ("that wraps", wraps, "What to do", "Send one")] {
+            guard let (_, view, window) = editor("Intro.\n\n" + table + after) else { continue }
+            defer { window.close() }
+            let text = view.content.storage.string as NSString, typing = view.textView
+            func top(_ place: String) -> CGFloat { view.caretRect(at: text.range(of: place).location).minY }
+            func line() -> NSRange { text.lineRange(for: typing.selectedRange()) }
+            typing.arm(caret: text.range(of: above).location + 1)
+            let end = top("After the")
+            var tops: [CGFloat] = []
+            let header = line()
+            typing.moveDown(nil)
+            tops.append(top("After the"))
+            let down = line()
+            typing.moveUp(nil)
+            tops.append(top("After the"))
+            record("\(face)steady: ↓ and ↑ step over the --- row of a table \(name), the text below it still",
+                   down == text.lineRange(for: text.range(of: below)) && line() == header && tops.allSatisfy { $0 == end },
+                   "down on \(text.substring(with: down)), up on \(text.substring(with: line())), below at \(end) then \(tops)")
+            typing.arm(caret: text.range(of: "|---").location + 2)
+            record("\(face)steady: a click on the --- row of a table \(name) shows it as typed",
+                   Dump.lines(of: view).contains { $0.visible.hasPrefix("|---") }, Dump.lines(of: view).map(\.visible).joined(separator: " / "))
+        }
+
+        // A column that grew keeps its width once the caret left.
+        let two = "Intro.\n\n" + fits + "\nBetween.\n\n" + fits.replacingOccurrences(of: "Alice", with: "Carol") + "\nAfter.\n"
+        if let (_, view, window) = editor(two) {
+            defer { window.close() }
+            let rest = verticals(view), below = verticals(view, 1)
+            type(view, ["x", "y", "z"], after: "Alice")
+            let grown = verticals(view)
+            type(view, ["a", "b"], after: "Intro")
+            let above = verticals(view)
+            type(view, ["c", "d", "e"], after: "Carol")
+            let other = (verticals(view), verticals(view, 1))
+            type(view, ["f"], after: "Between")
+            let board = NSPasteboard(name: NSPasteboard.Name("com.clementrog.plain.check.steady"))
+            board.clearContents()
+            board.setString("| Name | Role | Notes |\n|---|---|---|\n| A | B | C |\n\n", forType: .string)
+            view.textView.pasteBoard = board
+            view.textView.arm(caret: (view.content.storage.string as NSString).range(of: "| Name").location)
+            let first = verticals(view)
+            view.textView.paste(nil)
+            record("\(face)steady: another table pasted right before a table whose column grew leaves it its width",
+                   view.content.grids.count == 3 && verticals(view, 1) == first && verticals(view) != first,
+                   "\(first), then \(verticals(view)) \(verticals(view, 1))")
+            view.textView.undoManager?.undo()
+            record("\(face)steady: a column that grew keeps its width through edits elsewhere and in another table",
+                   grown != rest && above == grown && other.0 == grown && other.1 != below && verticals(view) == grown && verticals(view, 1) == other.1,
+                   "rest \(rest), grown \(grown), typing above \(above), in the other table \(other), then \(verticals(view)) \(verticals(view, 1))")
+        }
+
+        // Its own widths again: another width of the window, another size of the text, a new text.
+        func widths(_ view: PlainEditorView) -> [CGFloat] {
+            let lines = verticals(view)
+            return zip(lines.dropFirst(), lines).map { (($0 - $1) * 100).rounded() / 100 }
+        }
+        let size = PlainEditorView.fontSize
+        let changes: [(String, (Document, NSWindow) -> Void)] = [
+            ("another width of the window", { _, window in
+                window.setContentSize(NSSize(width: 880, height: 500))
+                window.layoutIfNeeded()
+            }),
+            ("another size of the text and back", { _, _ in
+                PlainEditorView.fontSize = size + 1
+                PlainEditorView.fontSize = size
+            }),
+            ("a new text", { document, _ in try? document.load(Data(two.utf8), name: "check.md") }),
+        ]
+        for (name, change) in changes {
+            guard let (document, view, window) = editor(two) else { continue }
+            defer { window.close() }
+            let rest = widths(view)
+            type(view, ["x", "y", "z"], after: "Alice")
+            for _ in 0..<3 { view.textView.deleteBackward(nil) }
+            view.textView.setSelectedRange(NSRange(location: 0, length: 0))
+            let held = widths(view)
+            change(document, window)
+            record("\(face)steady: \(name) gives a table its own widths back",
+                   held != rest && widths(view) == rest, "held \(held), then \(widths(view)), at rest \(rest)")
         }
     }
 }

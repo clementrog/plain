@@ -56,6 +56,8 @@ package final class EditorTextView: NSTextView {
     var contentsSignature: [String] = []
 
     package override func didChangeText() {
+        // Before the text view lays out and scrolls to what was typed, and before it is drawn.
+        content?.editMade()
         super.didChangeText()
         noteMarks.dismiss()
         mention?.refresh()
@@ -540,13 +542,25 @@ package final class EditorTextView: NSTextView {
 
     private var alignedWidth: CGFloat?
 
-    /// Tables are lined up for the width of the window. When that changes, they are lined up again.
+    /// Tables are lined up for the width of the window. When that changes, they are lined up again:
+    /// not from inside the resize itself, where the text system may be in the middle of laying out,
+    /// but before anything is drawn at the new width.
     package override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        guard let width = lineWidth, width != alignedWidth else { return }
-        alignedWidth = width
-        // Not from inside the resize itself: the text system may be in the middle of laying out.
-        DispatchQueue.main.async { [weak self] in self?.content?.alignTables() }
+        if lineWidth != alignedWidth { needsLayout = true }
+    }
+
+    package override func layout() {
+        if let width = lineWidth, width != alignedWidth {
+            alignedWidth = width
+            // Not again on opening a file: they were, for this width, as it was put in the view.
+            if let content, content.holdWidth != width {
+                // Tables are lined up from the styles: those of a key just typed in a large text too.
+                if !content.isStyled, !hasMarkedText() { content.restyleNow() }
+                content.alignTables()
+            }
+        }
+        super.layout()
     }
 
     // MARK: Reveal
@@ -567,15 +581,16 @@ package final class EditorTextView: NSTextView {
         typesetting.folded = []
         typesetting.typedBox = nil
         shownInlines = nil
+        justEdited = false
         Commands.closePalette(of: self, giveBack: false)
         mention?.close()
         slash?.close()
     }
 
-    /// Called while the storage is still processing an edit, before layout sees it:
-    /// the edited line is the revealed one, all its markers, so no stale range ever hides a typed
-    /// character. Once the text is styled again, only those for the caret stay.
-    func contentDidEdit(_ editedRange: NSRange) {
+    /// Called while the storage is still processing an edit, before layout sees it: the edited line
+    /// is the revealed one, and the markers it shows go with the text. What was typed has no style
+    /// yet, so nothing hides it.
+    func contentDidEdit(_ editedRange: NSRange, _ delta: Int) {
         mention?.edited(editedRange, newLength: textStorage?.length ?? 0)
         slash?.edited(editedRange, newLength: textStorage?.length ?? 0)
         for place in mediaPlaces { place.edited(editedRange, newLength: textStorage?.length ?? 0) }
@@ -601,12 +616,23 @@ package final class EditorTextView: NSTextView {
         stopCalm()
         stopSlide()
         typesetting.revealed = text.paragraphRange(for: NSRange(location: location, length: length))
-        typesetting.inlineMarkers = nil
-        typesetting.folded = []
+        let old = NSRange(location: editedRange.location, length: editedRange.length - delta)
+        typesetting.inlineMarkers = (typesetting.inlineMarkers ?? []).compactMap { $0.moved(past: old, editedRange.length) }
+        typesetting.folded = typesetting.folded.compactMap { $0.moved(past: old, editedRange.length) }
         // The box is drawn again from the new styles, once the text is styled.
         typesetting.typedBox = nil
         shownInlines = nil
+        guard !justEdited else { return }
+        justEdited = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let content = self.content else { return }
+            if content.isStyled { self.justEdited = false } else { content.whenStyled.append { [weak self] in self?.justEdited = false } }
+        }
     }
+
+    /// From an edit until the selection it leaves is known and the text is styled again: what the
+    /// caret then touches shows at once.
+    private var justEdited = false
 
     /// For the checks: put the caret somewhere as if the user had clicked there and waited.
     package func arm(caret: Int) {
@@ -660,7 +686,7 @@ package final class EditorTextView: NSTextView {
             stopCalm()
             return setReveal(reveal.line, inlines: nil)
         }
-        let current: [NSRange]? = typesetting.revealed == reveal.line ? shownInlines : []
+        let current: [NSRange]? = justEdited ? nil : typesetting.revealed == reveal.line ? shownInlines : []
         // The source of a drawn image shows at once and whole: its rows change once, not again at rest.
         let kept = current.map { shown in wanted.filter { shown.contains($0.range) || content?.isEmbed($0.range) == true } } ?? wanted
         guard kept.count < wanted.count else {
@@ -758,14 +784,14 @@ package final class EditorTextView: NSTextView {
         let markers = inlines.map { $0.flatMap(\.markers) }
         let folded = inlines?.compactMap(\.folded) ?? []
         let typedBox = line.flatMap { line in textStorage.flatMap { Typesetting.typedBox(on: line, selection: selectedRange(), in: $0) } }
+        shownInlines = inlines?.map(\.range)
+        revealedInlines = inlines
         guard old != line || oldMarkers != markers || typesetting.folded != folded || typesetting.typedBox != typedBox else { return }
         stopSlide()
         typesetting.revealed = line
         typesetting.typedBox = typedBox
         typesetting.inlineMarkers = markers
         typesetting.folded = folded
-        shownInlines = inlines?.map(\.range)
-        revealedInlines = inlines
         guard let layoutManager, let storage = textStorage else { return }
         for range in old == line ? [line] : [old, line] {
             guard let range, range.location < storage.length else { continue }
@@ -818,9 +844,8 @@ package final class EditorTextView: NSTextView {
         conflictBoxes?.release()
         mention?.refresh()
         slash?.refresh()
-        // What is revealed never changes while the mouse button is down, nor the widths of a table.
-        if !mouseIsDown && !stillSelecting {
-            content?.selectionSettled(selectedRange())
+        // What is revealed never changes while the mouse button is down, nor on a row ↑ or ↓ steps over.
+        if !mouseIsDown && !stillSelecting && !isStepping {
             updateReveal()
             followContents()
         }
@@ -879,8 +904,32 @@ package final class EditorTextView: NSTextView {
 
     /// ↑ and ↓ stop on the marker of a table of contents, or a note on a block, next to the caret's
     /// line. Off the caret's line it takes no room, so the text system's move steps over it.
-    package override func moveUp(_ sender: Any?) { moveOntoContentsMarker(up: true) { super.moveUp(sender) } }
-    package override func moveDown(_ sender: Any?) { moveOntoContentsMarker(up: false) { super.moveDown(sender) } }
+    package override func moveUp(_ sender: Any?) {
+        stepOverRule { moveOntoContentsMarker(up: true) { super.moveUp(sender) } }
+    }
+    package override func moveDown(_ sender: Any?) {
+        stepOverRule { moveOntoContentsMarker(up: false) { super.moveDown(sender) } }
+    }
+
+    /// ↑ and ↓ step over the `---` row of a grid, a thin line there: shown as its source, it would
+    /// push the text under it down and back (22 Dec 2026). A click on it still shows it.
+    private func stepOverRule(_ move: () -> Void) {
+        let before = selectedRange()
+        isStepping = true
+        move()
+        if before.length == 0, isOnRule { move() }
+        isStepping = false
+        updateReveal()
+        followContents()
+    }
+
+    private var isStepping = false
+
+    private var isOnRule: Bool {
+        let caret = selectedRange()
+        guard caret.length == 0, let storage = textStorage, caret.location < storage.length else { return false }
+        return (storage.attribute(.plainGrid, at: caret.location, effectiveRange: nil) as? NSNumber)?.intValue == TableLayout.gridRule
+    }
 
     private func moveOntoContentsMarker(up: Bool, _ move: () -> Void) {
         let before = selectedRange()
@@ -1002,7 +1051,6 @@ package final class EditorTextView: NSTextView {
         }
         super.mouseDown(with: event) // returns when the button is released
         mouseIsDown = false
-        content?.selectionSettled(selectedRange())
         if event.clickCount == 2 { selectWordWithoutMarkers() }
         updateReveal()
     }
@@ -1371,14 +1419,17 @@ public final class PlainEditorView: NSScrollView {
         // The delegate goes in first: glyphs made before it is set would never be hidden.
         let typesetting = Typesetting()
         layoutManager.delegate = typesetting
-        let container = ColumnContainer(size: NSSize(width: frame.width, height: .greatestFiniteMagnitude))
+        // Less the room of the scroll bar, when it takes some: the width the text keeps in the scroll view.
+        let size = NSScrollView.contentSize(forFrameSize: frame.size, horizontalScrollerClass: nil, verticalScrollerClass: NSScroller.self,
+                                            borderType: .noBorder, controlSize: .regular, scrollerStyle: NSScroller.preferredScrollerStyle)
+        let container = ColumnContainer(size: NSSize(width: size.width, height: .greatestFiniteMagnitude))
         container.content = content
         container.showsNotesMargin = Notes.marginShown
         container.widthTracksTextView = true
         layoutManager.addTextContainer(container)
         content.storage.addLayoutManager(layoutManager)
 
-        let textView = EditorTextView(frame: NSRect(origin: .zero, size: frame.size), textContainer: container)
+        let textView = EditorTextView(frame: NSRect(origin: .zero, size: size), textContainer: container)
         textView.typesetting = typesetting
         textView.content = content
         content.view = textView

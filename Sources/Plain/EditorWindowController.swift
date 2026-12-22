@@ -3,17 +3,20 @@ import PlainKit
 
 /// One window per document. All of them sit as tabs of one window: Plain's own tabs, see Tabs.swift.
 final class EditorWindowController: NSWindowController, NSWindowDelegate {
-    private static let frameName = "PlainWindow"
+    /// What the window's size and place are saved under. Nothing in a check run, unless a check gives a name.
+    static var frameName = Checks.running ? nil : "PlainWindow"
 
     let editor: PlainEditorView
     var textView: EditorTextView { editor.textView }
 
     init(content: TextContent) {
-        let frame = NSRect(origin: .zero, size: Theme.defaultWindowSize)
-        editor = PlainEditorView(content: content, frame: frame)
-        let window = TabWindow(contentRect: frame,
+        let window = TabWindow(contentRect: NSRect(origin: .zero, size: Theme.defaultWindowSize),
                                styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                backing: .buffered, defer: true)
+        // The window takes its size, then the text goes in it: laid out, and its tables lined up, once.
+        Self.size(window)
+        editor = PlainEditorView(content: content, frame: NSRect(x: 0, y: 0, width: window.contentLayoutRect.width,
+                                                                 height: Theme.defaultWindowSize.height))
         // Not the system's tabs: Plain draws its own in the title bar. No full screen: a tab is a
         // window of its own, and another tab could not come to the front in a full-screen space.
         window.tabbingMode = .disallowed
@@ -219,18 +222,23 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         Tabs.group(of: window)?.changed()
     }
 
+    /// The size and place of the window it will be a tab of, or those of the last window.
+    private static func size(_ window: NSWindow) {
+        if let front = Tabs.host?.selected { return window.setFrame(front.frame, display: false) }
+        if let frameName, window.setFrameUsingName(frameName) { return }
+        var size = Theme.defaultWindowSize
+        if let visible = NSScreen.main?.visibleFrame {
+            size.height = min(size.height, visible.height)
+            size.width = min(size.width, visible.width)
+        }
+        window.setContentSize(size)
+        window.center()
+    }
+
     /// Every file opens as a tab of the one window, at the end of its row.
     func joinTabs() {
         guard let window = window as? TabWindow else { return }
-        if !Tabs.join(window), Checks.running || !window.setFrameUsingName(Self.frameName) {
-            var size = Theme.defaultWindowSize
-            if let visible = NSScreen.main?.visibleFrame {
-                size.height = min(size.height, visible.height)
-                size.width = min(size.width, visible.width)
-            }
-            window.setContentSize(size)
-            window.center()
-        }
+        Tabs.join(window)
         window.makeFirstResponder(editor.textView)
     }
 
@@ -350,7 +358,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func rememberFrame() {
-        if !Checks.running { window?.saveFrame(usingName: Self.frameName) }
+        if let name = Self.frameName { window?.saveFrame(usingName: name) }
     }
 
     /// Typing is undone through the document, which is how it knows it has unsaved edits.

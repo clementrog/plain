@@ -61,6 +61,8 @@ final class SelfTest {
             ("tables", SelfTest.testTables),
             ("table-edit", SelfTest.testTableEditing),
             ("wrapped-tables", SelfTest.testWrappedTables),
+            ("steady", SelfTest.testSteady),
+            ("opening", SelfTest.testOpening),
             ("copy", SelfTest.testCopyButtons),
             ("diagrams", SelfTest.testDiagrams),
             ("format", SelfTest.testFormat),

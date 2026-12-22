@@ -69,18 +69,19 @@ extension SelfTest {
         await press(.down)
         check("shapes: ↓ twice reaches the done task below", sourceLine(document, at: caret(document)) == 5)
 
-        // ↓ from the header row into the --- row shows it as typed; past it, it is a thin line again.
+        // ↓ and ↑ step over the --- row, a thin line (22 Dec 2026). A click on it shows it as typed.
         await click(on: index(of: "Name", in: document, offset: 1), in: document)
         await press(.down)
-        check("shapes: ↓ from the header row lands on the --- row, which shows as typed, 20 pt high",
-              sourceLine(document, at: caret(document)) == 8 && line(8)?.visible == "|---|---|" && line(8)?.height == Theme.lineHeight,
-              "line \(sourceLine(document, at: caret(document))) shows \(line(8)?.visible ?? "?") h\(line(8)?.height ?? 0)")
-        await press(.down)
-        check("shapes: ↓ again lands on the next row, and the --- row is a thin line again",
+        check("shapes: ↓ from the header row lands on the row under the --- row, which stays a thin line",
               sourceLine(document, at: caret(document)) == 9 && line(8)?.visible == "" && line(8)?.height == Shapes.ruleHeight,
               "line \(sourceLine(document, at: caret(document))) h\(line(8)?.height ?? 0)")
         await press(.up)
-        check("shapes: ↑ from the row under it lands on the --- row again", sourceLine(document, at: caret(document)) == 8)
+        check("shapes: ↑ from the row under it lands on the header row", sourceLine(document, at: caret(document)) == 7,
+              "line \(sourceLine(document, at: caret(document)))")
+        await click(on: index(of: "|---|---|", in: document, offset: 2), in: document)
+        check("shapes: a click on the --- row shows it as typed, 20 pt high",
+              sourceLine(document, at: caret(document)) == 8 && line(8)?.visible == "|---|---|" && line(8)?.height == Theme.lineHeight,
+              "line \(sourceLine(document, at: caret(document))) shows \(line(8)?.visible ?? "?") h\(line(8)?.height ?? 0)")
         check("shapes: moving around changed no character", document.content.snapshot() == text && !document.isDocumentEdited)
 
         // Typing a task and leaving its line draws a box; typing a list item draws a bullet.

@@ -117,12 +117,10 @@ package enum TableLayout {
         }
     }
 
-    /// The column widths a table was drawn with. Kept while the selection is in the table, they
-    /// are the least each column is drawn with: typing in a cell moves no column line, and a column
-    /// that must grow grows by a few characters at once (`slack`). See `TextContent`.
+    /// The column widths a table was drawn with. Kept from the time the selection is in the table,
+    /// they are the least each column is drawn with: typing in a cell moves no column line, and a
+    /// column that must grow grows by a few characters at once (`slack`). See `TextContent`.
     package struct Hold: Equatable {
-        /// Where the table starts, as its `TableShape` says.
-        var start: Int
         /// Its columns, the open one after the last pipe included.
         var columns: Int
         /// Each lined-up column, from where its text starts to where the pipe after it is drawn.
@@ -173,10 +171,10 @@ package enum TableLayout {
     ///
     /// The revealed line is measured as it is drawn: with `inlineMarkers`, the markers of the
     /// inline elements it shows, and `folded`, the addresses drawn as `…` (nil: every marker shows).
-    /// `hold` gives the widths of the table the selection is in: see `Hold`. A column of it that
-    /// must grow grows by `slack` more than its text needs.
+    /// `holds` gives the widths of the tables the selection is in or was in, by where each starts:
+    /// see `Hold`. A column of one that must grow grows by `slack` more than its text needs.
     static func plan(for tables: [TableShape], text: NSString, styles: [UInt64], revealed: NSRange?,
-                     inlineMarkers: [NSRange]? = nil, folded: [NSRange] = [], hold: Hold? = nil, slack: CGFloat = slack,
+                     inlineMarkers: [NSRange]? = nil, folded: [NSRange] = [], holds: [Int: Hold] = [:], slack: CGFloat = slack,
                      available: CGFloat?) -> Plan {
         var plan = Plan()
         let marker = Style.marker.rawValue
@@ -512,7 +510,7 @@ package enum TableLayout {
             let firstCell = origin + (anyLeadingPipe ? Theme.advance : 0)
             let allClosed = rows.allSatisfy(\.isClosed), noneClosed = !rows.contains(where: \.isClosed)
             let count = rows.map(\.contents.count).max() ?? 0
-            let held = hold.flatMap { $0.start == table.range.location && $0.columns == count ? $0 : nil }
+            let held = holds[table.range.location].flatMap { $0.columns == count ? $0 : nil }
 
             // Held after being laid out cell by cell: the same widths again, whatever the text now
             // holds. A cell that grew wraps inside its column.
@@ -578,7 +576,7 @@ package enum TableLayout {
                     }
                     wrap(table, rows, widths: widths, pipeWidth: pipeWidth, lead: lead,
                          origin: origin, anyLeadingPipe: anyLeadingPipe, available: available)
-                    plan.drawn[table.range.location] = Hold(start: table.range.location, columns: count, widths: widths, wrapped: true)
+                    plan.drawn[table.range.location] = Hold(columns: count, widths: widths, wrapped: true)
                     continue
                 }
             }
@@ -615,8 +613,7 @@ package enum TableLayout {
                     } else {
                         wrap(table, rows, widths: allocated.widths, pipeWidth: allocated.pipeWidth, lead: allocated.lead,
                              origin: origin, anyLeadingPipe: anyLeadingPipe, available: available)
-                        plan.drawn[table.range.location] = Hold(start: table.range.location, columns: count,
-                                                                widths: allocated.widths, wrapped: true)
+                        plan.drawn[table.range.location] = Hold(columns: count, widths: allocated.widths, wrapped: true)
                         continue
                     }
                 }
@@ -624,7 +621,7 @@ package enum TableLayout {
             // Nothing lined up and no grid: the table stays as typed. A table of one column too wide
             // for the window is a grid whose only column wraps.
             guard !edges.isEmpty || isGrid else { continue }
-            plan.drawn[table.range.location] = Hold(start: table.range.location, columns: count, widths: lined.widths, wrapped: false)
+            plan.drawn[table.range.location] = Hold(columns: count, widths: lined.widths, wrapped: false)
             if isGrid {
                 // The lines between columns are in the middle of their pipes. The outer ones are at
                 // the outer edge of the first and last pipes: the grid starts at the left edge of
