@@ -1043,6 +1043,9 @@ body { margin:0; color:var(--color-ink); background:#fff; font:14px/20px var(--f
 }
 @media (390px < width < 700px) { .tile__art img { mask-image:linear-gradient(90deg,#000 calc(100% - 72px),transparent); } }
 
+/* The arrow keeps the locked 16px on its left at every width; the shared :has() rule above cut it to 2px in the phone nav. */
+.pill:not(.pill--ghost):has(> .pill__glyph) { padding-inline-start:16px; }
+
 /* Use cases, 26 December: the brainstorm film plays in its tile, Draft sits beside it. */
 .tile--draft .tile__copy { max-width:441px; }
 .film { position:absolute; left:64px; right:64px; bottom:64px; display:block; max-width:725px; aspect-ratio:16/9; border-radius:var(--radius-window); overflow:hidden; background:#1c1c1e; box-shadow:var(--shadow-window); }
