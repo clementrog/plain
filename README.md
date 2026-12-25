@@ -15,6 +15,20 @@ Signed and notarized. Unzip it and drag it to Applications.
 
 ![Plain with plan.md open after Claude changed it: the new words on green in the text, and the Review Edits panel beside it listing each change, with Put Back and Keep](plain.png)
 
+## What to use it for
+
+### Brainstorm
+
+Ideas from several agents land in one file. Answer in the text, add your own, and send it back with <kbd>⇧⌘D</kbd>. The next round lands in the same file.
+
+[![Watch the video: a list of 10 ideas from agents in Plain, with an 11th typed under them](assets/brainstorm-film-readme.jpg)](https://youtu.be/zNcBzISVb_M)
+
+[How I brainstorm (good) ideas with AI](https://youtu.be/zNcBzISVb_M), 2 min 34
+
+### Draft
+
+For posts, scripts and emails. Your agent writes the first version. Rewrite one line the way you'd say it, leave notes on the rest, and send it back. Your agent sees what you changed and keeps your words.
+
 ## Writing
 
 - Hides Markdown markers until your caret is on them

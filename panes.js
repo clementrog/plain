@@ -74,6 +74,20 @@
   if(location.hash === "#try") tryEditor.open=true;
   window.addEventListener("hashchange",()=>{ if(location.hash === "#try") tryEditor.open=true; });
 
+  // The film shows its poster and one play button. The file loads on the click, then the browser's controls take over.
+  document.querySelectorAll("[data-film]").forEach((film) => {
+    const video = film.querySelector("video");
+    const play = film.querySelector(".film__play");
+    video.controls = false;
+    play.hidden = false;
+    play.addEventListener("click", () => {
+      film.classList.add("is-playing");
+      video.controls = true;
+      video.focus();
+      video.play().catch(() => {});
+    });
+  });
+
   document.querySelectorAll(".drum").forEach((drum) => {
     const track = drum.querySelector(".drum__track");
     const items = [...(track?.children ?? [])];

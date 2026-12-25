@@ -1042,3 +1042,19 @@ body { margin:0; color:var(--color-ink); background:#fff; font:14px/20px var(--f
   .key--control svg { right:11px; top:12px; }
 }
 @media (390px < width < 700px) { .tile__art img { mask-image:linear-gradient(90deg,#000 calc(100% - 72px),transparent); } }
+
+/* Use cases, 26 December: the brainstorm film plays in its tile, Draft sits beside it. */
+.tile--draft .tile__copy { max-width:441px; }
+.film { position:absolute; left:64px; right:64px; bottom:64px; display:block; max-width:725px; aspect-ratio:16/9; border-radius:var(--radius-window); overflow:hidden; background:#1c1c1e; box-shadow:var(--shadow-window); }
+.film video { display:block; width:100%; height:100%; object-fit:cover; }
+.film__play { position:absolute; inset:0; margin:auto; width:72px; height:72px; padding:0; border:0; border-radius:50%; cursor:pointer; background:#fffffff5; box-shadow:0 0 0 .5px #0000001f, 0 14px 30px -8px #00000059; transition:transform var(--dur-hover) var(--ease); }
+.film__play path { fill:#1d1d1f; }
+.film__time { position:absolute; right:16px; bottom:14px; color:#fff; text-shadow:0 0 8px #0009, 0 1px 2px #0009; font:500 14px/18px var(--font-sans); font-variant-numeric:tabular-nums; }
+.film__play:active { transform:scale(.96); }
+.film.is-playing :is(.film__play,.film__time) { display:none; }
+@media (width < 700px) {
+  .tile--film { height:auto; }
+  .film { position:relative; left:auto; right:auto; bottom:auto; margin-top:28px; }
+  .film__play { width:56px; height:56px; }
+}
+@media (prefers-reduced-motion: reduce) { .film__play { transition:none; } }
