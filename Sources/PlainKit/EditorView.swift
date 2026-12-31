@@ -55,6 +55,23 @@ package final class EditorTextView: NSTextView {
     /// The headings' levels and titles at the last styling: what a table of contents is made of.
     var contentsSignature: [String] = []
 
+    /// True in a terminal pane, which cannot show a panel nor a popover: the lists of `@` and `/`, and the
+    /// field of a note, are then put in the page itself. See `putInPage` in Mention.swift.
+    package var inPage = false {
+        didSet {
+            // A pane is narrow: its left margin holds the `#`s of a heading of level 1 to 4, so a click on
+            // one moves nothing. Most of that room comes from the sides.
+            let signs = (1...4).map { level in
+                (String(repeating: "#", count: level) + " " as NSString)
+                    .size(withAttributes: [.font: Theme.font(bold: true, italic: false, mono: false, step: Theme.headingStep(level: level))]).width
+            }
+            (textContainer as? ColumnContainer)?.hangRoom = inPage ? signs.max()!.rounded(.up) : 0
+            textContainerInset = inPage ? NSSize(width: 4, height: Theme.textInset.height) : Theme.textInset
+        }
+    }
+    /// The field of the note being written, in a page. See Notes.swift.
+    package var pageField: Notes.Field?
+
     package override func didChangeText() {
         // Before the text view lays out and scrolls to what was typed, and before it is drawn.
         content?.editMade()
@@ -143,7 +160,7 @@ package final class EditorTextView: NSTextView {
     /// leaves these scrolls alone (see `ChangeMarks`).
     package private(set) var userScrolls = 0
 
-    func userScrolled() {
+    package func userScrolled() {
         userScrolls += 1
         mention?.close()
         slash?.close()
@@ -315,49 +332,49 @@ package final class EditorTextView: NSTextView {
 
     /// At the start of a list item's text, ⌫ takes it one level out, or takes its marker at the top.
     package override func deleteBackward(_ sender: Any?) {
-        if !deleteCellNote(to: selectedRange().location - 1), !listKey(.deleteBackward) { super.deleteBackward(sender) }
+        if !deleteFoldedNote(to: selectedRange().location - 1), !listKey(.deleteBackward) { super.deleteBackward(sender) }
     }
     package override func deleteForward(_ sender: Any?) {
-        if !deleteCellNote(to: selectedRange().location + 1) { super.deleteForward(sender) }
+        if !deleteFoldedNote(to: selectedRange().location + 1) { super.deleteForward(sender) }
     }
     package override func deleteWordBackward(_ sender: Any?) {
         let caret = selectedRange().location
-        if !deleteCellNote(to: caret > 0 ? textStorage?.nextWord(from: caret, forward: false) ?? 0 : 0) { super.deleteWordBackward(sender) }
+        if !deleteFoldedNote(to: caret > 0 ? textStorage?.nextWord(from: caret, forward: false) ?? 0 : 0) { super.deleteWordBackward(sender) }
     }
     package override func deleteWordForward(_ sender: Any?) {
         let caret = selectedRange().location, length = textStorage?.length ?? 0
-        if !deleteCellNote(to: caret < length ? textStorage?.nextWord(from: caret, forward: true) ?? length : length) { super.deleteWordForward(sender) }
+        if !deleteFoldedNote(to: caret < length ? textStorage?.nextWord(from: caret, forward: true) ?? length : length) { super.deleteWordForward(sender) }
     }
 
-    /// From the caret to here, when a note in a table cell is on the way: it goes whole. Its comment
+    /// From the caret to here, when a note drawn as its mark is on the way: it goes whole. Its comment
     /// is not drawn, so a part of it must never go unseen.
-    private func deleteCellNote(to end: Int) -> Bool {
+    private func deleteFoldedNote(to end: Int) -> Bool {
         let caret = selectedRange()
         guard isEditable, caret.length == 0, !hasMarkedText(), end >= 0, end <= textStorage?.length ?? 0 else { return false }
         var range = NSRange(location: min(caret.location, end), length: abs(end - caret.location))
-        guard let first = (range.location..<NSMaxRange(range)).lazy.compactMap({ self.cellNote(at: $0) }).first else { return false }
+        guard let first = (range.location..<NSMaxRange(range)).lazy.compactMap({ self.foldedNote(at: $0) }).first else { return false }
         range.formUnion(first)
-        if let last = cellNote(at: NSMaxRange(range) - 1) { range.formUnion(last) }
+        if let last = foldedNote(at: NSMaxRange(range) - 1) { range.formUnion(last) }
         insertText("", replacementRange: range)
         return true
     }
 
-    /// The note in a table cell one of whose characters is here, from its style: it goes with the
+    /// The note drawn as its mark one of whose characters is here, from its style: it goes with the
     /// text when the styles are behind.
-    private func cellNote(at index: Int) -> NSRange? {
+    private func foldedNote(at index: Int) -> NSRange? {
         guard let storage = textStorage, index >= 0, index < storage.length else { return nil }
         func style(_ index: Int) -> Style { Style.of(storage.attribute(.plainStyle, at: index, effectiveRange: nil)) }
-        guard style(index).contains(.cellNote) else { return nil }
+        guard style(index).contains(.foldedNote) else { return nil }
         var start = index, end = index + 1
-        while start > 0, !style(start).contains(.noteStart), style(start - 1).contains(.cellNote) { start -= 1 }
-        while end < storage.length, style(end).contains(.cellNote), !style(end).contains(.noteStart) { end += 1 }
+        while start > 0, !style(start).contains(.noteStart), style(start - 1).contains(.foldedNote) { start -= 1 }
+        while end < storage.length, style(end).contains(.foldedNote), !style(end).contains(.noteStart) { end += 1 }
         return NSRange(location: start, length: end - start)
     }
 
-    /// The caret and the ends of a selection stay out of the comment of a note in a table cell, which
-    /// is not drawn: its mark is stepped over, or selected, as one character.
-    private func outsideCellNotes(_ range: NSRange) -> NSRange {
-        func around(_ index: Int) -> NSRange? { cellNote(at: index).flatMap { $0.location < index ? $0 : nil } }
+    /// The caret and the ends of a selection stay out of the comment of a note, which is not drawn:
+    /// its mark is stepped over, or selected, as one character.
+    private func outsideFoldedNotes(_ range: NSRange) -> NSRange {
+        func around(_ index: Int) -> NSRange? { foldedNote(at: index).flatMap { $0.location < index ? $0 : nil } }
         let old = selectedRange()
         if range.length == 0 {
             guard let note = around(range.location) else { return range }
@@ -839,7 +856,7 @@ package final class EditorTextView: NSTextView {
     }
 
     package override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
-        super.setSelectedRanges(ranges.map { NSValue(range: outsideCellNotes($0.rangeValue)) }, affinity: affinity, stillSelecting: stillSelecting)
+        super.setSelectedRanges(ranges.map { NSValue(range: outsideFoldedNotes($0.rangeValue)) }, affinity: affinity, stillSelecting: stillSelecting)
         changeMarks?.selectionChanged()
         conflictBoxes?.release()
         mention?.refresh()
@@ -859,6 +876,15 @@ package final class EditorTextView: NSTextView {
         // A conflict's box gone to or clicked takes ↩ and ⌥↩; any other key gives them back.
         if conflictBoxes?.key(event) == true { return }
         super.keyDown(with: event)
+        updateReveal()
+    }
+
+    /// What a terminal pane does in place of `keyDown`: its keys come as bytes, not as events. See
+    /// PaneSession.swift in Plain.
+    package func driven(_ action: () -> Void) {
+        isArmed = true
+        noteMarks.dismiss()
+        action()
         updateReveal()
     }
 
@@ -1036,6 +1062,28 @@ package final class EditorTextView: NSTextView {
                 return
             }
         }
+        select(with: event)
+    }
+
+    /// A click in a terminal pane: a row of a list, a choice of a conflict, a copy button, a note, or the
+    /// text. What else a click opens in the app (a movie, the card of a change, a link) stays shut there.
+    package func paneMouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if let table = [slash?.list.table, mention?.list.table].compactMap({ $0 }).first(where: { $0.visibleRect.contains($0.convert(event.locationInWindow, from: nil)) }) {
+            return table.mouseDown(with: event)
+        }
+        if event.clickCount == 1 { revealAtPress = (typesetting.revealed, revealedInlines) }
+        if conflictBoxes?.click(at: point) == true { return }
+        if let pressed = copyButton(at: point).flatMap({ copyButtonRect(for: $0) }) { return trackCopyButton(pressed) }
+        if event.clickCount == 1, !event.modifierFlags.contains(.shift) {
+            if noteMarks.click(at: point) { return }
+            if let hit = revealedNote(at: point) { return editNote(hit.note, at: hit.rect) }
+        }
+        select(with: event)
+    }
+
+    /// The caret goes where the click is, or a drag, a double or a triple click selects.
+    private func select(with event: NSEvent) {
         isArmed = true
         mouseIsDown = true
         // A second click aims at the word as it was drawn at the first click, before its line
@@ -1282,7 +1330,8 @@ package final class EditorTextView: NSTextView {
         let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         for block in content.codeBlocks(startingIn: characters) {
             guard let rect = copyButtonRect(for: block), rect.intersects(dirtyRect) else { continue }
-            CopyButton.draw(in: rect, hovered: block.range.location == hoveredCopy, copied: block.range.location == copiedCopy)
+            CopyButton.draw(in: rect, hovered: block.range.location == hoveredCopy, copied: block.range.location == copiedCopy,
+                            clear: !drawsBackground)
         }
     }
 }

@@ -687,8 +687,8 @@ final class TabStrip: NSView {
         track(tab, from: event)
     }
 
-    /// A tab's ×: an untouched tab closes at once; one with unsaved edits comes to the front first,
-    /// where the question is asked.
+    /// A tab's ×: an untouched tab closes at once; one with unsaved edits comes to the front first, then
+    /// is saved and closes, or asks when it could not be saved.
     private func close(_ tab: TabWindow) {
         group?.hold(width: layout.width)
         guard let document = tab.windowController?.document as? NSDocument else { return tab.close() }
@@ -808,10 +808,11 @@ final class TabStrip: NSView {
 }
 
 extension Document {
-    /// ⌘Q or a close with unsaved edits asks on the tab's window: a tab behind comes to the front
-    /// first, so the question is never asked off screen.
+    /// ⌘Q or a close saves. With edits that could not be saved it asks on the tab's window: a tab behind
+    /// comes to the front first, so the question is never asked off screen.
     override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
                            contextInfo: UnsafeMutableRawPointer?) {
+        saveOnLeaving()
         if isDocumentEdited, let window = editorController?.window, !window.isVisible, !window.isMiniaturized {
             window.makeKeyAndOrderFront(nil)
         }

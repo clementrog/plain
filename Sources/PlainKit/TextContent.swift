@@ -343,6 +343,7 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
             note.range = range
             note.block = note.block.flatMap(line)
             note.marked = note.marked.flatMap(line)
+            note.words = note.words.flatMap { $0.moved(past: old, length) }
             return note
         }
     }
@@ -628,6 +629,11 @@ package final class TextContent: NSObject, NSTextStorageDelegate {
 #endif
             if inline.range.location > NSMaxRange(line) { break }
             let range = inline.range
+#if os(macOS)
+            // A note stays its mark: nothing of it slides open.
+            if range.location < storage.length,
+               Style.of(storage.attribute(.plainStyle, at: range.location, effectiveRange: nil)).contains(.foldedNote) { continue }
+#endif
             guard NSMaxRange(range) >= line.location, range.location <= NSMaxRange(selection),
                   selection.location <= NSMaxRange(range) else { continue }
             guard let fold = inline.fold, !isEmbed(range),
@@ -1015,7 +1021,7 @@ extension Style {
     /// Text as he reads it: not a marker, nor drawn as a shape or dimmed as part of one.
     fileprivate var isText: Bool {
         isDisjoint(with: [.marker, .dim, .bullet, .box, .done, .quoteMark, .fence, .fenceText, .rule, .note, .noteStart, .inline,
-                          .tocMarker, .blockNote, .diagram, .cellNote])
+                          .tocMarker, .blockNote, .diagram, .foldedNote])
     }
 }
 

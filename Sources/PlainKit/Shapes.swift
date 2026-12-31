@@ -104,8 +104,13 @@ package enum Shapes {
         NSGraphicsContext.restoreGraphicsState()
     }
 
+#if canImport(UIKit)
     static var lineColor: NSColor { .separatorColor }
     static var headerColor: NSColor { Theme.codeBlockBackground }
+#else
+    static var lineColor: NSColor { Theme.line }
+    static var headerColor: NSColor { Theme.tableHeaderBackground }
+#endif
 
     /// A bullet in the middle of the glyph it stands for, at the height of the middle of a lowercase letter.
     static func drawBullet(level: Int, in glyph: NSRect, lineTop: CGFloat) {

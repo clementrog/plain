@@ -538,7 +538,7 @@ package final class ConflictBoxes {
     /// The text column's width: 80 characters, or the container less its padding when narrower.
     /// Lines of a table may be wider; boxes and marks keep to the column.
     package static func columnWidth(_ container: NSTextContainer) -> CGFloat {
-        min(max(0, container.size.width - 2 * container.lineFragmentPadding), Theme.columnWidth)
+        min(max(0, container.size.width - container.lineFragmentPadding - columnLeft(container)), Theme.columnWidth)
     }
 
     private func columnWidth(_ container: NSTextContainer) -> CGFloat { Self.columnWidth(container) }
@@ -746,7 +746,7 @@ package final class ConflictBoxes {
 
     /// In an active box, ↩ keeps the user's lines and ⌥↩ takes the disk version. Esc returns the keys
     /// to the text. Other keys also return focus and pass through. False when the text should have the key.
-    func key(_ event: NSEvent) -> Bool {
+    package func key(_ event: NSEvent) -> Bool {
         guard let id = active else { return false }
         guard let view, conflicts.contains(where: { $0.id == id }), !view.hasMarkedText() else {
             activate(nil)

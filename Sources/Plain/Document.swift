@@ -1,8 +1,8 @@
 import AppKit
 import PlainKit
 
-/// One Markdown file. A file on disk changes only through a Save the user chose:
-/// there is no autosave, no versions, no background writing.
+/// One Markdown file. A file on disk changes when the user saves it, or leaves its tab
+/// (`saveOnLeaving`): never while they type, and there are no versions.
 final class Document: NSDocument {
     let content = TextContent()
 
@@ -39,6 +39,16 @@ final class Document: NSDocument {
     }
 
     override class var autosavesInPlace: Bool { false }
+
+    /// Set in a terminal pane, where nobody could see an alert or answer it: what an alert would ask
+    /// goes here with its buttons, the first one Cancel, and what an error would say. See PaneSession.swift.
+    var pane: (ask: (String, [String], @escaping (NSApplication.ModalResponse) -> Void) -> Void, tell: (String) -> Void)?
+
+    @discardableResult override func presentError(_ error: Error) -> Bool {
+        guard let pane else { return super.presentError(error) }
+        pane.tell(error.localizedDescription)
+        return false
+    }
     override class var autosavesDrafts: Bool { false }
     override class var preservesVersions: Bool { false }
     override class var usesUbiquitousStorage: Bool { false }
@@ -61,6 +71,9 @@ final class Document: NSDocument {
 
     /// Names this tab to a `Plain --wait` on its file. See Wait.swift.
     let waitToken = UUID().uuidString
+
+    /// A `Plain --wait` waits on this tab. See Wait.swift.
+    var isWaitedOn = false
 
     override func shouldCloseWindowController(_ windowController: NSWindowController, delegate: Any?,
                                               shouldClose shouldCloseSelector: Selector?,
@@ -256,6 +269,8 @@ final class Document: NSDocument {
         Self.readQueue.async {
             let data = try? Data(contentsOf: path)
             Self.afterRead?(path)
+            // Saved in another Plain: the user's own edits. Nothing to mark, and no agent wrote.
+            let ownSave = SeenStore.isAsSaved(SeenStore.path(of: url))
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.readsUnderWay -= 1
@@ -276,9 +291,9 @@ final class Document: NSDocument {
                 guard (try? self.load(data, name: url.lastPathComponent)) != nil else { return }
                 self.updateChangeCount(.changeCleared)
                 self.adoptFileDate()
-                self.noteWrittenElsewhere(before: before)
+                if !ownSave { self.noteWrittenElsewhere(before: before) }
                 if let place { self.editorController?.restore(place, selection: selection) }
-                self.agentWrote()
+                if !ownSave { self.agentWrote() }
             }
         }
     }
@@ -302,6 +317,8 @@ final class Document: NSDocument {
         Self.readQueue.async {
             let data = try? Data(contentsOf: path)
             Self.afterRead?(path)
+            // As in a reload.
+            let ownSave = SeenStore.isAsSaved(SeenStore.path(of: url))
             var merged: (edits: [LineMerge.Edit], conflicts: [LineMerge.Conflict])?
             var theirs: String?, writer: String?
             if let data, data != base, let old = FileCodec.decode(base), let new = FileCodec.decode(data),
@@ -334,7 +351,7 @@ final class Document: NSDocument {
                 // Conflicts need a tab to show them in: without one, nothing is merged, as before.
                 guard let merged, let theirs, merged.conflicts.isEmpty || self.editorController != nil else { return self.notMerged = true }
                 let before = self.content.snapshot()
-                self.prepareMarksForMerge(before: before)
+                if !ownSave { self.prepareMarksForMerge(before: before) }
                 if !merged.edits.isEmpty, self.editorController?.editor.apply(merged.edits, undoName: "Changes from Disk") != true {
                     return self.notMerged = true
                 }
@@ -345,7 +362,7 @@ final class Document: NSDocument {
                 self.diskVersion = data
                 self.adoptFileDate()
                 self.noteMerged(theirs)
-                self.agentWrote()
+                if !ownSave { self.agentWrote() }
             }
         }
     }
@@ -538,8 +555,37 @@ final class Document: NSDocument {
         }
     }
 
+    /// The user leaves the tab, for another tab or app, or closes it, or quits: what they typed is saved,
+    /// with no question. What needs a decision is left unsaved, for ⌘S, the close or the quit to ask about:
+    /// a conflict, a version on disk Plain has not merged, a deleted file, a tab with no file. So is a
+    /// save that fails, and a tab a `Plain --wait` waits on, where closing without a save calls off the
+    /// commit. In a terminal pane, only ctrl+s saves.
+    func saveOnLeaving() {
+        guard pane == nil, !isWaitedOn, fileURL != nil, windowForSheet?.attachedSheet == nil else { return }
+        editorController?.textView.closeNoteEditor(keepingRefused: true)
+        followIfMoved()
+        guard let url = fileURL, let type = fileType, conflicts.isEmpty, !notMerged,
+              isDocumentEdited || bytesForSave() != diskVersion, case .same = lookOnDisk(url) else { return }
+        // Typed and taken back: the file already holds this text, and is not touched. What is typed next
+        // is an edit of its own, as after a save.
+        if bytesForSave() == diskVersion {
+            editorController?.textView.breakUndoCoalescing()
+            return updateChangeCount(.changeCleared)
+        }
+        adoptFileDate()
+        save(to: url, ofType: type, for: .saveOperation) { _ in }
+    }
+
     private func saveNow(_ delegate: Any?, _ didSaveSelector: Selector?, _ contextInfo: UnsafeMutableRawPointer?) {
         adoptFileDate()
+        // Straight to the file: on its way there NSDocument may ask in panels of its own.
+        if pane != nil, let url = fileURL, let type = fileType {
+            save(to: url, ofType: type, for: .saveOperation) { [self] error in
+                if let error { presentError(error) }
+                report(didSave: error == nil, to: delegate, didSaveSelector, contextInfo)
+            }
+            return
+        }
         // A file that was deleted is written again where it was. NSDocument would ask for a new
         // place instead, so the save goes straight to that place. A file that was moved and
         // followed goes straight to its new place too.
@@ -556,16 +602,14 @@ final class Document: NSDocument {
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
                        completionHandler: @escaping (Error?) -> Void) {
         writtenBytes = nil
-        // The version a save replaces, for what Plain remembers: someone else's if Plain did not save it.
-        let replaced = saveOperation == .saveToOperation ? nil
-            : (try? Data(contentsOf: FileCodec.resolve(url))).map { ($0, FileStamp.of(url)) }
+        // What is typed next is an edit of its own, or the tab would still count as saved.
+        editorController?.textView.breakUndoCoalescing()
         super.save(to: url, ofType: typeName, for: saveOperation) { [self] error in
             if error == nil, saveOperation != .saveToOperation, let written = writtenBytes {
                 diskVersion = written
                 hasMoved = false
                 // Saved: no conflict is open, and none an undo would bring back.
                 openConflicts([], in: nil)
-                noteSaved(written, to: url, replacing: replaced)
             }
             writtenBytes = nil
             completionHandler(error)
@@ -581,7 +625,12 @@ final class Document: NSDocument {
         // changed since the question was asked: the write itself finds out, and then replaces nothing.
         // Save As replaces what the user picked in the panel.
         let allowed: FileCodec.Replacing = saveOperation == .saveOperation ? .version(diskVersion ?? Data()) : .anything
-        try FileCodec.writeAtomically(bytes, to: url, replacing: allowed)
+        try SeenStore.saving {
+            // The version the save replaces, for what Plain remembers: someone else's if Plain did not save it.
+            let replaced = (try? Data(contentsOf: FileCodec.resolve(url))).map { ($0, FileStamp.of(url)) }
+            try FileCodec.writeAtomically(bytes, to: url, replacing: allowed)
+            if saveOperation != .saveToOperation { noteSaved(bytes, to: url, replacing: replaced) }
+        }
         writtenBytes = bytes
     }
 
@@ -620,6 +669,7 @@ final class Document: NSDocument {
     }
 
     private func ask(_ alert: NSAlert, cancel: NSButton, _ handle: @escaping (NSApplication.ModalResponse) -> Void) {
+        if let pane { return pane.ask(alert.messageText, alert.buttons.map(\.title), handle) }
         // Cancel is the default answer: Return gives it. A button holds one key, so Escape,
         // which a Cancel button normally has, goes through a button nobody sees.
         cancel.keyEquivalent = "\r"
@@ -652,5 +702,13 @@ extension DocumentController {
     override var hasEditedDocuments: Bool {
         for case let document as Document in documents { document.finishNoteDraft() }
         return super.hasEditedDocuments
+    }
+
+    // Quit, before AppKit counts the documents to ask about.
+    override func reviewUnsavedDocuments(withAlertTitle title: String?, cancellable: Bool, delegate: Any?,
+                                         didReviewAllSelector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        for case let document as Document in documents { document.saveOnLeaving() }
+        super.reviewUnsavedDocuments(withAlertTitle: title, cancellable: cancellable, delegate: delegate,
+                                     didReviewAllSelector: didReviewAllSelector, contextInfo: contextInfo)
     }
 }

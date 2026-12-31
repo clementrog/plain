@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
             MainActor.assumeIsolated { Rename.takeDoubleClick(event) } ? nil : event
         }
-        Wait.listenForGiveBack()
+        Wait.listen()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -58,6 +58,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             tour?.start()
         }
         film?.start()
+    }
+
+    /// Set by the checks only: told of a quit nothing holds back any more, which then does not happen.
+    var onQuit: (() -> Void)?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let onQuit else { return .terminateNow }
+        onQuit()
+        return .terminateCancel
     }
 
     /// Quitting counts as seen, as closing the tab does: the text on disk at that moment.
@@ -187,6 +196,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.orderFrontStandardAboutPanel(options: [.version: About.build, .credits: About.credits])
     }
 
+    /// Plain > Add Plain to Rex, or Remove Plain from Rex once it is there. Nil without Rex: no such command.
+    static var rexTitle: String? {
+        Rex.executable() == nil ? nil : RexPlugin.isAdded ? "Remove Plain from Rex" : "Add Plain to Rex"
+    }
+
+    /// Does what the command says, then says how it went.
+    static func changeRex() {
+        let removing = RexPlugin.isAdded
+        DispatchQueue.global(qos: .userInitiated).async {
+            let answer = removing ? RexPlugin.remove() : RexPlugin.add()
+            DispatchQueue.main.async {
+                let alert = NSAlert()
+                (alert.messageText, alert.informativeText) = (answer.title, answer.words)
+                alert.runModal()
+            }
+        }
+    }
+
+    @objc func changeRex(_ sender: Any?) { Self.changeRex() }
+
     /// Help > Welcome to Plain.
     @objc func showWelcome(_ sender: Any?) { Welcome.show() }
 
@@ -213,6 +242,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(chooseFont(_:)) {
             item.state = item.representedObject as? String == Theme.face.rawValue ? .on : .off
+        }
+        if item.action == #selector(changeRex(_:)) {
+            item.title = Self.rexTitle ?? item.title
+            item.isHidden = Self.rexTitle == nil
         }
         if item.action == #selector(biggerText(_:)) { return Fonts.size(1) != nil }
         if item.action == #selector(smallerText(_:)) { return Fonts.size(-1) != nil }
@@ -241,6 +274,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         let app = menu("Plain")
         add(app, "About Plain", #selector(showAbout(_:))).target = self
+        // Its title and whether it shows: see `validateMenuItem`.
+        add(app, "Add Plain to Rex", #selector(changeRex(_:))).target = self
         app.addItem(.separator())
         add(app, "Hide Plain", #selector(NSApplication.hide(_:)), "h")
         add(app, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])

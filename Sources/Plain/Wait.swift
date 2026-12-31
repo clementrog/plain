@@ -20,6 +20,9 @@ enum Wait {
     static let opened = name("wait.opened")
     /// A tab closed. userInfo: `tab`.
     static let closed = name("wait.closed")
+    /// Sent by the command for each tab it waits on. userInfo: `tab`. That tab saves only when asked, so
+    /// closing it without a save still calls off git's commit.
+    static let waiting = name("wait.waiting")
     /// Sent by the command once it is done: the app gives the front back to `pid`, if it is in front.
     static let giveBack = name("wait.give-back")
 
@@ -72,9 +75,16 @@ enum Wait {
 
     static func noteClosed(_ document: Document) { post(closed, ["tab": document.waitToken]) }
 
-    /// The command that opened tabs is done: the app that was in front before it comes back, the
-    /// terminal, unless Plain is no longer in front (someone went elsewhere meanwhile).
-    static func listenForGiveBack() {
+    /// `waiting`: a command waits on a tab. `giveBack`: the command that opened tabs is done, and the app
+    /// that was in front before it comes back, the terminal, unless Plain is no longer in front (someone
+    /// went elsewhere meanwhile).
+    static func listen() {
+        DistributedNotificationCenter.default().addObserver(forName: waiting, object: nil, queue: .main) { note in
+            guard let tab = note.userInfo?["tab"] as? String else { return }
+            for case let document as Document in NSDocumentController.shared.documents where document.waitToken == tab {
+                document.isWaitedOn = true
+            }
+        }
         DistributedNotificationCenter.default().addObserver(forName: giveBack, object: nil, queue: .main) { note in
             guard NSApp.isActive, let pid = (note.userInfo?["pid"] as? NSNumber)?.int32Value,
                   pid != ProcessInfo.processInfo.processIdentifier,
@@ -218,6 +228,7 @@ enum Wait {
             }
             guard let tab = info["tab"] as? String else { return }
             files[index].tab = tab
+            if untilClosed { Wait.post(Wait.waiting, ["tab": tab]) }
             if untilClosed, pid == nil, let number { watch(number) }
             guard files.allSatisfy({ $0.tab != nil }) else { return }
             if untilClosed {

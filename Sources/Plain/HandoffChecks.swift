@@ -45,6 +45,7 @@ import PlainKit
         Handoff.folder = folder.appendingPathComponent("handoff")
         Document.settleTime = 0.02
         hook()
+        shell()
         hookProcess()
         choice()
         handoffFile()
@@ -127,6 +128,20 @@ import PlainKit
               "tool_response": ["filePath": path, "oldString": "hello", "newString": "hello world",
                                 "originalFile": "# a\n\nhello\n", "structuredPatch": [], "userModified": false, "replaceAll": false],
               "tool_use_id": "toolu_01Gk6HSqLr6QTDfBn8Q9EJbP", "duration_ms": 5])
+    }
+
+    /// A Claude Bash call, as Claude Code 2.1.358 sent it to a PostToolUse hook on 24 Dec 2026. `cwd` is
+    /// the shell's folder after the command: a `cd` out of the session's project is undone.
+    private static func claudeBash(_ command: String, cwd: String, ran: Int = 141) -> Data {
+        json(["session_id": "84090089-ab74-4c08-b2ef-7b515509c331",
+              "transcript_path": "/Users/x/.claude/projects/p/84090089-ab74-4c08-b2ef-7b515509c331.jsonl",
+              "cwd": cwd, "prompt_id": "cd20b01f-56e8-4fc1-be38-3cb4862b3eaf", "permission_mode": "default",
+              "effort": ["level": "medium"], "model": "claude-opus-5-6", "context_window": ["context_window_size": 1_000_000],
+              "hook_event_name": "PostToolUse", "tool_name": "Bash",
+              "tool_input": ["command": command, "description": "Write the script"],
+              "tool_response": ["stdout": "", "stderr": "\nShell cwd was reset to \(cwd)", "interrupted": false,
+                                "isImage": false, "noOutputExpected": false],
+              "tool_use_id": "toolu_01843HfS7BPZy3nGXP57qzxa", "duration_ms": ran])
     }
 
     /// A Codex apply_patch, as Codex 0.166 sent it to a PostToolUse hook. The patch is in
@@ -223,6 +238,91 @@ import PlainKit
         try? FileManager.default.removeItem(at: Writers.file)
     }
 
+    /// The files Claude writes through its shell: named in the command, and changed while it ran.
+    private static func shell() {
+        let home = folder.appendingPathComponent("home").path
+        let project = write("home/projects/site/README.md", "# site\n").deletingLastPathComponent().path
+        let script = write("home/projects/videos/2026-12-24-ode/script.md", "# The dot\n")
+        let written = SeenStore.path(of: script)
+        /// What the hook records of a command that ended now, each file last changed `ago` seconds ago.
+        func record(_ command: String, _ files: [URL], ago: Double = 0.1, ran: Int = 141, cwd: String? = nil) -> [WriterRecord] {
+            let now = Date()
+            for file in files {
+                try? FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-ago)], ofItemAtPath: file.path)
+            }
+            return Writers.parse(claudeBash(command, cwd: cwd ?? project, ran: ran), agent: "claude",
+                                 environment: ["HOME": home, "REX_BLOCK": "block:01a1f032", "CLAUDE_PID": "4242"], now: now)
+        }
+        // The three writes of the send that found no session on 24 Dec 2026, from a session in another project.
+        let folder = "~/projects/videos/2026-12-24-ode"
+        let heredoc = record("mkdir -p \(folder) && cd \(folder) && cat > script.md <<'E'\n# The dot\nE\nwc -w script.md", [script])
+        check("shell: a heredoc into a file outside the session's project is one record", heredoc.map(\.path) == [written], "\(heredoc)")
+        check("shell: the same record as an Edit's", heredoc.first.map {
+            $0.agent == "claude" && $0.session == "84090089-ab74-4c08-b2ef-7b515509c331" && $0.cwd == project
+                && $0.rexBlock == "block:01a1f032" && $0.pid == 4242 && $0.kind == nil && $0.fingerprint == Handoff.fingerprint("# The dot\n")
+        } == true, "\(heredoc)")
+        check("shell: a script that writes it", record("cd \(folder) && python3 - <<'E'\ns=open('script.md').read()\n"
+              + "open('script.md','w').write(s.replace('a','b'))\nE", [script]).map(\.path) == [written])
+        check("shell: sed -i", record("cd \(folder) && sed -i '' 's/70 s/75 s/; s/a, b/c/' script.md && git status",
+                                      [script]).map(\.path) == [written])
+
+        for name in [script.path, "$HOME/projects/videos/2026-12-24-ode/script.md", "../videos/2026-12-24-ode/script.md"] {
+            check("shell: named \(name.hasPrefix("/") ? "by its full path" : name)", record("echo x >> \(name)", [script]).map(\.path) == [written])
+        }
+        check("shell: named through a variable the command sets",
+              record("D=\"$HOME/projects/videos\"; O=$D/2026-12-24-ode\necho x >> \"$O\"/script.md", [script]).map(\.path) == [written])
+        check("shell: through one it sets again after",
+              record("D=\(folder); echo x > $D/script.md; D=/tmp; ls $D", [script]).map(\.path) == [written])
+        check("shell: through one of a script it holds",
+              record("cd \(folder) && python3 - <<'E'\np='script.md'\nopen(p,'w').write('It\\'s x')\nE", [script]).map(\.path) == [written])
+        check("shell: through a script it makes, then runs",
+              record("cd \(folder) && cat > /tmp/edit.py <<'E'\nopen('script.md','w').write('x')\nE\npython3 /tmp/edit.py", [script]).map(\.path) == [written])
+        check("shell: a script in quotes", record("cd \(folder); bash -c \"echo x >script.md\"", [script]).map(\.path) == [written]
+              && record("cd \(folder); python3 -c \"open('script.md','w').write('x')\"", [script]).map(\.path) == [written])
+        check("shell: after a message over several lines and a script, whose quotes do not pair on a line", record(#"""
+            git commit -q -m "It's one
+
+            A second line"; D=~/projects/videos/2026-12-24-ode; python3 - <<'E' # it isn't the last
+            x = """It's a "quote"""
+            E
+            cat > "$D/script.md" <<E
+            Don't
+            E
+            """#.replacingOccurrences(of: "\n            ", with: "\n"), [script]).map(\.path) == [written])
+        let spaced = write("home/my notes/the plan.yml", "k: 1\n")
+        check("shell: a name with spaces, in quotes or escaped",
+              record("printf 'k: 1' > \"$HOME/my notes/the plan.yml\"", [spaced]).map(\.path) == [SeenStore.path(of: spaced)]
+              && record("D=\"$HOME/my notes\"; echo 'k: 1' > \"$D\"/'the plan.yml'", [spaced]).map(\.path) == [SeenStore.path(of: spaced)]
+              && record("cd ~/my\\ notes && printf 'k: 1' > the\\ plan.yml", [spaced]).map(\.path) == [SeenStore.path(of: spaced)])
+
+        // Named is not written.
+        for command in ["cat \(script.path)", "cd \(folder) && grep -n note: script.md; Plain --changes script.md; rex open script.md"] {
+            check("shell: a file only read is not recorded: \(command.prefix(3))", record(command, [script], ago: 5).isEmpty)
+        }
+        check("shell: nor one that changed before a long command began", record("sleep 60; cat \(script.path)", [script], ago: 65, ran: 60_000).isEmpty)
+        check("shell: one that changed early in a long command is",
+              record("echo x > \(script.path); sleep 60", [script], ago: 59, ran: 60_000).map(\.path) == [written])
+        // Another session writes the file while a command here only reads it, and may well record it later.
+        for command in ["until [ -s script.md ]; do sleep 5; done; cat script.md", "F=script.md; while ! grep -q 'done\\|over' \"$F\"; do sleep 5; done",
+                        "codex exec -o /tmp/reply.txt - < script.md", "sed -n '1,80p' script.md | tail -5; git add script.md && git commit -m x",
+                        "cat script.md > /tmp/copy.txt 2>&1", "cat > /tmp/brief.txt <<'E'\nRead script.md\nE\nsleep 60",
+                        "git --no-pager diff -- script.md; git -C /tmp -c core.pager=cat log -- script.md"] {
+            check("shell: nor one written meanwhile, by a command that only reads it: \(command.prefix(24))",
+                  record("cd \(folder); \(command)", [script], ago: 30, ran: 60_000).isEmpty)
+        }
+        check("shell: one git puts back is written", record("git -C ~/projects/videos checkout -- \(script.path)", [script]).map(\.path) == [written])
+        check("shell: a command that names no Markdown or YAML file is nothing", record("ls ~/projects && swift build", [script]).isEmpty)
+        var other = WriterRecord(path: written, agent: "codex", session: "other", cwd: "/p", time: 1, fingerprint: Handoff.fingerprint("# The dot\n"))
+        Writers.append([other])
+        check("shell: a write another session recorded while the command ran stays that session's",
+              record("./report.sh \(script.path)", [script], ago: 30, ran: 60_000).isEmpty)
+        other.fingerprint = Handoff.fingerprint("# An older dot\n")
+        Writers.append([other])
+        check("shell: a new version after another session's is this one's",
+              record("echo x > \(script.path)", [script]).map(\.session) == ["84090089-ab74-4c08-b2ef-7b515509c331"])
+        try? FileManager.default.removeItem(at: Writers.file)
+    }
+
     /// The hook as an agent runs it: another process, the payload on stdin.
     private static func runHook(_ input: Data, agent: String, environment: [String: String] = [:],
                                 command: String = "--record-write") -> (status: Int32, out: String, seconds: Double) {
@@ -253,6 +353,11 @@ import PlainKit
               run.status == 0 && run.out.isEmpty && records.count == 1 && records.first?.rexBlock == "block:01a1f032",
               "exit \(run.status) out \(run.out.debugDescription) records \(records)")
         check("hook process: it is quick (under a second)", run.seconds < 1, String(format: "%.2f s", run.seconds))
+        try? FileManager.default.removeItem(at: Writers.file)
+        let shell = runHook(claudeBash("echo hello >> \(write("hook/a.md", "# a\n\nhello\n").path)", cwd: cwd), agent: "claude")
+        check("hook process: and a write through the shell", shell.status == 0 && shell.out.isEmpty
+              && Writers.records(of: SeenStore.path(of: a)).map(\.session) == ["84090089-ab74-4c08-b2ef-7b515509c331"],
+              "exit \(shell.status) out \(shell.out.debugDescription)")
         let bad = runHook(Data("{ broken".utf8), agent: "codex")
         check("hook process: input it cannot read still exits 0, silently", bad.status == 0 && bad.out.isEmpty, "exit \(bad.status) \(bad.out)")
         try? FileManager.default.removeItem(at: Writers.file)
@@ -973,7 +1078,7 @@ import PlainKit
                                    "AI_ROUTING_DONE": "1", "HOME": "/h", "REX_SERVER": "u"])
         check("sessions: what an agent's shell left in Plain's environment does not reach rex or an agent", clean == ["HOME": "/h", "REX_SERVER": "u"], "\(clean)")
         check("sessions: a process's environment is read from the kernel",
-              Sessions.processEnvironment(getpid())["HOME"] == ProcessInfo.processInfo.environment["HOME"])
+              Sessions.processWords(getpid()).environment["HOME"] == ProcessInfo.processInfo.environment["HOME"])
         let a = folder.appendingPathComponent("acc-a").path, b = folder.appendingPathComponent("acc-b").path
         Sessions.homes = { [a, b] }
         defer { Sessions.homes = { [] } }

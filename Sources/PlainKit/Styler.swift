@@ -67,6 +67,10 @@ package struct NoteShape: Equatable {
     package var onTable = false
     /// In a cell of a table.
     package var inCell = false
+    /// The words it is about, when its text names them, `"these words": …`, and they are there.
+    package var words: NSRange?
+    /// The start of its text that names lines or words, up to the colon.
+    fileprivate(set) var names: String?
 
     package init(range: NSRange, text: String) {
         self.range = range
@@ -76,8 +80,11 @@ package struct NoteShape: Equatable {
     /// On a whole block: its underline shows only while its mark is pointed at or its card is open.
     package var isOnWholeBlock: Bool { block != nil && marked == block }
 
-    /// What its card says: the text after `lines 2-3:` when it names lines.
-    package var said: String { lines == nil ? text : (Self.named(text)?.rest ?? text) }
+    /// What its card says: the text after `lines 2-3:` or `"these words":` when it names some.
+    package var said: String {
+        if let names { return text.dropFirst(names.count).trimmingCharacters(in: .whitespaces) }
+        return lines == nil ? text : (Self.named(text)?.rest ?? text)
+    }
 
     /// The lines a note's text starts with, `line 2:` or `lines 2-3:`, and the text after them.
     static func named(_ text: String) -> (lines: ClosedRange<Int>, rest: String)? {
@@ -173,6 +180,7 @@ package enum Styler {
         walker.bareURLs()
         walker.findCellNotes()
         walker.findBlockNotes()
+        walker.findNotedWords()
         walker.keepLoneMarkersVisible()
         let rawBit = Style.raw.rawValue
         for index in walker.styles.indices where walker.styles[index] & rawBit != 0 {
@@ -696,6 +704,9 @@ private struct Walker: MarkupVisitor {
                 continue
             }
             paint(.note, start..<index)
+#if os(macOS)
+            paint(.foldedNote, start..<index)
+#endif
             inline(start..<index, markers: [start..<index])
             styles[start] |= Style.noteStart.rawValue
             let said = String(decoding: units[(text + note.count)..<close], as: UTF16.self)
@@ -703,15 +714,12 @@ private struct Walker: MarkupVisitor {
         }
     }
 
-    /// A `|` in a table cell is written `\|`, in a note too. On the Mac the note stays its mark there.
+    /// A `|` in a table cell is written `\|`, in a note too.
     mutating func findCellNotes() {
         guard !notes.isEmpty, !tables.isEmpty else { return }
         for index in notes.indices where tables.contains(where: { NSLocationInRange(notes[index].range.location, $0.range) }) {
             notes[index].inCell = true
             notes[index].text = NoteEdit.unescapingPipes(notes[index].text)
-#if os(macOS)
-            paint(.cellNote, notes[index].range.location..<NSMaxRange(notes[index].range))
-#endif
         }
     }
 
@@ -750,8 +758,59 @@ private struct Walker: MarkupVisitor {
             notes[index].block = block
             notes[index].lines = lines
             notes[index].marked = marked ?? block
-            for character in start..<end { styles[character] |= Style.blockNote.rawValue }
+            for character in start..<end {
+                styles[character] = styles[character] & ~Style.foldedNote.rawValue | Style.blockNote.rawValue
+            }
         }
+    }
+
+    /// The words a note names, `"these words": …`, as `NoteEdit.words` writes them: just before it on
+    /// its line, or below it for one alone on its line. The name is part of what it says when they
+    /// are not there, or are not those any more.
+    mutating func findNotedWords() {
+        for index in notes.indices where notes[index].block == nil && notes[index].text.hasPrefix("\"") {
+            let text = notes[index].text
+            let first = text.index(after: text.startIndex)
+            // The words can hold `":` too: the longest that are there. A few tries: a file can hold thousands.
+            var from = first
+            for _ in 0..<8 {
+                guard let close = text.range(of: "\":", range: from..<text.endIndex) else { break }
+                if let words = words(String(text[first..<close.lowerBound]), of: notes[index].range) {
+                    notes[index].words = NSRange(words)
+                    notes[index].names = String(text[..<close.upperBound])
+                }
+                from = close.upperBound
+            }
+            if let words = notes[index].words { paint(.noted, words.location..<NSMaxRange(words)) }
+        }
+    }
+
+    private func words(_ named: String, of note: NSRange) -> Range<Int>? {
+        let units = source.units, far = 20_000
+        let line = source.line(of: note.location)
+        func isBare(_ range: Range<Int>) -> Bool { range.allSatisfy { [Unit.space, Unit.tab, Unit.greater].contains(units[$0]) } }
+        let below = isBare(source.lineStarts[line]..<note.location) && isBare(NSMaxRange(note)..<source.lineEnds[line])
+        /// The nearest place of a text to the note, but in a note.
+        func find(_ text: String, in range: Range<Int>) -> Range<Int>? {
+            let wanted = Array(text.utf16)
+            guard let start = wanted.first, range.count >= wanted.count else { return nil }
+            let places = range.lowerBound...(range.upperBound - wanted.count)
+            func isIt(_ at: Int) -> Bool {
+                units[at] == start && wanted.indices.allSatisfy { units[at + $0] == wanted[$0] }
+                    && !notes.contains { NSIntersectionRange($0.range, NSRange(location: at, length: wanted.count)).length > 0 }
+            }
+            return (below ? places.first(where: isIt) : places.last(where: isIt)).map { $0..<$0 + wanted.count }
+        }
+        let near = below ? NSMaxRange(note)..<min(units.count, NSMaxRange(note) + far) : source.lineStarts[line]..<note.location
+        if let whole = find(named, in: near) { return whole }
+        guard let gap = named.range(of: NoteEdit.gap) else { return nil }
+        let head = String(named[..<gap.lowerBound]), tail = String(named[gap.upperBound...])
+        if below {
+            guard let start = find(head, in: near), let end = find(tail, in: start.upperBound..<near.upperBound) else { return nil }
+            return start.lowerBound..<end.upperBound
+        }
+        guard let end = find(tail, in: near), let start = find(head, in: max(0, end.lowerBound - far)..<end.lowerBound) else { return nil }
+        return start.lowerBound..<end.upperBound
     }
 
     private mutating func style(heading: Heading) {

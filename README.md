@@ -40,10 +40,10 @@ For posts, scripts and emails. Your agent writes the first version. Rewrite one 
 - Links to another doc when you type `@`
 - Opens links like `plan.md:42` at that line
 - Opens YAML too
-- Saves only when you press <kbd>⌘S</kbd>
+- Saves when you leave the file, never while you type. <kbd>⌘S</kbd> saves at once
 - Makes no network requests of its own
 
-No settings, no themes, no autosave. On purpose.
+No settings, no themes. On purpose.
 
 ## Working with agents
 
@@ -73,7 +73,7 @@ Your unsaved edits are safe when an agent writes to the same file. If you change
 
 ### Leave notes
 
-Select some text, press <kbd>⌥⌘M</kbd> and type. The note is saved in the file as `<!-- note: … -->`. Click a note's mark to change it or delete it. Turn on View > Show Notes in Margin to read and edit notes beside the text in a wide window. Then tell your agent "apply my notes".
+Select some text, press <kbd>⌥⌘M</kbd> and type. The words get a soft highlight and a small mark, and the note is saved in the file as `<!-- note: … -->`. Click the mark to change it or delete it. Turn on View > Show Notes in Margin to read and edit notes beside the text in a wide window. Then tell your agent "apply my notes".
 
 Choose Edit > Copy Without Notes to copy the selection, or the whole file if nothing is selected. Your notes stay in the file.
 
@@ -133,6 +133,22 @@ The [manual](docs/manual.md) has the rest.
 1. In Finder, select a `.md` file
 2. Choose File > Get Info
 3. Pick Plain under "Open with", then click "Change All…"
+
+## In Rex
+
+Rex is a terminal app. With Plain added to it, you can open a Markdown file in a pane beside Claude or Codex, edit it, leave a note and send it back without leaving the terminal.
+
+To add it, choose Plain > Add Plain to Rex. Or in a terminal:
+
+```sh
+/Applications/Plain.app/Contents/MacOS/Plain --add-to-rex
+```
+
+Then, beside your agent, press <kbd>⇧⌘M</kbd>, or choose "Open in Plain…" in Rex's palette (<kbd>⇧⌘P</kbd>). You see the Markdown files of the folder your agent works in, newest first. Press <kbd>Return</kbd> to open the first one, or type to find another. In the pane, <kbd>⌃N</kbd> leaves a note, <kbd>⌃G</kbd> sends your edits to the agent and <kbd>⌃Q</kbd> closes it.
+
+For a tab on another Mac, Plain must be in Applications there too.
+
+To remove it, choose Plain > Remove Plain from Rex, or run the same line with `--remove-from-rex`. Your other Rex settings stay as they were.
 
 ## Rex and a second Mac
 

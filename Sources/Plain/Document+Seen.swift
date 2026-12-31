@@ -15,12 +15,10 @@ extension Document {
         guard SeenStore.fits(text) else { return }
         let path = SeenStore.path(of: url)
         seenPath = path
-        let stamp = FileStamp.of(url)
         SeenStore.queue.async { [weak self] in
             let seen = SeenStore.read(path)?.seen
             SeenStore.update(path, creating: text) { entry in
-                // Not as Plain last saved it: this version was written by someone else.
-                if !SeenStore.same(entry.saved, text) || stamp == nil || entry.savedStamp != stamp { entry.other = text }
+                entry.noteRead(text)
                 entry.unsaved = nil
             }
             self?.findWriter(path)
@@ -59,7 +57,7 @@ extension Document {
             return
         }
         SeenStore.queue.async { [weak self] in
-            SeenStore.update(path) { $0.other = text }
+            SeenStore.update(path) { $0.noteRead(text) }
             self?.findWriter(path)
         }
         if editor?.baseline == nil, !SeenStore.same(before, text), SeenStore.fits(before) { editor?.baseline = before }
@@ -81,7 +79,7 @@ extension Document {
         }
         guard let path = seenPath, SeenStore.fits(theirs) else { return }
         SeenStore.queue.async { [weak self] in
-            SeenStore.update(path) { $0.other = theirs }
+            SeenStore.update(path) { $0.noteRead(theirs) }
             self?.findWriter(path)
         }
     }
@@ -89,13 +87,10 @@ extension Document {
     /// The file was written again with the very bytes the tab holds, so it did not reload. If that
     /// was not Plain's own save, someone else wrote this version.
     func noteRewrittenSame(_ data: Data) {
-        guard let path = seenPath, let url = fileURL else { return }
-        let stamp = FileStamp.of(url)
+        guard let path = seenPath else { return }
         SeenStore.queue.async {
             guard let text = FileCodec.decode(data)?.text, SeenStore.fits(text) else { return }
-            SeenStore.update(path) { entry in
-                if stamp == nil || entry.savedStamp != stamp { entry.other = text }
-            }
+            SeenStore.update(path) { $0.noteRead(text) }
         }
     }
 
@@ -104,13 +99,14 @@ extension Document {
         guard let path = seenPath else { return }
         SeenStore.queue.async {
             guard let text = FileCodec.decode(data)?.text, SeenStore.fits(text) else { return }
-            SeenStore.update(path) { $0.other = text }
+            SeenStore.update(path) { $0.noteRead(text) }
         }
     }
 
     /// Saved by Plain, so by the user. Saved As to a new place: remembered from now on, as seen. The
     /// file a save replaced is the last version someone else wrote, unless it is Plain's last save,
     /// by text and by stamp: an agent may have written the same bytes again while the tab had edits.
+    /// Called inside `SeenStore.saving`.
     func noteSaved(_ bytes: Data, to url: URL, replacing replaced: (data: Data, stamp: FileStamp?)?) {
         let path = SeenStore.path(of: url)
         let moved = path != seenPath

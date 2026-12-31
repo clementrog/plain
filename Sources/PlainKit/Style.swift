@@ -57,9 +57,9 @@ package struct Style: OptionSet, Hashable {
     /// Every line of a level 1 or 2 heading but its underline row: drawn a step larger. The level
     /// field says which, 0 for level 1 and 1 for level 2.
     static let large = Style(rawValue: 1 << 31)
-    /// Every character of a note, `<!-- note: … -->`: with `marker`, hidden but on the revealed line.
+    /// Every character of a note, `<!-- note: … -->`: with `marker`, hidden (see `foldedNote`).
     package static let note = Style(rawValue: 1 << 28)
-    /// The first character of a note: off the revealed line, the note's mark is drawn in its place.
+    /// The first character of a note: the note's mark is drawn in its place.
     package static let noteStart = Style(rawValue: 1 << 29)
     /// With `marker`: a marker of an inline element (bold, italic, struck, code, a link, a note).
     /// On the revealed line it is drawn only when the caret is in or next to its element.
@@ -77,9 +77,11 @@ package struct Style: OptionSet, Hashable {
     /// Every character of the line of an image of an Excalidraw file: one line, as a fence's, so that
     /// showing its source never moves the drawing.
     static let diagram = Style(rawValue: 1 << 36)
-    /// Every character of a note in a table cell, with `note`: it stays its mark on the revealed line
-    /// too, so its comment never widens a column.
-    static let cellNote = Style(rawValue: 1 << 38)
+    /// Every character of a note, with `note`, but of one on a block: it stays its mark on the
+    /// revealed line too, on the Mac. Its comment is never shown.
+    static let foldedNote = Style(rawValue: 1 << 38)
+    /// The words a note names as those it is about: on a soft amber tint.
+    package static let noted = Style(rawValue: 1 << 39)
 
 #if canImport(UIKit)
     /// Phone tables use the compact reader font, including while measuring their columns.

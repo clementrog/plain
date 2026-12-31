@@ -22,7 +22,7 @@ package final class Mention {
     private var base: [MentionScan.File] = []
     /// What the list shows now, best first.
     package private(set) var rows: [MentionScan.File] = []
-    package let list = List()
+    package let list: List
     private var scanned = false
 
     /// The last scan of each folder, with when it was made. One scanned less than this long ago is
@@ -39,9 +39,12 @@ package final class Mention {
         self.view = view
         self.anchor = anchor
         self.end = end
+        list = List(inPage: view.inPage)
         length = view.textStorage?.length ?? 0
         document = (view.enclosingScrollView as? PlainEditorView)?.documentURL
-        root = document.map(MentionScan.root(for:))
+        // A URL made anew from its path: the one a document gives has `/..` above `/`, and looking for a
+        // repository from there never ended when the file is in none.
+        root = document.map { MentionScan.root(for: URL(fileURLWithPath: $0.path)) }
         list.pick = { [weak self] row in self?.pick(row) }
         guard let document, let root else {
             list.show([], note: "Nothing to mention yet: save this file first, links are made from its folder.")
@@ -180,6 +183,8 @@ package final class Mention {
 
         package let panel: NSPanel
         package let table = Table()
+        /// What the panel holds, or the page itself in a terminal pane.
+        private let back: NSView
         private let scroll = NSScrollView()
         private let note = NSTextField(labelWithString: "")
         private var rows: [Row] = []
@@ -189,9 +194,11 @@ package final class Mention {
         var pick: ((Int) -> Void)?
         private static let rowHeight: CGFloat = 24
 
-        init(width: CGFloat = 420, maxRows: Int = 10) {
+        init(width: CGFloat = 420, maxRows: Int = 10, inPage: Bool = false) {
             self.width = width
             self.maxRows = maxRows
+            // The page is a picture: nothing behind the list shows through it there.
+            back = inPage ? Commands.Box(radius: 10, fill: Commands.Paint.back, border: Commands.Paint.border) : NSVisualEffectView()
             panel = Panel(contentRect: NSRect(x: 0, y: 0, width: width, height: 40),
                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
             super.init()
@@ -200,13 +207,16 @@ package final class Mention {
             panel.hasShadow = true
             panel.isReleasedWhenClosed = false
             panel.hidesOnDeactivate = true
-            let back = NSVisualEffectView()
-            back.material = .popover
-            back.state = .active
-            back.wantsLayer = true
-            back.layer?.cornerRadius = 10
-            back.layer?.masksToBounds = true
-            panel.contentView = back
+            if let back = back as? NSVisualEffectView {
+                back.material = .popover
+                back.state = .active
+                back.wantsLayer = true
+                back.layer?.cornerRadius = 10
+                back.layer?.masksToBounds = true
+                panel.contentView = back
+            } else {
+                back.frame = NSRect(origin: .zero, size: panel.frame.size)
+            }
 
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("file"))
             table.addTableColumn(column)
@@ -261,6 +271,7 @@ package final class Mention {
         /// `closing` runs when the window stops being key.
         func place(at anchor: Int, in view: EditorTextView, closing: @escaping () -> Void) {
             guard let window = view.window, let layout = view.layoutManager else { return }
+            if view.inPage { return view.putInPage(back, size: panel.frame.size, under: view.lineRect(at: anchor)) }
             if panel.parent !== window {
                 window.addChildWindow(panel, ordered: .above)
                 resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window,
@@ -286,6 +297,7 @@ package final class Mention {
         func hide() {
             if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
             resignObserver = nil
+            if panel.contentView !== back { return back.removeFromSuperview() }
             panel.parent?.removeChildWindow(panel)
             panel.orderOut(nil)
         }
@@ -404,6 +416,39 @@ extension EditorTextView {
         let started = Mention(view: self, anchor: at, end: caret.location)
         mention = started
         started.refresh()
+    }
+}
+
+// MARK: In the page
+
+extension EditorTextView {
+    /// The character at `index` with the height of its line, in the view's coordinates.
+    func lineRect(at index: Int) -> NSRect {
+        guard let layoutManager else { return .zero }
+        let glyph = layoutManager.glyphIndexForCharacter(at: index)
+        let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        return NSRect(x: line.minX + layoutManager.location(forGlyphAt: glyph).x, y: line.minY, width: 1, height: line.height)
+            .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
+    /// In a terminal pane: a list or the field of a note, in the page itself. Under the line it is for, or
+    /// over it when only there it fits; a list that fits on neither side is as tall as the larger one.
+    func putInPage(_ box: NSView, size: NSSize, under line: NSRect, shrinks: Bool = true) {
+        let shown = visibleRect.insetBy(dx: 4, dy: 4)
+        let below = shown.maxY - line.maxY - 4, above = line.minY - 4 - shown.minY
+        let isUnder = size.height <= below || below >= above
+        let size = NSSize(width: min(size.width, shown.width), height: shrinks ? min(size.height, max(below, above)) : size.height)
+        let y = isUnder ? line.maxY + 4 : line.minY - 4 - size.height
+        box.frame = NSRect(x: max(shown.minX, min(line.minX - 16, shown.maxX - size.width)),
+                           y: max(shown.minY, min(y, shown.maxY - size.height)), width: size.width, height: size.height)
+        if box.superview !== self { addSubview(box) }
+    }
+
+    /// The pane has another size, or the page moved: what is in the page goes with its line.
+    package func placeInPage() {
+        slash?.refresh()
+        mention?.refresh()
+        pageField?.placeInPage()
     }
 }
 

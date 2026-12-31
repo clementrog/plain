@@ -209,7 +209,7 @@ package enum TableLayout {
                 defer { position = max(NSMaxRange(character), position + 1) }
                 let hidden: Bool
                 switch shown {
-                case .all: hidden = styles[position] & Style.cellNote.rawValue != 0
+                case .all: hidden = styles[position] & Style.foldedNote.rawValue != 0
                 case .none: hidden = styles[position] & marker != 0
                 case .drawn: hidden = styles[position] & marker != 0
                     && !Typesetting.shows(position, Style(rawValue: styles[position]), revealed, inlineMarkers)

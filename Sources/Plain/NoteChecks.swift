@@ -4,7 +4,7 @@ import PlainKit
 /// Notes the agent can read, `<!-- note: … -->`. No window.
 extension StyleChecks {
     static func notes() {
-        // Drawn: a mark in place of the comment, the comment dimmed on the caret's line.
+        // Drawn: a mark in place of the comment, wherever the caret is.
         func expectLine(_ name: String, _ text: String, caret: Int? = nil, line: Int = 1, yaml: Bool = false,
                         visible: String, runs expected: String) {
             let lines = drawn(text, caret: caret, yaml: yaml)
@@ -17,11 +17,13 @@ extension StyleChecks {
                    visible: "a b✎ c", runs: "plain:a b¦note:✎¦plain: c")
         expectLine("note: on the caret's line, away from it, the mark", "a b<!-- note: x y --> c\n", caret: 1,
                    visible: "a b✎ c", runs: "plain:a b¦note:✎¦plain: c")
-        expectLine("note: the caret next to it, the comment shown dimmed", "a b<!-- note: x y --> c\n", caret: 3,
-                   visible: "a b<!-- note: x y --> c", runs: "plain:a b¦dim:<!-- note: x y -->¦plain: c")
+        for caret in [3, 21] {
+            expectLine("note: the caret next to it, at \(caret), the mark still", "a b<!-- note: x y --> c\n", caret: caret,
+                       visible: "a b✎ c", runs: "plain:a b¦note:✎¦plain: c")
+        }
         expectLine("note: on its own line, the mark alone", "a\n\n<!-- note: x -->\n\nb\n", line: 3, visible: "✎", runs: "note:✎")
-        expectLine("note: on its own line, revealed", "a\n\n<!-- note: x -->\n\nb\n", caret: 4, line: 3,
-                   visible: "<!-- note: x -->", runs: "dim:<!-- note: x -->")
+        expectLine("note: on its own line, the caret there, the mark still", "a\n\n<!-- note: x -->\n\nb\n", caret: 3, line: 3,
+                   visible: "✎", runs: "note:✎")
         expectLine("note: in a heading", "# Title <!-- note: x -->\n", visible: "Title ✎", runs: "bold+21pt:Title ¦note:✎")
         expectLine("note: in a list item", "- item <!-- note: x -->\n", visible: "• item ✎", runs: "bullet:•¦plain: item ¦note:✎")
         expectLine("note: the tight form", "a <!--note:x--> b\n", visible: "a ✎ b", runs: "plain:a ¦note:✎¦plain: b")
@@ -89,14 +91,14 @@ extension StyleChecks {
             }
             view.textView.insertNote("hi", at: spot)
             let caret = view.textView.selectedRange()
-            let after = NSMaxRange((view.text as NSString).range(of: "<!-- note: hi -->"))
+            let after = NSMaxRange((view.text as NSString).range(of: "hi -->"))
             record("add note: " + name, view.text == expected && caret == NSRange(location: after, length: 0),
                    "\(view.text.debugDescription), caret \(caret.location)")
         }
         add("at the caret", "a b‸ c\n", "a b<!-- note: hi --> c\n")
-        add("after the selection", "«word» rest\n", "word<!-- note: hi --> rest\n")
-        add("a selection that ends with a line break: at the end of its line", "«line\n»next\n", "line<!-- note: hi -->\nnext\n")
-        add("a selection that ends with CRLF: before it", "«line\r\n»next\r\n", "line<!-- note: hi -->\r\nnext\r\n")
+        add("after the selection", "«word» rest\n", "word<!-- note: \"word\": hi --> rest\n")
+        add("a selection that ends with a line break: at the end of its line", "«line\n»next\n", "line<!-- note: \"line\": hi -->\nnext\n")
+        add("a selection that ends with CRLF: before it", "«line\r\n»next\r\n", "line<!-- note: \"line\": hi -->\r\nnext\r\n")
         add("at the start of a line: at its end", "‸Hello world\n", "Hello world<!-- note: hi -->\n")
         add("after a list marker: at the end of the line", "- ‸item\n", "- item<!-- note: hi -->\n")
         add("after a task box: at the end of the line", "- [ ] ‸task\n", "- [ ] task<!-- note: hi -->\n")
@@ -104,8 +106,15 @@ extension StyleChecks {
         add("at the end of the text", "a‸", "a<!-- note: hi -->")
         add("inside a note: after it", "a<!-- no‸te: x -->b\n", "a<!-- note: x --><!-- note: hi -->b\n")
         add("in inline code: refused", "a `co‸de` b\n", nil)
+        add("words in inline code selected: after it", "a `«co»de` b\n", "a `code`<!-- note: \"co\": hi --> b\n")
+        add("all the words of inline code: after it", "a ``«code»`` b\n", "a ``code``<!-- note: \"code\": hi --> b\n")
+        add("after inline code: there", "a «`code`» b\n", "a `code`<!-- note: \"`code`\": hi --> b\n")
+        add("up to inline code, not in it", "a« »`code` b\n", "a <!-- note: hi -->`code` b\n")
+        add("a selection that ends with an empty line: at the end of its text", "a «line\n\n»next\n", "a line<!-- note: \"line\": hi -->\n\nnext\n")
+        add("across another note: named by the words around it", "«We ship<!-- note: \"ship\": deploy --> on Friday» now\n",
+            "We ship<!-- note: \"ship\": deploy --> on Friday<!-- note: \"We ship … on Friday\": hi --> now\n")
         add("in indented code: refused", "a\n\n    co‸de\n", nil)
-        add("three lines of a paragraph, not whole: after the selection", "a\n«b\nc»\nd\n", "a\nb\nc<!-- note: hi -->\nd\n")
+        add("three lines of a paragraph, not whole: after the selection", "a\n«b\nc»\nd\n", "a\nb\nc<!-- note: \"b … c\": hi -->\nd\n")
         add("in front matter: refused", "---\nt: ‸x\n---\nbody\n", nil)
         add("in YAML: refused", "k: ‸v\n", nil, yaml: true)
 
@@ -119,11 +128,11 @@ extension StyleChecks {
             let notes = view.content.styledNotes()
             let caret = view.textView.selectedRange().location
             record("cell note: " + name, view.text == expected && view.content.tables.first?.rows.map(\.pipes.count) == rows
-                       && notes.contains { $0.text == typed && NSMaxRange($0.range) == caret && $0.block == nil },
+                       && notes.contains { $0.said == typed && NSMaxRange($0.range) == caret && $0.block == nil },
                    "\(view.text.debugDescription), caret \(caret), notes \(notes)")
         }
         addInCell("at the caret", "| a | b |\n\(rule)| one t‸wo | d |\n", "| a | b |\n\(rule)| one t<!-- note: hi -->wo | d |\n")
-        addInCell("after the selection", "| a | b |\n\(rule)| «one» two | d |\n", "| a | b |\n\(rule)| one<!-- note: hi --> two | d |\n")
+        addInCell("after the selection", "| a | b |\n\(rule)| «one» two | d |\n", "| a | b |\n\(rule)| one<!-- note: \"one\": hi --> two | d |\n")
         addInCell("at the start of a cell: at the end of its text", "| a | b |\n\(rule)| ‸one two | d |\n",
                   "| a | b |\n\(rule)| one two<!-- note: hi --> | d |\n")
         addInCell("before the row's first pipe: in the first cell", "| a | b |\n\(rule)‸| one | d |\n",
@@ -133,14 +142,15 @@ extension StyleChecks {
         addInCell("in an empty cell", "| a | b |\n\(rule)| one | ‸ |\n", "| a | b |\n\(rule)| one | <!-- note: hi --> |\n")
         addInCell("in the header row", "| a | b‸ |\n\(rule)| c | d |\n", "| a | b<!-- note: hi --> |\n\(rule)| c | d |\n")
         addInCell("a row selected with its line break: in its last cell", "| a | b |\n\(rule)«| c | d |\n»| e | f |\n",
-                  "| a | b |\n\(rule)| c | d<!-- note: hi --> |\n| e | f |\n")
-        addInCell("two cells selected: in the second", "| a | b |\n\(rule)| «c | d» |\n", "| a | b |\n\(rule)| c | d<!-- note: hi --> |\n")
+                  "| a | b |\n\(rule)| c | d<!-- note: \"c \\| d\": hi --> |\n| e | f |\n")
+        addInCell("two cells selected: in the second", "| a | b |\n\(rule)| «c | d» |\n",
+                  "| a | b |\n\(rule)| c | d<!-- note: \"c \\| d\": hi --> |\n")
         addInCell("from the text above to a cell: in that cell", "«x\n\n| a | b |\n\(rule)| c» | d |\n",
-                  "x\n\n| a | b |\n\(rule)| c<!-- note: hi --> | d |\n")
+                  "x\n\n| a | b |\n\(rule)| c<!-- note: \"x … \\| c\": hi --> | d |\n")
         addInCell("in inline code: after it", "| a | b |\n\(rule)| do `co‸de` now | d |\n",
                   "| a | b |\n\(rule)| do `code`<!-- note: hi --> now | d |\n")
         addInCell("inline code selected without its last backtick: after it", "| a | b |\n\(rule)| `«code»` | d |\n",
-                  "| a | b |\n\(rule)| `code`<!-- note: hi --> | d |\n")
+                  "| a | b |\n\(rule)| `code`<!-- note: \"code\": hi --> | d |\n")
         addInCell("after an escaped pipe", "| a | b |\n\(rule)| x \\‸| y | d |\n", "| a | b |\n\(rule)| x \\|<!-- note: hi --> y | d |\n")
         addInCell("after a path that ends with a backslash", "| a | b |\n\(rule)| C:\\x\\‸ | d |\n",
                   "| a | b |\n\(rule)| C:\\x\\ <!-- note: hi -->| d |\n")
@@ -158,6 +168,61 @@ extension StyleChecks {
         record("cell note: edited, its | still written \\|, and nothing typed changes nothing",
                piped?.said == "x | y" && piped.map { NoteEdit.replacement($0, typed: "x | y", selection: NSRange()) == nil
                    && NoteEdit.replacement($0, typed: "x | z", selection: NSRange())?.text == "<!-- note: x \\| z -->" } == true, "\(String(describing: piped))")
+
+        // The words a note names are the ones on its tint, and no part of what it says.
+        func noted(_ name: String, _ text: String, _ words: String?, said: String, note: Int = 0) {
+            let map = Styler.style(text), notes = map.notes
+            guard notes.indices.contains(note) else { return record("noted words: " + name, false, "no note") }
+            let got = notes[note].words.map { (text as NSString).substring(with: $0) }
+            let tinted = map.styles.indices.filter { map.styles[$0] & Style.noted.rawValue != 0 }
+            let all = notes.compactMap(\.words).flatMap { Array($0.location..<NSMaxRange($0)) }
+            record("noted words: " + name, got == words && notes[note].said == said && Set(tinted) == Set(all), "\(String(describing: got)), says \(notes[note].said)")
+        }
+        noted("before it", "We ship on Friday<!-- note: \"Friday\": Monday -->.\n", "Friday", said: "Monday")
+        noted("the last of two", "Friday, or Friday<!-- note: \"Friday\": x -->\n", "Friday", said: "x")
+        noted("around another note", "We ship<!-- note: x --> on Friday<!-- note: \"We ship … on Friday\": y -->\n", "We ship<!-- note: x --> on Friday", said: "y", note: 1)
+        noted("not in another note", "a<!-- note: \"a\": a --><!-- note: \"a\": b -->\n", "a", said: "b", note: 1)
+        noted("across bold and code", "a **b `c` d**<!-- note: \"b `c` d\": x --> e\n", "b `c` d", said: "x")
+        noted("holding a quote and a colon", "\"a\": b<!-- note: \"\"a\": b\": x -->\n", "\"a\": b", said: "x")
+        noted("a long passage, by its ends", "In one two three four five six<!-- note: \"one two … five six\": x -->\n", "one two three four five six", said: "x")
+        noted("lines below it", "<!-- note: \"one … two\": x -->\none\n\nand two\n", "one\n\nand two", said: "x")
+        noted("in a cell", "| a |\n|---|\n| c \\| d<!-- note: \"c \\\\\\| d\": x --> |\n", "c \\| d", said: "x")
+        noted("words that are not there any more", "We ship<!-- note: \"Friday\": Monday -->.\n", nil, said: "\"Friday\": Monday")
+        noted("not on another line", "Friday\nWe ship<!-- note: \"Friday\": Monday -->.\n", nil, said: "\"Friday\": Monday")
+        noted("a note without any", "We ship on Friday<!-- note: Monday -->.\n", nil, said: "Monday")
+        let onWords = Styler.style("c | d<!-- note: \"d\": x -->\n").notes.first
+        record("noted words: an edit keeps them", onWords.flatMap { NoteEdit.replacement($0, typed: "y", selection: NSRange())?.text } == "<!-- note: \"d\": y -->"
+                   && onWords.map { NoteEdit.replacement($0, typed: "x", selection: NSRange()) == nil } == true, "\(String(describing: onWords))")
+
+        // Whatever is selected, the words named are those, and the text around is as it was.
+        let page = "One **two** three.\nFour -- five.\n\n- six\n- seven `eight`\n\n| a | b |\n\(rule)| c \\| d | e |\n\nA last \"line\": it is.\n"
+        let pageMap = Styler.style(page), units = page as NSString
+        var wrong: [String] = [], made = 0
+        for from in 0..<units.length {
+            for to in (from + 1)...units.length {
+                let selection = NSRange(from..<to)
+                // Not up to the half of a list's `- `: a note there is not read as one.
+                if units.character(at: to - 1) == 45, to > 1, units.character(at: to - 2) == 10 { continue }
+                guard let place = NoteEdit.place(selection: selection, text: units, notes: [], codeBlocks: [], tables: pageMap.tables, styles: pageMap.styles, body: 0),
+                      let words = place.words else { continue }
+                let change = NoteEdit.insertion("hi", at: place, source: units, selection: selection)
+                let text = units.replacingCharacters(in: change.range, with: change.text)
+                made += 1
+                let note = Styler.style(text).notes.first, cut = CharacterSet(charactersIn: " \n|")
+                let marked = note?.words.map { (text as NSString).substring(with: $0).trimmingCharacters(in: cut) } ?? ""
+                let selected = units.substring(with: selection).trimmingCharacters(in: cut)
+                // In a table, the note is in the cell where the selection ends, before the end of what is selected.
+                // Over several lines, first words of a letter or two that come again are the nearer ones.
+                let again = words.contains(NoteEdit.gap) && selected.hasSuffix(marked)
+                if note?.said != "hi" || marked.isEmpty || !(marked == selected || again || place.inCell && selected.hasPrefix(marked)) {
+                    wrong.append("\(selected.debugDescription) as \(words.debugDescription): \(marked.debugDescription)")
+                }
+            }
+        }
+        record("noted words: every selection of a page is named, and found again", wrong.isEmpty && made > 3000,
+               "\(wrong.count) of \(made): " + wrong.prefix(4).joined(separator: " / "))
+        let many = Styler.style(String(repeating: "\":", count: 5000) + "<!-- note: " + String(repeating: "\":", count: 5000) + " -->\n")
+        record("noted words: thousands of quotes are read at once", many.notes.count == 1, "")
 
         // A file can hold thousands of backslashes in a row: read at once, not for seconds.
         let run = String(repeating: "\\", count: 3000)
@@ -282,8 +347,8 @@ extension StyleChecks {
         addAbove("a cell the header has no column for: above the header row", "| a | b |\n|---|---|\n| c | d | e‸ |\n",
                  "<!-- note: hi -->\n| a | b |\n|---|---|\n| c | d | e |\n")
         addAbove("whole paragraphs over several lines: above the first", "a\n\n«one\ntwo\n\nthree»\n\nb\n",
-                 "a\n\n<!-- note: hi -->\none\ntwo\n\nthree\n\nb\n")
-        addAbove("a whole list: above it", "«- one\n- two»\n", "<!-- note: hi -->\n- one\n- two\n")
+                 "a\n\n<!-- note: \"one … three\": hi -->\none\ntwo\n\nthree\n\nb\n")
+        addAbove("a whole list: above it", "«- one\n- two»\n", "<!-- note: \"- one … - two\": hi -->\n- one\n- two\n")
         let undoBlock = editor("```\nco‸de\n```\n")
         if let place = undoBlock.textView.noteSpot() { undoBlock.textView.insertNote("hi", at: place) }
         let blockManager = undoBlock.textView.undoManager

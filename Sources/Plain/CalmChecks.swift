@@ -191,6 +191,22 @@ extension StyleChecks {
                    String(format: "x %.1f → %.1f → %.1f, frame %.2f ms, reduce motion %@", closed, middle, open, frame, reduce ? "on" : "off"))
             record("\(face)calm: the slide changed no byte", view.content.snapshot() == line, "")
 
+            // Next to a note nothing opens: it stays its mark, and the text after it where it is.
+            if let (_, noted) = editor("We ship on Friday<!-- note: \"Friday\": Monday --> at last\n") {
+                let text = noted.textView, end = (noted.text as NSString).range(of: " at last").location
+                text.arm(caret: 2)
+                let at = places(noted)[end + 2]?.x ?? 0
+                text.setSelectedRange(NSRange(location: end, length: 0))
+                var moves: Set<CGFloat> = [], opened = false
+                for _ in 0..<12 {
+                    spin(EditorTextView.calmDelay / 6)
+                    opened = opened || !text.typesetting.opening.isEmpty
+                    moves.insert(places(noted)[end + 2]?.x ?? 0)
+                }
+                record("\(face)calm: the caret resting next to a note opens nothing", !opened && moves == [at] && at > 0
+                           && Dump.lines(of: noted)[0].visible == "We ship on Friday✎ at last", "opened \(opened), x \(at) → \(moves)")
+            }
+
             // A selection inside one line waits too.
             text.setSelectedRange(NSRange(location: 0, length: 0))
             text.setSelectedRange(NSRange(location: bold, length: 2))

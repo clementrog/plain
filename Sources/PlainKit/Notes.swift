@@ -4,13 +4,13 @@ import QuartzCore
 
 /// Notes for an agent: `<!-- note: … -->` in the text, where the parser reads HTML. The styler
 /// finds them (`Walker.findNotes`), hides them like markers, and the layout manager draws a small
-/// mark in place of each one's first character. The pointer over a mark shows the note's text on a
-/// card; a click on it, or on its comment shown beside the caret, opens it to edit or delete
-/// (`editNote`). Add Note puts one after the selection, in a table cell too, or on a line of its
+/// mark in place of each one's first character. The words a note names, `"these words": …`, are on a
+/// soft tint. The pointer over a mark shows the note's text on a card; a click on it opens it to edit
+/// or delete (`editNote`). Add Note puts one after the selection, in a table cell too, or on a line of its
 /// own above a code block, whose mark is then in the right margin. Next and Previous Note go
 /// from one to the next, Delete Note takes the one at the caret out. Each is an ordinary edit.
 package enum Notes {
-    /// The room a note's mark takes in its line, off the revealed line.
+    /// The room a note's mark takes in its line.
     package static let markRoom: CGFloat = 18
 
     /// A small speech bubble, soft amber, in the middle of its room at the height of a capital.
@@ -99,6 +99,8 @@ package enum Notes {
         var editedRange: NSRange?
         var onClose: (() -> Void)?
         var onResize: (() -> Void)?
+        /// In a page: the line the field is for.
+        private var line: (() -> NSRect)?
         /// The original note after a rewrite, or nil when it can no longer be identified safely.
         var currentNote: (() -> NoteShape?)?
 
@@ -275,6 +277,21 @@ package enum Notes {
             }
         }
 
+        /// In a terminal pane, which has no popover: in the page itself, as in the margin.
+        func showInPage(of editor: EditorTextView, for line: @escaping () -> NSRect) {
+            editor.pageField = self
+            self.line = line
+            onClose = { [weak editor] in editor?.closePageField() }
+            onResize = { [weak self] in self?.placeInPage() }
+            placeInPage()
+            focus()
+        }
+
+        package func placeInPage() {
+            guard let line else { return }
+            editor?.putInPage(view, size: editorSize, under: line(), shrinks: false)
+        }
+
         package func popoverDidShow(_ notification: Notification) {
             // AppKit may finish installing the safe area during the opening animation.
             resizePopover(animated: false)
@@ -317,7 +334,7 @@ package enum Notes {
         @objc private func windowWillClose(_ notification: Notification) { finished = true }
 
         @discardableResult
-        func finish(keepOpenOnFailure: Bool = false) -> Bool {
+        package func finish(keepOpenOnFailure: Bool = false) -> Bool {
             guard !finished, input.window != nil, let editor, editor.window != nil, editor.isEditable else { return true }
             finished = true
             if !done(self, input.string), keepOpenOnFailure {
@@ -764,6 +781,12 @@ extension Theme {
             ? NSColor(srgbRed: 1.00, green: 0.78, blue: 0.30, alpha: 0.95)
             : NSColor(srgbRed: 0.96, green: 0.64, blue: 0.05, alpha: 0.90)
     }
+    /// Behind the words a note is about.
+    static let noteTint = NSColor(name: "plainNoteTint") { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.98, green: 0.76, blue: 0.28, alpha: 0.17)
+            : NSColor(srgbRed: 0.98, green: 0.74, blue: 0.16, alpha: 0.20)
+    }
     /// The thin line under the text a note on a block marks.
     static let noteLine = NSColor(name: "plainNoteLine") { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -780,11 +803,24 @@ extension Theme {
 // MARK: The commands
 
 extension EditorTextView {
-    package func closeNoteEditor() {
+    /// `keepingRefused`: a draft that cannot go in the text (it holds `--`) stays open, to be put right.
+    package func closeNoteEditor(keepingRefused: Bool = false) {
+        let box = (Notes.field?.contentViewController as? Notes.Field).flatMap { $0.editor === self ? $0 : nil }
+        if keepingRefused, let open = noteMarks.margin.field ?? box, !open.finish(keepOpenOnFailure: true) { return }
+        closePageField()
         noteMarks.margin.closeEditor()
-        if let field = Notes.field?.contentViewController as? Notes.Field, field.editor === self {
-            Notes.closeField()
-        }
+        if box != nil { Notes.closeField() }
+    }
+
+    /// The field of a page goes, its note in the text unless Escape was pressed. The keys go back to the text.
+    @discardableResult
+    func closePageField() -> Notes.Field? {
+        guard let field = pageField else { return nil }
+        pageField = nil
+        field.finish()
+        if window?.firstResponder === field.input { window?.makeFirstResponder(self) }
+        field.view.removeFromSuperview()
+        return field
     }
 
     /// Notes > Add Note…: a field at the end of the selection, or at the caret. Closing puts
@@ -793,12 +829,13 @@ extension EditorTextView {
     /// opens at the selection, and the window stays where it is.
     /// Beeps where a note would only be text: in YAML, indented code, front matter.
     @objc package func addNote(_ sender: Any?) {
+        closePageField()
         noteMarks.margin.closeEditor()
         Notes.closeField()
         guard let place = noteSpot(), window != nil else { return NSSound.beep() }
         show(NoteEdit.end(of: selectedRange(), in: string as NSString))
         let generation = content?.generation
-        let field = Notes.Field(editor: self) { [weak self] field, typed in
+        let field = Notes.Field(editor: self, inMargin: inPage) { [weak self] field, typed in
             guard let self, let text = Notes.cleaned(typed) else { return typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             // The text changed while the field was open (a reload): the spot is found again.
             guard let place = self.content?.generation == generation ? place : self.noteSpot() else { return false }
@@ -806,6 +843,7 @@ extension EditorTextView {
             self.insertNote(text, at: place, focusEditor: field.returningToEditor)
             return true
         }
+        if inPage { return field.showInPage(of: self) { [weak self] in self?.noteAnchor() ?? .zero } }
         field.show(relativeTo: noteAnchor(), of: self)
     }
 
@@ -918,7 +956,7 @@ extension EditorTextView {
         let length = content.storage.length
         let marginField = noteMarks.margin.field
         noteMarks.margin.closeEditor()
-        let box = Notes.closeField()
+        let box = Notes.closeField() ?? closePageField()
         let inMargin = noteMarks.hasMargin
         let note: NoteShape
         var anchor = anchor
@@ -956,7 +994,7 @@ extension EditorTextView {
         }
         // The lines it names stay; the field holds only its words.
         let lines = note.lines.map { $0.count == 1 ? "Line \($0.lowerBound)" : "Lines \($0.lowerBound)–\($0.upperBound)" }
-        let field = Notes.Field(editor: self, text: note.said, lines: lines, inMargin: inMargin, delete: { [weak self] in
+        let field = Notes.Field(editor: self, text: note.said, lines: lines, inMargin: inMargin || inPage, delete: { [weak self] in
             guard let self, self.window != nil, let target = current() else { return NSSound.beep() }
             self.window?.makeFirstResponder(self)
             let selection = self.selectedRange()
@@ -981,7 +1019,9 @@ extension EditorTextView {
             return true
         }
         field.currentNote = current
-        if inMargin {
+        if inPage {
+            field.showInPage(of: self) { [weak self] in self?.rect(at: (current() ?? note).range.location) ?? .zero }
+        } else if inMargin {
             guard content.styledGeneration == generation else { return }
             noteMarks.margin.edit(note, with: field)
         } else {

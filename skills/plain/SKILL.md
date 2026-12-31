@@ -35,15 +35,17 @@ It prints what the user saved in Plain since someone else last wrote the file, a
 - "No record" means Plain has not shown this file. Carry on
 - If it says a tab holds edits that are not saved, tell the user. Those edits are not on disk and you can't see them
 
-Then read the file again and change only what the task needs. Every line you reflow or reformat shows up as a change to review. Use your file editing tool, not the shell, so Plain can tell which session wrote the file.
+Then read the file again and change only what the task needs. Every line you reflow or reformat shows up as a change to review. Use your file editing tool, not the shell: Plain misses some shell writes, and then cannot tell which session wrote the file.
 
 ## Apply notes
 
 A note is a comment in the text, right after the words it is about:
 
 ```markdown
-We ship on Friday.<!-- note: Monday, Ana is away -->
+We ship on Friday<!-- note: "Friday": Monday, Ana is away -->.
 ```
+
+When the user selected words, the note starts with them in quotes, `"Friday":`, or with the first and the last of them, `"We ship … Friday":`. The rest is what they ask. A note without quoted words is about the text just before it.
 
 A note on a code block or on whole paragraphs sits alone on the line above them. It can name lines of the code, counted from 1 after the opening fence: `<!-- note: lines 2-3: use a loop -->`.
 
@@ -98,7 +100,7 @@ Claude Code, in `~/.claude/settings.json`:
 {
   "hooks": {
     "PostToolUse": [
-      { "matcher": "Edit|Write|MultiEdit",
+      { "matcher": "Edit|Write|MultiEdit|Bash",
         "hooks": [{ "type": "command", "command": "/Applications/Plain.app/Contents/MacOS/Plain --record-write claude", "timeout": 5 }] }
     ],
     "Stop": [

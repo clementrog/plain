@@ -28,7 +28,7 @@ extension SelfTest {
         await type("tighten this")
         await press(.returnKey)
         await until(2) { field == nil }
-        let added = text.replacingOccurrences(of: "word", with: "word<!-- note: tighten this -->")
+        let added = text.replacingOccurrences(of: "word", with: "word<!-- note: \"word\": tighten this -->")
         check("notes: Return puts the note after the selection", now() == added && field == nil, now().debugDescription)
         check("notes: the file changes only on save", bytes(url) == Array(text.utf8) && document.isDocumentEdited)
 
@@ -105,8 +105,8 @@ extension SelfTest {
 
     /// One click on a note opens it with the caret in the field. Return or a click away writes
     /// the edit (one ⌘Z), Escape changes nothing, the trash icon deletes it (one ⌘Z).
-    /// With the caret anywhere, on the note's line and right after the note too, where its source
-    /// shows; and on the margin mark of a note on a code block.
+    /// With the caret anywhere, on the note's line and right after the note too; and on the margin
+    /// mark of a note on a code block.
     func testNoteEdit() async {
         let words = "Please check whether the next train stops at the smaller station. If it does, leave enough time to pick up coffee and find the right platform before we board."
         let text = "Intro word here.\n\nSecond <!-- note: \(words) --> line.\n\nlast\n"
@@ -275,15 +275,14 @@ extension SelfTest {
         await press(.escape)
         await until(2) { field == nil }
 
-        // Caret right after the note, as Add Note leaves it: its source shows; one click on it opens the field.
+        // Caret right after the note, as Add Note leaves it: its mark is there still, one click opens it.
         view.arm(caret: NSMaxRange(note))
         await drain()
-        let shown = view.noteMarks.visibleMarks().isEmpty
-        await click(on: note.location + 12, in: document)
-        await until(2) { field != nil }
-        check("note edit: with the caret next to it, one click on its source opens the field, not the Markdown",
-              shown && editing()?.text == words && caret(document) == NSMaxRange(note),
-              "source shown \(shown) field \(String(describing: editing())) caret \(caret(document))")
+        let marks = view.noteMarks.visibleMarks().count
+        await clickMark()
+        check("note edit: with the caret next to it, its mark is still there, and one click opens the field",
+              marks == 1 && editing()?.text == words && caret(document) == NSMaxRange(note),
+              "\(marks) marks, field \(String(describing: editing())) caret \(caret(document))")
         await press(.escape)
         await until(2) { field == nil }
         check("note edit: and Escape leaves the text as it was", now() == text, now().debugDescription)
@@ -486,6 +485,8 @@ extension SelfTest {
             otherWindow.makeKeyAndOrderFront(nil)
             otherWindow.makeFirstResponder(textView(other))
             view.insertText("My unsaved line\n", replacementRange: NSRange(location: (view.string as NSString).length, length: 0))
+            // Not a key press: the tab only counts as edited once the next event has gone through.
+            await drain()
             let merged = "Agent changed the start\n" + next
             try? Data(merged.utf8).write(to: url, options: .atomic)
             await until(3) { document.content.string.contains("Agent changed the start") && !document.isReloadPending }
@@ -677,7 +678,7 @@ extension SelfTest {
         // Use a fresh file so Close starts clean even when the Save check fails.
         let closeSource = "# Trip plan\n\nSecond stop. <!-- note: \(second) -->\n\nLast stop.\n"
         let closeURL = write("notes/margin-close.md", closeSource)
-        let closeCheck = "note margin: ⌘W on an unedited tab with a draft asks, and Cancel keeps the edit"
+        let closeCheck = "note margin: ⌘W on an unedited tab with a draft saves the note and closes"
         guard let closingDocument = await open(closeURL), let closingWindow = self.window(closingDocument) else {
             check(closeCheck, false, "could not open the saved fixture")
             return
@@ -713,25 +714,14 @@ extension SelfTest {
             && beforeClose == closeSource && fieldBeforeClose == closingDraft
         let closeTarget = NSApp.target(forAction: #selector(NSWindow.performClose(_:))) as? NSWindow
         if cleanWithDraft { await press("w", [.command]) }
-        let question = cleanWithDraft ? await sheet(on: closingDocument) : nil
-        let modalSeen = NSApp.modalWindow != nil
-        if question != nil || modalSeen { await press(.escape) }
-        let dismissed = await sheetGone(on: closingDocument)
+        let tabClosed = await until(3) { !self.documents.contains { $0 === closingDocument } }
         let keptNote = closeSource.replacingOccurrences(of: second, with: closingDraft)
-        let diskMatches = self.bytes(closeURL) == Array(closeSource.utf8)
-        let keptText = closingDocument.content.snapshot()
-        let stayedOpen = documents.contains { $0 === closingDocument } && closingWindow.isVisible
-        check(closeCheck, cleanWithDraft && question != nil && dismissed && stayedOpen && closingDocument.isDocumentEdited
-              && keptText == keptNote && diskMatches,
+        check(closeCheck, cleanWithDraft && tabClosed && text(closeURL) == keptNote,
               marginSetup + ", row ready \(rowReady), opened \(openedForClose), focused \(focusedBeforeClose), "
-              + "draft ready \(cleanWithDraft), field matches \(fieldBeforeClose == closingDraft), "
-              + "field \(fieldBeforeClose?.debugDescription ?? "nil"), expected field \(closingDraft.debugDescription), "
-              + "source matches \(beforeClose == closeSource), source \(beforeClose.debugDescription), edited before \(editedBeforeClose), "
-              + "Close targets window \(closeTarget === closingWindow), sheet seen \(question != nil), modal seen \(modalSeen), "
-              + "dismissed \(dismissed), window stayed open \(stayedOpen), edited after \(closingDocument.isDocumentEdited), "
-              + "kept text matches \(keptText == keptNote), text \(keptText.debugDescription), expected text \(keptNote.debugDescription), "
-              + "disk matches \(diskMatches), disk \(self.text(closeURL)?.debugDescription ?? "nil"), expected disk \(closeSource.debugDescription), "
-              + "field after \(closingMargin.field?.input.string.debugDescription ?? "nil")")
+              + "draft ready \(cleanWithDraft), field \(fieldBeforeClose?.debugDescription ?? "nil"), expected field \(closingDraft.debugDescription), "
+              + "source matches \(beforeClose == closeSource), edited before \(editedBeforeClose), "
+              + "Close targets window \(closeTarget === closingWindow), closed \(tabClosed), "
+              + "disk \(text(closeURL)?.debugDescription ?? "nil"), expected disk \(keptNote.debugDescription)")
     }
 
     /// A note on lines of a code block. ⌥⌘M on two selected lines of code puts

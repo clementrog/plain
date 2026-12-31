@@ -136,8 +136,9 @@ extension Document {
     /// write the file meanwhile.
     /// `opened`: the text is not in a tab (a send from the phone, `Plain --send`): the baseline is the one
     /// opening that text in a tab would give (`rememberOnOpen`), without writing the store.
+    /// `to`: the agent beside a terminal pane, in place of the session that wrote the file.
     static func prepare(path: String, text: String, yaml: Bool, date: Date, anyWriter: Bool = true,
-                        remote: RemoteOrigin? = nil, opened: Bool = false) -> Prepared {
+                        remote: RemoteOrigin? = nil, opened: Bool = false, to beside: WriterRecord? = nil) -> Prepared {
         let entry = opened ? PhoneSend.asOpened(SeenStore.read(path), path: path, text: text) : SeenStore.read(path)
         var changes = entry.map { Changes.diff(path, other: $0.other, saved: text) ?? Changes.same }
             ?? Changes.report(path, unsavedTabs: false).text
@@ -155,7 +156,7 @@ extension Document {
             return .remote(handoff: Handoff.compose(path: remote.path, changes: changes, notes: notes, writer: nil, date: date),
                            base: entry?.other.map(Handoff.fingerprint), sent: sent)
         }
-        let writer = anyWriter ? Writers.choose(Writers.candidates(of: path), other: entry?.other) : nil
+        let writer = beside ?? (anyWriter ? Writers.choose(Writers.candidates(of: path), other: entry?.other) : nil)
         let handoffText = Handoff.compose(path: path, changes: changes, notes: notes, writer: writer, date: date)
         guard let handoff = try? Handoff.save(handoffText, for: path, date: date), Handoff.fitsInLine(handoff) else {
             return .stop("Plain could not write the handoff file.")

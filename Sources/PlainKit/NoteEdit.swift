@@ -9,6 +9,8 @@ package struct NotePlace: Equatable {
     package var lines: ClosedRange<Int>?
     /// In a cell of a table, where a `|` in the note is written `\|`.
     package var inCell = false
+    /// The words it is about, as it names them. Nil without a selection, or on a block of code or a table.
+    package var words: String?
 
     package init(spot: Int, lead: String? = nil, lines: ClosedRange<Int>? = nil, inCell: Bool = false) {
         self.spot = spot
@@ -64,6 +66,32 @@ package enum NoteEdit {
     /// The comment a note is written as.
     package static func comment(_ text: String) -> String { "<!-- note: \(text) -->" }
 
+    /// Between the first and the last of the words a note names.
+    package static let gap = " … "
+
+    /// How a note names the words it is about: as selected, or by the first and the last of them when
+    /// they are long, or hold what a comment cannot (a line break, `--`).
+    static func words(_ selected: String) -> String? {
+        let text = selected.trimmingCharacters(in: .whitespacesAndNewlines)
+        func pieces(_ text: String) -> [String] {
+            text.components(separatedBy: .newlines).flatMap { $0.components(separatedBy: "<!--") }
+                .flatMap { $0.components(separatedBy: "-->") }.flatMap { $0.components(separatedBy: "--") }
+        }
+        let parts = pieces(text)
+        if parts.count == 1, text.count <= 60 { return text.isEmpty ? nil : text }
+        /// Up to 24 characters, to the end of a word.
+        func cut(_ text: String, fromEnd: Bool) -> String {
+            let text = text.trimmingCharacters(in: .whitespaces)
+            guard text.count > 24 else { return text }
+            let part = fromEnd ? String(text.suffix(24)) : String(text.prefix(24))
+            let space = fromEnd ? part.firstIndex(of: " ") : part.lastIndex(of: " ")
+            guard let space else { return part }
+            return (fromEnd ? String(part[space...]) : String(part[..<space])).trimmingCharacters(in: .whitespaces)
+        }
+        let first = cut(parts[0], fromEnd: false), last = cut(parts[parts.count - 1], fromEnd: true)
+        return first.isEmpty || last.isEmpty ? nil : first + gap + last
+    }
+
     /// A `|` would end the cell the note is in: `\|`, and the backslashes before it twice, so
     /// what is read back is what was typed.
     static func escapingPipes(_ text: String) -> String { pipes(text) { $0 * 2 + 1 } }
@@ -85,16 +113,42 @@ package enum NoteEdit {
         return String(result)
     }
 
-    /// Where a selection's text ends, before a last line break: where the note's field opens.
+    /// Where a selection's text ends, before its last line breaks: where the note's field opens.
     static func end(of selection: NSRange, in text: NSString) -> Int {
         let end = min(NSMaxRange(selection), text.length)
-        guard selection.length > 0, end > selection.location else { return end }
-        if text.character(at: end - 1) == 13 { return end - 1 }
-        guard text.character(at: end - 1) == 10 else { return end }
-        return end - 2 >= selection.location && text.character(at: end - 2) == 13 ? end - 2 : end - 1
+        var at = end, last = end
+        while at > selection.location, [32, 9, 10, 13].contains(text.character(at: at - 1)) {
+            at -= 1
+            if text.character(at: at) == 10 || text.character(at: at) == 13 { last = at }
+        }
+        return last
     }
 
-    static func place(selection: NSRange, text: NSString, notes: [NoteShape], codeBlocks: [CodeShape], tables: [TableShape], styles: [UInt64], body: Int) -> NotePlace? {
+    /// Where a note goes for this selection, or this caret, and the words it is about.
+    package static func place(selection: NSRange, text: NSString, notes: [NoteShape], codeBlocks: [CodeShape], tables: [TableShape], styles: [UInt64], body: Int) -> NotePlace? {
+        guard var place = spot(selection: selection, text: text, notes: notes, codeBlocks: codeBlocks, tables: tables, styles: styles, body: body) else { return nil }
+        let block = place.lead != nil && (codeBlocks.contains { $0.range.location == place.spot }
+            || tables.contains { text.lineRange(for: NSRange(location: $0.range.location, length: 0)).location == place.spot })
+        if !block {
+            // Not the notes at its ends: another one on the same words.
+            var start = selection.location, end = min(NSMaxRange(selection), text.length)
+            while let note = notes.first(where: { NSMaxRange($0.range) == end && $0.range.location >= start }) { end = note.range.location }
+            while let note = notes.first(where: { $0.range.location == start && NSMaxRange($0.range) <= end }) { start = NSMaxRange(note.range) }
+            // In a cell the note goes before the pipes and the blanks at the end of what is selected.
+            if place.lead == nil, place.spot > start { end = min(end, place.spot) }
+            let selected = text.substring(with: NSRange(start..<end))
+            place.words = words(place.inCell ? selected.trimmingCharacters(in: CharacterSet(charactersIn: " \t|")) : selected)
+            // None when they end on another line than the note's: it is not found by them there.
+            if place.lead == nil, let named = place.words, !named.isEmpty {
+                let last = named.range(of: gap, options: .backwards).map { String(named[$0.upperBound...]) } ?? named
+                let line = text.lineRange(for: NSRange(location: place.spot, length: 0)).location
+                if text.range(of: last, options: .literal, range: NSRange(line..<place.spot)).location == NSNotFound { place.words = nil }
+            }
+        }
+        return place
+    }
+
+    private static func spot(selection: NSRange, text: NSString, notes: [NoteShape], codeBlocks: [CodeShape], tables: [TableShape], styles: [UInt64], body: Int) -> NotePlace? {
         var spot = end(of: selection, in: text)
         let first = min(selection.location, text.length)
         if let place = blockNotePlace(first: first, end: spot, selected: selection.length > 0, styles: styles, text: text,
@@ -111,7 +165,13 @@ package enum NoteEdit {
         let block = Style([.codeBlock]).rawValue | Style.fence.rawValue
         if (line.location..<NSMaxRange(line)).contains(where: { $0 < styles.count && styles[$0] & block != 0 }) { return nil }
         let code = Style.code.rawValue
-        if spot > 0, spot < styles.count, styles[spot - 1] & code != 0, styles[spot] & code != 0 { return nil }
+        func isCode(_ index: Int) -> Bool { index >= 0 && index < styles.count && styles[index] & code != 0 }
+        if isCode(spot - 1), isCode(spot), selection.length == 0 { return nil }
+        // Words selected in inline code: after it.
+        if isCode(spot - 1) || isCode(spot), selection.length > 0 {
+            while spot < text.length, isCode(spot) { spot += 1 }
+            while spot < text.length, text.character(at: spot) == 96 { spot += 1 }
+        }
         // At the start of a line's text: the end of that line instead.
         var start = 0, end = 0, contentsEnd = 0
         text.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: spot, length: 0))
@@ -244,9 +304,10 @@ package enum NoteEdit {
         return spot
     }
 
-    static func insertion(_ text: String, at place: NotePlace, source: NSString, selection: NSRange) -> FormatEdit.Change {
-        let named = place.lines.map { $0.count == 1 ? "line \($0.lowerBound): " : "lines \($0.lowerBound)-\($0.upperBound): " } ?? ""
-        let comment = comment(named + (place.inCell ? escapingPipes(text) : text))
+    package static func insertion(_ text: String, at place: NotePlace, source: NSString, selection: NSRange) -> FormatEdit.Change {
+        let named = place.lines.map { $0.count == 1 ? "line \($0.lowerBound): " : "lines \($0.lowerBound)-\($0.upperBound): " }
+            ?? place.words.map { "\"\($0)\": " } ?? ""
+        let comment = comment(place.inCell ? escapingPipes(named + text) : named + text)
         guard let lead = place.lead else {
             return FormatEdit.Change(range: NSRange(location: place.spot, length: 0), text: comment,
                 selection: NSRange(location: place.spot + (comment as NSString).length, length: 0))
@@ -278,8 +339,8 @@ package enum NoteEdit {
 
     package static func replacement(_ note: NoteShape, typed: String, selection: NSRange) -> FormatEdit.Change? {
         guard let text = cleaned(typed), text != note.said else { return nil }
-        let named = note.lines == nil ? "" : String(note.text.dropLast(note.said.count)).trimmingCharacters(in: .whitespaces) + " "
-        let value = comment(named + (note.inCell ? escapingPipes(text) : text))
+        let named = note.lines == nil && note.names == nil ? "" : String(note.text.dropLast(note.said.count)).trimmingCharacters(in: .whitespaces) + " "
+        let value = comment(note.inCell ? escapingPipes(named + text) : named + text)
         return FormatEdit.Change(range: note.range, text: value,
             selection: keeping(selection, around: note.range, becoming: (value as NSString).length))
     }

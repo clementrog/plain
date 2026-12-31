@@ -147,11 +147,12 @@ enum Checks {
     ///     [--baseline old.md [--hover N]] [--note N] [--embed N]
     static func render(_ arguments: [String]) -> Int32 {
         guard arguments.count >= 2 else {
-            print("usage: Plain --render in.md out.png [--caret N] [--dark] [--sans] [--width W] [--max-height H] [--top-line N] "
+            print("usage: Plain --render in.md out.png [--caret N] [--dark] [--sans] [--in-pane] [--width W] [--max-height H] [--top-line N] "
                   + "[--baseline old.md [--hover N]] [--note N] [--embed N]")
             return 2
         }
         if arguments.contains("--sans") { Theme.use(.sans) }
+        Theme.inPane = arguments.contains("--in-pane")
         let dark = arguments.contains("--dark")
         let width = CGFloat(Double(option("--width", in: arguments) ?? "") ?? 760)
         let maxHeight = CGFloat(Double(option("--max-height", in: arguments) ?? "") ?? 2400)
@@ -251,8 +252,9 @@ enum Checks {
         guard setBaseline(arguments, on: editor) else { return 1 }
         for line in Dump.lines(of: editor) { print(line.description) }
         for (index, note) in editor.textView.content?.notes.enumerated() ?? [].enumerated() {
-            // A note on a block: the characters it marks, which are underlined.
-            let marked = note.marked.map { " marks \($0.location)/\($0.length)" + (note.isOnWholeBlock ? " (the whole block)" : "") } ?? ""
+            // A note on a block: the characters it marks, which are underlined. On words: the ones on a tint.
+            let marked = note.marked.map { " marks \($0.location)/\($0.length)" + (note.isOnWholeBlock ? " (the whole block)" : "") }
+                ?? note.words.map { " on \($0.location)/\($0.length)" } ?? ""
             print("NOTE \(index + 1): at \(note.range.location)/\(note.range.length) \(note.text.debugDescription)\(marked)")
         }
         if editor.baseline != nil {

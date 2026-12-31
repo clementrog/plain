@@ -8,9 +8,12 @@ import Foundation
 ///   that links to another client's file must not get it.
 /// Kept apart from `writers.jsonl`, whose every line is a write: a write ends a send's "at work" sign.
 enum Links {
-    static var file: URL { Handoff.folder.appendingPathComponent("links.jsonl") }
+    static var file: URL { (Handoff.paneRecords ?? Handoff.folder).appendingPathComponent("links.jsonl") }
+    /// What a terminal pane notes, for as long as it is open: it only reads the file.
+    nonisolated(unsafe) private static var ofPane: [WriterRecord] = []
 
     static func append(_ records: [WriterRecord]) {
+        guard Handoff.paneRecords == nil else { return ofPane += records }
         Writers.append(lines: records.compactMap { try? JSONEncoder.sorted.encode($0) }.map { $0 + Data("\n".utf8) },
                        to: file, lock: "links.lock")
     }
@@ -30,8 +33,8 @@ enum Links {
     }
 
     static func all() -> [WriterRecord] {
-        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
-        return text.split(separator: "\n").compactMap { try? JSONDecoder().decode(WriterRecord.self, from: Data($0.utf8)) }
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return ofPane }
+        return text.split(separator: "\n").compactMap { try? JSONDecoder().decode(WriterRecord.self, from: Data($0.utf8)) } + ofPane
     }
 
     /// The Markdown and YAML files of this Mac a message links to, each once, at most 20: `file://` links,
@@ -110,7 +113,7 @@ enum Sessions {
         guard let start = startTime(of: pid) else { return false }
         return startedAt.map { abs($0 - start) < 120 } ?? true
     }
-    nonisolated(unsafe) static var environment: (Int32) -> [String: String] = { processEnvironment($0) }
+    nonisolated(unsafe) static var environment: (Int32) -> [String: String] = { processWords($0).environment }
 
     private static func candidates(_ writer: WriterRecord) -> [String] {
         let known = writer.home.map { [$0] } ?? []
@@ -179,13 +182,13 @@ enum Sessions {
         return Double(start.tv_sec) + Double(start.tv_usec) / 1_000_000
     }
 
-    /// A process's environment, as it was started with: the kernel gives it for the user's own ones.
-    static func processEnvironment(_ pid: Int32) -> [String: String] {
+    /// A process's arguments and environment, as it was started with: the kernel gives them for the user's own ones.
+    static func processWords(_ pid: Int32) -> (arguments: [String], environment: [String: String]) {
         var name: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
-        guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > 4 else { return [:] }
+        guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > 4 else { return ([], [:]) }
         var bytes = [UInt8](repeating: 0, count: size)
-        guard sysctl(&name, 3, &bytes, &size, nil, 0) == 0, size > 4 else { return [:] }
+        guard sysctl(&name, 3, &bytes, &size, nil, 0) == 0, size > 4 else { return ([], [:]) }
         // The number of arguments, the program's path, zeros, the arguments, then the environment.
         let count = bytes.withUnsafeBytes { $0.load(as: Int32.self) }
         var at = 4
@@ -198,12 +201,16 @@ enum Sessions {
             defer { at += 1 }
             return String(decoding: bytes[start..<at], as: UTF8.self)
         }
-        for _ in 0..<max(0, count) where next() == nil { return [:] }
+        var arguments: [String] = []
+        for _ in 0..<max(0, count) {
+            guard let word = next() else { return ([], [:]) }
+            arguments.append(word)
+        }
         var environment: [String: String] = [:]
         while let entry = next(), !entry.isEmpty {
             guard let equals = entry.firstIndex(of: "=") else { continue }
             environment[String(entry[..<equals])] = String(entry[entry.index(after: equals)...])
         }
-        return environment
+        return (arguments, environment)
     }
 }

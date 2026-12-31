@@ -226,8 +226,10 @@ extension SelfTest {
                 && out.frame == windows[1].frame,
               tabs(windows[1]).map(\.title).joined(separator: ", "))
 
-        // Quitting with unsaved edits in a tab behind: it comes to the front, where the question is.
-        guard let behind = documents.first(where: { $0 === docs[1] }) else { return }
+        // Quitting with edits Plain cannot save by itself in a tab behind, its file gone: it comes to the
+        // front, where the question is.
+        guard let behind = documents.first(where: { $0 === docs[1] }), let url = behind.fileURL else { return }
+        unlink(url.path)
         behind.updateChangeCount(.changeDone)
         NSDocumentController.shared.reviewUnsavedDocuments(withAlertTitle: nil, cancellable: true, delegate: nil,
                                                            didReviewAllSelector: nil, contextInfo: nil)

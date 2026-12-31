@@ -52,7 +52,7 @@ final class NoteTests:XCTestCase {
     func testWordNoteUsesMacBytesAndOneUndo() async throws {
         editor.source="A quiet first build.\n";editor.selectedRange=NSRange(location:2,length:5)
         try await submit("  shorter\nplease  ")
-        XCTAssertEqual(editor.source,"A quiet<!-- note: shorter please --> first build.\n")
+        XCTAssertEqual(editor.source,"A quiet<!-- note: \"quiet\": shorter please --> first build.\n")
         editor.undoManager?.undo();XCTAssertEqual(editor.source,"A quiet first build.\n")
     }
     func testCodeLineNoteUsesMacPrefixAndPreservesCode() async throws {
@@ -65,7 +65,7 @@ final class NoteTests:XCTestCase {
         let source="| A | B |\n| --- | --- |\n| one | two |\n"
         editor.source=source;editor.selectedRange=(source as NSString).range(of:"two")
         try await submit("a | b")
-        XCTAssertEqual(editor.source,"| A | B |\n| --- | --- |\n| one | two<!-- note: a \\| b --> |\n")
+        XCTAssertEqual(editor.source,"| A | B |\n| --- | --- |\n| one | two<!-- note: \"two\": a \\| b --> |\n")
         editor.undoManager?.undo();XCTAssertEqual(editor.source,source)
     }
     func testFormatCommandsUseMarkdownAndOneUndo() {
@@ -104,7 +104,7 @@ final class NoteTests:XCTestCase {
         let before=try await client.read(mac,path:path);XCTAssertEqual(before.bytes,Data(original.utf8))
         let saved=await d.save();XCTAssertTrue(saved)
         let written=try await client.read(mac,path:path)
-        XCTAssertEqual(written.bytes,Data("A café<!-- note: existing --> first<!-- note: new note --> build.\r\n".utf8))
+        XCTAssertEqual(written.bytes,Data("A café<!-- note: existing --> first<!-- note: \"first\": new note --> build.\r\n".utf8))
         _=try await client.write(mac,path:path,bytes:initial.bytes,hash:written.hash)
         XCTAssertNotEqual(prepared.hash,written.hash)
     }
@@ -127,7 +127,7 @@ final class NoteTests:XCTestCase {
         XCTAssertTrue(document.dirty)
         XCTAssertEqual(try Data(contentsOf:url),Data(original.utf8),"Wait for explicit Save")
         let saved=await document.save();XCTAssertTrue(saved)
-        XCTAssertEqual(try Data(contentsOf:url),Data("A first build<!-- note: check this -->.\r\n".utf8))
+        XCTAssertEqual(try Data(contentsOf:url),Data("A first build<!-- note: \"first build\": check this -->.\r\n".utf8))
         XCTAssertFalse(document.dirty)
     }
     func testYAMLAndInlineCodeDoNotAcceptNotes() {

@@ -201,7 +201,7 @@ import PlainKit
             await driver.pause(0.65)
             await driver.press(.returnKey)
             let comment = NSRange(location: NSMaxRange(selection), length: 0)
-            annotated = (annotated as NSString).replacingCharacters(in: comment, with: Notes.comment(note))
+            annotated = (annotated as NSString).replacingCharacters(in: comment, with: Notes.comment("\"\(phrase)\": " + note))
             guard await driver.until(2, { Notes.field?.isShown != true && document.content.string == annotated }) else {
                 throw FilmFailure("add the note on \(phrase)")
             }
@@ -322,7 +322,7 @@ import PlainKit
         await driver.pause(0.6)
         await driver.press(.returnKey)
         let annotated = (Self.typed as NSString).replacingCharacters(in: NSRange(location: NSMaxRange(phrase), length: 0),
-                                                                     with: Notes.comment(Self.note))
+                                                                     with: Notes.comment("\"Send the invites\": " + Self.note))
         guard await driver.until(2, { Notes.field?.isShown != true && document.content.string == annotated }) else {
             throw FilmFailure("add the note")
         }

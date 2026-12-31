@@ -418,28 +418,44 @@ extension SelfTest {
                 && listing(url.deletingLastPathComponent()) == ["quiet.md"],
               "\(listing(url.deletingLastPathComponent()))")
 
+        // ⌘W saves and closes, with no question.
         await press("w", [.command])
-        var dialog = await sheet(on: document)
-        check("no write: ⌘W on an edited tab asks first", dialog != nil)
+        let closed = await until(3) { !self.documents.contains { $0 === document } }
+        check("close: ⌘W on an edited tab saves it and closes it, with no question", closed && text(url) == "Zuntouched\n",
+              "closed \(closed) disk \(text(url)?.debugDescription ?? "nil")")
+        if !closed { await closeAll() }
+
+        // A deleted file: the close asks. Cancel, then Don't Save.
+        let goneURL = write("quiet/gone.md", "gone\n")
+        guard let gone = await open(goneURL) else { return check("no write: a second file opens", false) }
+        textView(gone).setSelectedRange(NSRange(location: 0, length: 0))
+        await type("Z")
+        unlink(goneURL.path)
+        await press("w", [.command])
+        var dialog = await sheet(on: gone)
+        check("no write: ⌘W on an edited tab whose file is gone asks first", dialog != nil)
         if dialog != nil { await press(.escape) }
-        _ = await sheetGone(on: document)
-        check("no write: Cancel keeps the tab, the text and the file",
-              documents.contains { $0 === document } && document.content.string == "Zuntouched\n" && stamp(url) == before)
+        _ = await sheetGone(on: gone)
+        check("no write: Cancel keeps the tab and the text, and makes no file",
+              documents.contains { $0 === gone } && gone.content.string == "Zgone\n" && listing(url.deletingLastPathComponent()) == ["quiet.md"])
 
         await press("w", [.command])
-        dialog = await sheet(on: document)
-        if let dialog {
-            let dontSave = buttons(in: dialog).first { $0.keyEquivalent != "\r" && $0.keyEquivalent != "\u{1B}" && $0.title != "Cancel" }
-            print("NOTE  close dialog buttons: \(buttons(in: dialog).map { $0.title })")
-            if let dontSave {
-                DispatchQueue.main.async { dontSave.performClick(nil) }
-            }
-        }
-        await until(3) { !self.documents.contains { $0 === document } }
+        dialog = await sheet(on: gone)
+        // Put back meanwhile: Don't Save still leaves it alone.
+        try? Data("gone\n".utf8).write(to: goneURL)
+        if let dialog { await dontSave(dialog) }
+        await until(3) { !self.documents.contains { $0 === gone } }
         await drain()
-        check("no write: closing without saving closes the tab and leaves the file as it was",
-              !documents.contains { $0 === document } && stamp(url) == before && text(url) == "untouched\n"
-                && listing(url.deletingLastPathComponent()) == ["quiet.md"])
+        check("no write: Don't Save closes the tab and writes nothing",
+              !documents.contains { $0 === gone } && text(goneURL) == "gone\n" && listing(url.deletingLastPathComponent()) == ["gone.md", "quiet.md"])
+    }
+
+    /// The button of the close dialog that is neither Save nor Cancel.
+    func dontSave(_ dialog: NSWindow) async {
+        let button = buttons(in: dialog).first { $0.keyEquivalent != "\r" && $0.keyEquivalent != "\u{1B}" && $0.title != "Cancel" }
+        print("NOTE  close dialog buttons: \(buttons(in: dialog).map { $0.title })")
+        if let button { DispatchQueue.main.async { button.performClick(nil) } }
+        await drain()
     }
 
     // MARK: refusal
@@ -474,10 +490,13 @@ extension SelfTest {
 
     // MARK: quit
 
-    /// ⌘Q with unsaved edits asks first. Cancel keeps the app, the tab, the text and the file.
+    /// ⌘Q saves and quits, with no question. With edits Plain cannot save by itself it asks, and Cancel
+    /// keeps the app, the tab and the text. The quit itself is held back, or this run would end.
     func testQuit() async {
+        var quits = 0
+        appDelegate.onQuit = { quits += 1 }
+        defer { appDelegate.onQuit = nil }
         let url = write("quit/unsaved.md", "keep\n")
-        let before = stamp(url)
         guard let document = await open(url) else {
             check("quit: opens", false)
             return
@@ -485,19 +504,35 @@ extension SelfTest {
         textView(document).setSelectedRange(NSRange(location: 0, length: 0))
         await type("Z")
         post(characters: "q", code: 12, [.command])
-        let asked = await until(3) { self.window(document)?.attachedSheet != nil || NSApp.modalWindow != nil }
-        await pause(0.4)
-        check("quit: ⌘Q with unsaved edits asks first", asked)
-        post(characters: "\u{1B}", code: 53, [])
-        let dismissed = await until(3) { self.window(document)?.attachedSheet == nil && NSApp.modalWindow == nil }
-        await pause(0.3)
-        await drain()
-        check("quit: Cancel keeps Plain running with the tab, the text and the file as they were",
-              asked && dismissed && documents.contains { $0 === document } && document.isDocumentEdited
-                && document.content.string == "Zkeep\n" && stamp(url) == before)
+        let quit = await until(3) { quits == 1 }
+        check("quit: ⌘Q with unsaved edits saves them and quits, with no question", quit && text(url) == "Zkeep\n"
+              && NSApp.modalWindow == nil && window(document)?.attachedSheet == nil, "quits \(quits) disk \(text(url)?.debugDescription ?? "nil")")
         await closeAll()
 
-        let noteCheck = "quit: ⌘Q on an unedited tab with a note draft asks, and Cancel keeps the edit"
+        // Two: the file of one is gone.
+        let goneURL = write("quit/gone.md", "gone\n"), otherURL = write("quit/other.md", "other\n")
+        guard let gone = await open(goneURL) else { return check("quit: opens again", false) }
+        textView(gone).setSelectedRange(NSRange(location: 0, length: 0))
+        await type("Z")
+        unlink(goneURL.path)
+        guard let other = await open(otherURL) else { return check("quit: a second file opens", false) }
+        textView(other).setSelectedRange(NSRange(location: 0, length: 0))
+        await type("Z")
+        post(characters: "q", code: 12, [.command])
+        let asked = await until(3) { self.window(gone)?.attachedSheet != nil || NSApp.modalWindow != nil }
+        await pause(0.4)
+        check("quit: with a file gone, ⌘Q saves the other tab and asks about that one", asked && text(otherURL) == "Zother\n" && quits == 1,
+              "asked \(asked) disk \(text(otherURL)?.debugDescription ?? "nil") quits \(quits)")
+        post(characters: "\u{1B}", code: 53, [])
+        let dismissed = await until(3) { self.window(gone)?.attachedSheet == nil && NSApp.modalWindow == nil }
+        await pause(0.3)
+        await drain()
+        check("quit: Cancel keeps Plain running with that tab and its text, and makes no file",
+              asked && dismissed && quits == 1 && documents.contains { $0 === gone } && gone.isDocumentEdited
+                && gone.content.string == "Zgone\n" && !FileManager.default.fileExists(atPath: goneURL.path))
+        await closeAll()
+
+        let noteCheck = "quit: ⌘Q on an unedited tab with a note draft saves the note and quits"
         let source = "Keep this line.\n"
         let noteURL = write("quit/note-draft.md", source)
         guard let noteDocument = await open(noteURL), let noteWindow = window(noteDocument) else {
@@ -535,24 +570,10 @@ extension SelfTest {
             return
         }
         post(characters: "q", code: 12, [.command])
-        let noteAsked = await until(3) { noteWindow.attachedSheet != nil || NSApp.modalWindow != nil }
-        if noteAsked {
-            await pause(0.4)
-            post(characters: "\u{1B}", code: 53, [])
-        }
-        let noteDismissed = await until(3) { noteWindow.attachedSheet == nil && NSApp.modalWindow == nil }
-        await pause(0.3)
-        await drain()
-        let keptNote = "Keep this line.<!-- note: Draft for quit. -->\n"
-        let noteText = noteDocument.content.snapshot()
-        let noteKept = documents.contains { $0 === noteDocument } && noteWindow.isVisible
-        let diskMatches = bytes(noteURL) == Array(source.utf8)
-        check(noteCheck, noteAsked && noteDismissed && noteKept && noteDocument.isDocumentEdited && noteText == keptNote && diskMatches,
-              beforeQuitDetail + ", question seen \(noteAsked), dismissed \(noteDismissed), window stayed open \(noteKept), "
-              + "edited after \(noteDocument.isDocumentEdited), kept text matches \(noteText == keptNote), "
-              + "text \(noteText.debugDescription), expected text \(keptNote.debugDescription), disk matches \(diskMatches), "
-              + "disk \(text(noteURL)?.debugDescription ?? "nil"), expected disk \(source.debugDescription), "
-              + "field after \(field?.input.string.debugDescription ?? "nil")")
+        let noteQuit = await until(3) { quits == 2 }
+        let keptNote = "Keep this line.<!-- note: \"line.\": Draft for quit. -->\n"
+        check(noteCheck, noteQuit && text(noteURL) == keptNote && noteWindow.attachedSheet == nil && NSApp.modalWindow == nil,
+              beforeQuitDetail + ", quits \(quits), disk \(text(noteURL)?.debugDescription ?? "nil"), expected \(keptNote.debugDescription)")
         await closeAll()
     }
 

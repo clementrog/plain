@@ -1356,15 +1356,15 @@ extension StyleChecks {
             record("caret reveal: ← and → step one source character by the hidden markers of an italic",
                    steps == [3, 4, 5, 6, 7, 6, 5], "\(steps)")
         }
-        // → over an emoji in a note the caret is in: one character, both its UTF-16 units.
-        if let (_, view) = editor("a <!-- note: 👍x --> b\n") {
+        // → over an emoji in a comment as typed: one character, both its UTF-16 units.
+        if let (_, view) = editor("a <!-- node: 👍x --> b\n") {
             view.textView.arm(caret: 13)
             var steps: [Int] = []
             for _ in 0..<3 {
                 view.textView.moveRight(nil)
                 steps.append(view.textView.selectedRange().location)
             }
-            record("caret reveal: → in a shown note steps over an emoji, then on", steps == [15, 16, 17], "\(steps)")
+            record("caret reveal: → in a comment steps over an emoji, then on", steps == [15, 16, 17], "\(steps)")
         }
         // A table in a quote: its first row starts after the `> `, and shows its pipes and the bold's markers.
         let quoted = "> | **a** | [l](https://e.com) |\n> |---|---|\n> | c | d |\n"

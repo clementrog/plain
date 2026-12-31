@@ -41,8 +41,8 @@ final class PhoneJourneys:XCTestCase {
         app.buttons["Add"].tap()
         XCTAssertTrue(field.waitForNonExistence(timeout:3))
         let changed=try XCTUnwrap(editor.value as? String)
-        XCTAssertTrue(changed.contains("few<!-- note: check this -->"),"The menu notes the selected word")
-        XCTAssertEqual(changed.replacingOccurrences(of:"<!-- note: check this -->",with:""),original)
+        XCTAssertTrue(changed.contains("few<!-- note: \"few\": check this -->"),"The menu notes the selected word")
+        XCTAssertEqual(changed.replacingOccurrences(of:"<!-- note: \"few\": check this -->",with:""),original)
         XCTAssertTrue(app.buttons["Save"].exists)
         XCTAssertTrue(app.buttons["Save"].isEnabled)
         if saveInPlace {

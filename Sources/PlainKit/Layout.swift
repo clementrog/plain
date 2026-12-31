@@ -76,8 +76,8 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
 
     static func shows(_ character: Int, _ style: Style, _ revealed: NSRange?, _ inlineMarkers: [NSRange]?) -> Bool {
         // What a task's box hides stays hidden on the revealed line too: the box keeps its room. So
-        // does the mark of a note in a table cell.
-        guard let revealed, NSLocationInRange(character, revealed), style.intersection([.box, .cellNote]).isEmpty else { return false }
+        // does the mark of a note.
+        guard let revealed, NSLocationInRange(character, revealed), style.intersection([.box, .foldedNote]).isEmpty else { return false }
         guard style.contains(.inline), let inlineMarkers else { return true }
         return inlineMarkers.contains { NSLocationInRange(character, $0) }
     }
@@ -339,6 +339,9 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
 package final class ColumnContainer: NSTextContainer {
     weak var content: TextContent?
     var showsNotesMargin = false
+    /// Room always kept left of the column, for the `#`s of the caret's heading. None in a window, where
+    /// a narrow one shows them in the line.
+    var hangRoom: CGFloat = 0
 
     /// Center the text alone, or split the spare space around the text and notes together.
     package var columnLeft: CGFloat {
@@ -346,7 +349,7 @@ package final class ColumnContainer: NSTextContainer {
 #if os(macOS)
         if let marginSpace { return min(marginSpace * 0.77, spare / 2 - NoteMargin.gap).rounded(.down) }
 #endif
-        return max(0, (spare / 2).rounded(.down))
+        return max(hangRoom, (spare / 2).rounded(.down))
     }
 
 #if os(macOS)
@@ -798,7 +801,7 @@ package final class EditorLayoutManager: NSLayoutManager {
                 // Its language, once for the line.
                 guard let label = fenceLabel(at: character) else { break }
                 (label.text as NSString).draw(at: NSPoint(x: label.rect.minX + origin.x, y: label.rect.minY + origin.y),
-                                              withAttributes: [.font: label.font, .foregroundColor: NSColor.tertiaryLabelColor])
+                                              withAttributes: [.font: label.font, .foregroundColor: Theme.fenceLabel])
 #endif
             case .gridPipe, .gridRule: break // drawn with the background
             }
@@ -830,31 +833,64 @@ package final class EditorLayoutManager: NSLayoutManager {
     /// Behind inline code, a faint band the height of the line, from its first character to its
     /// last on each drawn line it covers. Its markers, shown or not, have none.
     private func drawCodeBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
-        guard let storage = textStorage, let container = textContainers.first else { return }
+        guard let storage = textStorage else { return }
         let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
         Theme.codeBackground.setFill()
         storage.enumerateAttribute(.plainStyle, in: characters, options: []) { value, range, _ in
             let style = Style.of(value)
             guard style.contains(.code), !style.contains(.marker) else { return }
-            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            // The height of the text: a drawn line with room above or below it (a heading, a row
-            // of a grid) has that room outside its used part.
-            enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, fragmentGlyphs, _ in
-                let part = NSIntersectionRange(glyphs, fragmentGlyphs)
-                guard part.length > 0 else { return }
-                let bounds = self.boundingRect(forGlyphRange: part, in: container)
-                guard bounds.width > 0 else { return }
-                let band = NSRect(x: bounds.minX + origin.x, y: used.minY + origin.y, width: bounds.width, height: used.height)
-                NSBezierPath(roundedRect: band.insetBy(dx: 0, dy: 1), xRadius: 3, yRadius: 3).fill()
+            fillBands(behind: range, at: origin)
+        }
+    }
+
+    /// Behind the words a note is about, a soft amber band, whole across the bold or the code in them.
+    private func drawNotedWords(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        guard let storage = textStorage else { return }
+        let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        var words: [NSRange] = []
+        storage.enumerateAttribute(.plainStyle, in: characters, options: []) { value, range, _ in
+            guard Style.of(value).contains(.noted) else { return }
+            if let last = words.last, NSMaxRange(last) == range.location { words[words.count - 1].length += range.length } else { words.append(range) }
+        }
+        guard !words.isEmpty else { return }
+        Theme.noteTint.setFill()
+        for range in words { fillBands(behind: range, at: origin, toLastWord: true) }
+    }
+
+    /// A rounded band behind these characters on each drawn line they are on, where that line wraps up
+    /// to its edge or to its last word.
+    private func fillBands(behind range: NSRange, at origin: NSPoint, toLastWord: Bool = false) {
+        guard let container = textContainers.first, let text = textStorage?.string as NSString? else { return }
+        let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        // The height of the text: a drawn line with room above or below it (a heading, a row
+        // of a grid) has that room outside its used part.
+        enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, fragmentGlyphs, _ in
+            var part = NSIntersectionRange(glyphs, fragmentGlyphs)
+            if toLastWord, NSMaxRange(part) == NSMaxRange(fragmentGlyphs) {
+                while part.length > 0, [32, 9, 10, 13].contains(text.character(at: self.characterIndexForGlyph(at: NSMaxRange(part) - 1))) { part.length -= 1 }
             }
+            guard part.length > 0 else { return }
+            let bounds = self.boundingRect(forGlyphRange: part, in: container)
+            guard bounds.width > 0 else { return }
+            let band = NSRect(x: bounds.minX + origin.x, y: used.minY + origin.y, width: bounds.width, height: used.height)
+            NSBezierPath(roundedRect: band.insetBy(dx: 0, dy: 1), xRadius: 3, yRadius: 3).fill()
         }
     }
 
 #if os(macOS)
+    /// The selection is drawn as in a window in front: the editor in a terminal pane has none.
+    package var selectsAsInFront = false
+
     /// A selection on a wrapped line of a table row's last cell starts where that line's text
     /// does: the text system fills a wrapped line from its left edge, under the cells before it.
     package override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
                                                   forCharacterRange charRange: NSRange, color: NSColor) {
+        // AppKit dims the selection of a window that is not in front.
+        var color = color
+        if selectsAsInFront, color == .unemphasizedSelectedContentBackgroundColor {
+            color = .selectedTextBackgroundColor
+            color.setFill()
+        }
         guard rectCount > 0, let storage = textStorage, let container = textContainers.first,
               (storage.delegate as? TextContent)?.tables.isEmpty == false else {
             return super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)
@@ -955,10 +991,17 @@ package final class EditorLayoutManager: NSLayoutManager {
                 let whole = NSRect(x: band.rect.minX, y: band.rect.minY - (band.top ? 0 : radius), width: band.rect.width,
                                    height: band.rect.height + (band.top ? 0 : radius) + (band.bottom ? 0 : radius))
                 NSBezierPath(roundedRect: whole, xRadius: radius, yRadius: radius).fill()
+#if os(macOS)
+                if Theme.inPane {
+                    Theme.line.setStroke()
+                    NSBezierPath(roundedRect: whole.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5).stroke()
+                }
+#endif
                 NSGraphicsContext.restoreGraphicsState()
             }
         }
         drawCodeBackground(forGlyphRange: glyphsToShow, at: origin)
+        drawNotedWords(forGlyphRange: glyphsToShow, at: origin)
 #if os(macOS)
         (firstTextView as? EditorTextView)?.changeMarks?.draw(glyphs: glyphsToShow, at: origin, in: self)
         (firstTextView as? EditorTextView)?.conflictBoxes?.drawUnderlines(glyphs: glyphsToShow, at: origin, in: self)

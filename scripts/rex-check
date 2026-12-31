@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+"""Checks Plain's plugin for Rex: adding it, removing it, its list and its pane.
+
+Usage: scripts/rex-check [NAME...]
+Needs ./build.sh --dev, and Rex in /Applications. Each check has a temp home, settings and Rex server of its own:
+the real ones are never read, written or reloaded. No client is connected to these servers, so nobody can pick in
+the list: a stand-in for `rex.ui.pick` notes what it was asked to show, and picks.
+"""
+import concurrent.futures, json, os, stat, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+APP = REPO / 'dev/Plain.app'
+PLAIN = APP / 'Contents/MacOS/Plain'
+REX = '/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex'
+LINE = 'pcall(function() require("plugins.plain").setup() end)'
+MINE = 'rex.bind("cmd+d", "pane.split", { direction = "right" })\n'
+CHECKS, results = {}, []
+
+
+def group(work):
+    CHECKS[work.__name__] = work
+    return work
+
+
+def check(name, ok, detail=''):
+    results.append((name, bool(ok)))
+    print(('ok    ' if ok else 'FAIL  ') + name + ('' if ok else f'\n      {detail}'), flush=True)
+
+
+class Home:
+    """A home with Rex settings, and a private Rex server that reads them once it is started."""
+
+    def __init__(self, folder, name, text=None):
+        self.root = folder / name
+        self.settings = self.root / 'rex/init.lua'
+        self.plugin = self.settings.parent / 'plugins/plain/init.lua'
+        self.settings.parent.mkdir(parents=True)
+        if text is not None:
+            self.settings.write_bytes(text.encode() if isinstance(text, str) else text)
+        self.server = None
+        self.address = f'unix://{self.root}/s'
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('REX_', 'XDG_', 'CLAUDE', 'CODEX'))} | {
+            'HOME': str(self.root), 'CFFIXED_USER_HOME': str(self.root), 'REX_CONFIG': str(self.settings), 'REX_SERVER': self.address}
+
+    def plain(self, *words, env={}):
+        return subprocess.run([PLAIN, *words], capture_output=True, text=True, timeout=60, env=self.env | env)
+
+    def add(self, **more):
+        return self.plain('--add-to-rex', **more)
+
+    def remove(self, **more):
+        return self.plain('--remove-from-rex', **more)
+
+    def rex(self, *words):
+        return subprocess.run([REX, '--server', self.address, '--autostart=false', *map(str, words)], capture_output=True, text=True, timeout=60, env=self.env)
+
+    def json(self, *words):
+        answer = self.rex(*words)
+        assert answer.returncode == 0, (words[:3], answer.stderr)
+        return json.loads(answer.stdout or 'null')
+
+    def start(self, env={}):
+        self.server = subprocess.Popen([REX, 'server', 'run', '--listen', self.address, '--state-dir', self.root / 'state', '--restore=false',
+                                        '--config', self.settings], stdout=open(self.root / 'log', 'w'), stderr=subprocess.STDOUT, env=self.env | env)
+        until(lambda: (self.root / 's').exists())
+        return self
+
+    def stop(self):
+        if self.server:
+            self.server.terminate()
+            self.server.wait(10)
+
+    def loaded(self):
+        """What Rex finds in the settings: no error, the actions, the keys."""
+        answer = self.rex('config', 'check', '--json')
+        report = json.loads(answer.stdout)
+        return answer.returncode == 0, [a['name'] for a in report['actions']], report['bindings']
+
+    def files(self):
+        return sorted(str(p.relative_to(self.settings.parent)) for p in self.settings.parent.rglob('*'))
+
+
+def until(what, seconds=10):
+    end = time.time() + seconds
+    while time.time() < end:
+        if what():
+            return True
+        time.sleep(.05)
+    return False
+
+
+# Adding and removing
+
+@group
+def adding(folder):
+    for name, text in {'a file': MINE, 'no line break at its end': MINE.rstrip('\n'), 'Windows line breaks': MINE.replace('\n', '\r\n'),
+                       'bytes that are no text': MINE.encode() + b'-- \xff\xfe\n', 'an empty file': None}.items():
+        home = Home(folder, name, text)
+        before = home.settings.read_bytes() if text else None
+        if text:
+            home.settings.chmod(0o640)
+        first = home.add()
+        after = home.settings.read_bytes()
+        check(f'{name}: added, says the key, and Rex loads it', first.returncode == 0 and first.stdout.startswith('Plain is in Rex. Beside your agent, press ⇧⌘M')
+              and home.loaded() == (True, ['plain_open'], 2 if text else 1), (first.stdout, home.loaded()))
+        check(f'{name}: the person\'s text is first and whole, one line added', after.startswith(before or b'') and after.count(LINE.encode()) == 1, after)
+        second = home.add()
+        check(f'{name}: added twice changes nothing', second.returncode == 0 and 'already' in second.stdout and home.settings.read_bytes() == after, second.stdout)
+        if text:
+            check(f'{name}: keeps its mode', stat.S_IMODE(home.settings.stat().st_mode) == 0o640)
+            copies = list((home.root / 'Library/Application Support/com.clementrog.plain.dev/Rex').iterdir())
+            check(f'{name}: a copy from before is kept', [c.read_bytes() for c in copies] == [before], copies)
+        gone = home.remove()
+        check(f'{name}: removed, everything is as it was', gone.returncode == 0 and home.files() == (['init.lua'] if text else [])
+              and (home.settings.read_bytes() if text else None) == before, (gone.stdout, home.files()))
+    check('removed twice: says it is not there', 'not in Rex' in home.remove().stdout)
+
+
+@group
+def settings_of_their_own(folder):
+    home = Home(folder, 'link')
+    dotfiles = home.root / 'dotfiles'
+    dotfiles.mkdir()
+    (dotfiles / 'init.lua').write_text(MINE)
+    home.settings.symlink_to(dotfiles / 'init.lua')
+    home.add()
+    check('a link: stays a link, its file has the line, Rex loads it', home.settings.is_symlink() and LINE in (dotfiles / 'init.lua').read_text()
+          and home.loaded() == (True, ['plain_open'], 2), home.loaded())
+    home.remove()
+    check('a link: removed, its file is as it was', home.settings.is_symlink() and (dotfiles / 'init.lua').read_text() == MINE and home.files() == ['init.lua'], home.files())
+
+    home = Home(folder, 'more after', MINE)
+    home.add()
+    home.settings.write_text(home.settings.read_text() + '-- mine\n')
+    home.remove()
+    check('what the person wrote after the line stays', home.settings.read_text() == MINE + '-- mine\n', home.settings.read_text())
+
+    home = Home(folder, 'taken', 'rex.bind("cmd+shift+m", "pane.split", { direction = "right" })\n')
+    said = home.add().stdout
+    check('⇧⌘M taken: the command without the key, and how to choose one', home.loaded() == (True, ['plain_open'], 1) and 'already yours' in said and 'setup{ key =' in said, said)
+    home.settings.write_text(home.settings.read_text().replace('.setup()', '.setup{ key = "alt+cmd+m" }'))
+    check('a key of their choice: bound', home.loaded() == (True, ['plain_open'], 2), home.loaded())
+    check('a key of their choice: added again, it stays', 'already' in home.add().stdout and 'alt+cmd+m' in home.settings.read_text())
+    home.remove()
+    check('a key of their choice: removed', 'plain' not in home.settings.read_text() and home.files() == ['init.lua'], home.settings.read_text())
+
+    home = Home(folder, 'older', MINE)
+    home.add()
+    now, text = home.plugin.read_bytes(), home.settings.read_bytes()
+    home.plugin.write_bytes(now.replace(b'Filter files', b'Older words'))
+    said = home.add().stdout
+    check('an older plugin: only its file changes', home.plugin.read_bytes() == now and home.settings.read_bytes() == text and 'up to date' in said, said)
+
+    home.plugin.unlink()
+    check('the plugin is gone: Rex still loads the person\'s keys', home.loaded() == (True, [], 1), home.loaded())
+
+
+@group
+def refusals(folder):
+    for name, text, words in (('ends with a return', MINE + 'return {}\n', 'return'), ('stops before its end', MINE + 'do return end\n', 'return'),
+                              ('already broken', MINE + 'rex.bind({}, "x")\n', 'already finds an error')):
+        home = Home(folder, name, text)
+        said = home.add()
+        check(f'{name}: left as it was, and why', said.returncode == 1 and home.settings.read_text() == text and home.files() == ['init.lua'] and words in said.stdout, (said.stdout, home.files()))
+
+    home = Home(folder, 'another', MINE)
+    home.plugin.parent.mkdir(parents=True)
+    home.plugin.write_text('return {}\n')
+    said = home.add()
+    check('another plugin at its place: left alone', said.returncode == 1 and home.plugin.read_text() == 'return {}\n' and home.settings.read_text() == MINE, said.stdout)
+    home.remove()
+    check('another plugin at its place: not removed either', home.plugin.exists())
+
+    home = Home(folder, 'by hand', 'require("plugins.plain").setup()\n')
+    home.plugin.parent.mkdir(parents=True)
+    home.plugin.write_bytes((APP / 'Contents/Resources/rex/init.lua').read_bytes())
+    said = home.remove()
+    check('a line of their own that loads it: nothing removed, and it is said', said.returncode == 1 and home.plugin.exists() and 'Take it out' in said.stdout, said.stdout)
+
+    home = Home(folder, 'old Rex', MINE)
+    (home.root / 'bin').mkdir()
+    (home.root / 'bin/rex').write_text('#!/bin/sh\necho \'{"rex_version":"0.9","api_revision":12}\'\n')
+    (home.root / 'bin/rex').chmod(0o755)
+    said = home.add()
+    check('an old Rex: one sentence, nothing changed', said.returncode == 1 and 'too old' in said.stdout and home.files() == ['init.lua'], said.stdout)
+
+    home = Home(folder, 'guard', MINE)
+    real = os.path.expanduser('~/.config/rex/init.lua')
+    for name, env in (('no settings named', {'REX_CONFIG': ''}), ('no server named', {'REX_SERVER': ''}), ('the real settings', {'REX_CONFIG': real}),
+                      ('the real server', {'REX_SERVER': 'unix://' + os.path.expanduser('~/x.sock')})):
+        said = [home.add(env=env), home.remove(env=env)]
+        check(f'Plain Dev, {name}: refuses', all(s.returncode == 1 and 'leaves your Rex settings alone' in s.stdout for s in said) and home.files() == ['init.lua'], said)
+
+
+# The list and the pane, in a private Rex
+
+STAND_IN = r'''
+local root = "%s"
+rex.ui.pick = function(o)
+  local f = io.open(root .. "/asked", "w") f:write(rex.json.encode(o)) f:close()
+  f = io.open(root .. "/pick") local pick = f:read("*a") f:close()
+  if pick == "" then return nil, "cancelled" end
+  return pick
+end
+'''
+# As if the tab was on another machine: the plugin then goes by a terminal of the tab's own server.
+ELSEWHERE = r'''
+local real = rex.action
+rex.action = function(a) local run = a.run a.run = function(ctx, args) ctx.server = "max" return run(ctx, args) end real(a) end
+'''
+# A key of the person's own that starts an agent: Rex puts `login` before it.
+LAUNCHER = r'''
+rex.action{ name = "launch", title = "Launch", run = function(ctx, args)
+  rex.session.new_split{ anchor_id = ctx.block_id, layout = rex.layout.block{ flavor = "com.superlogical.terminal.shell", options = { shell = "none", command = args.command, cwd = args.cwd } } }
+end }
+'''
+# A Claude as Rex sees one: a program in front that reports its status, and its conversation in its config folder.
+AGENT = '''
+import json, os, sys, time
+home = os.path.expanduser('~/.claude/sessions')
+os.makedirs(home, exist_ok=True)
+json.dump({'pid': os.getpid(), 'sessionId': 'talk', 'startedAt': time.time() * 1000}, open(f'{home}/{os.getpid()}.json', 'w'))
+print('\\x1b]7501;state=idle:app=claude-code\\x1b\\\\', flush=True)
+time.sleep(300)
+'''
+
+
+class Tab(Home):
+    """A private Rex with the plugin in it, and one tab: a stand-in agent in a small repository."""
+
+    def __init__(self, folder, name, extra='', env={}):
+        super().__init__(folder, name, STAND_IN % (folder / name) + extra)
+        assert self.add().returncode == 0
+        self.repo = self.root / 'work/plain repo'
+        ages = {'README.md': 9000, 'docs/plan é.md': 300, 'docs/old.md': 200_000, 'notes.txt': 10, 'node_modules/x/README.md': 5, '.build/y.md': 5,
+                'drafts/ignored.md': 5, 'cloned/other/README.md': 5}
+        for path, age in ages.items():
+            self.write(self.repo / path, age)
+        subprocess.run(['git', 'init', '-q', self.repo], check=True)
+        subprocess.run(['git', 'init', '-q', self.repo / 'cloned/other'], check=True)
+        # A program that a repository's own settings name must not run because its files are listed.
+        (self.root / 'hook').write_text(f'#!/bin/sh\ntouch "{self.root}/hook ran"\n')
+        (self.root / 'hook').chmod(0o755)
+        subprocess.run(['git', '-C', self.repo, 'config', 'core.fsmonitor', f'"{self.root}/hook"'], check=True)
+        # The other way: a missing `.gitignore` that git would fetch, by a program of the repository's choice.
+        other = self.repo / 'cloned/other'
+        git = lambda *words: subprocess.run(['git', '-C', other, *words], check=True, capture_output=True, text=True).stdout.strip()
+        (other / '.gitignore').write_text('x\n')
+        git('add', '.gitignore')
+        blob = git('rev-parse', ':.gitignore')
+        git('update-index', '--skip-worktree', '.gitignore')
+        (other / '.gitignore').unlink()
+        (other / '.git/objects' / blob[:2] / blob[2:]).unlink()
+        subprocess.run(['git', 'init', '-q', '--bare', self.root / 'far'], check=True)
+        for key, value in {'core.repositoryFormatVersion': '1', 'extensions.partialClone': 'origin', 'remote.origin.promisor': 'true',
+                           'remote.origin.url': self.root / 'far', 'remote.origin.uploadpack': f'"{self.root}/hook"'}.items():
+            git('config', key, value)
+        (self.repo / '.gitignore').write_text('drafts/\ncloned/\n')
+        (self.root / 'agent.py').write_text(AGENT)
+        (self.root / 'pick').write_text('')
+        self.start(env)
+        made = self.json('new', 'one', '--shell=none', '--json', '-c', self.repo / 'docs', '--', sys.executable, self.root / 'agent.py')
+        self.session, self.agent = made['session_id'], made['initial_windows'][0]['block_ids'][0]
+        assert until(lambda: self.call('program_status', self.agent)['records']), 'the stand-in agent did not start'
+
+    def write(self, path, age=0):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('# Title\n')
+        os.utime(path, (time.time() - age,) * 2)
+
+    def call(self, method, block):
+        return self.json('api', 'call', 'block.method', json.dumps({'session_id': self.session, 'block_id': block, 'method': method}))
+
+    def press(self, pane, pick='', origin='key'):
+        """The key pressed in a pane: what the list was asked to show, and what the action gave.
+
+        As its list closes, the Rex app puts the pane it came from back in front, a moment after the pick."""
+        (self.root / 'asked').unlink(missing_ok=True)
+        (self.root / 'pick').write_text(str(pick))
+        if pick:
+            def app():
+                until((self.root / 'asked').exists)
+                until(lambda: self.layout()[1] != pane, 5)
+                time.sleep(.3)
+                self.focus(pane)
+            closing = threading.Thread(target=app)
+            closing.start()
+        answer = self.rex('do', '-s', self.session, '-b', pane, '--origin', origin, '--timeout', '30s', 'plain_open', '--json')
+        if pick:
+            closing.join()
+        asked = self.root / 'asked'
+        return (json.loads(asked.read_text()) if asked.exists() else None), answer
+
+    def focus(self, pane):
+        self.rex('api', 'call', 'session.focus_block', json.dumps({'session_id': self.session, 'block_id': pane}))
+
+    def blocks(self):
+        return [b['block_id'] for b in self.json('block', 'ls', '-s', self.session, '--json')['blocks']]
+
+    def layout(self):
+        """Each pane's place in the tab, as fractions of it, and the pane in front."""
+        window = self.json('api', 'call', 'session.view', json.dumps({'session_id': self.session}))['windows'][0]
+        places = {}
+
+        def walk(node):
+            if 'split' in node:
+                walk(node['split']['before'])
+                walk(node['split']['after'])
+            else:
+                places[node['block_id']] = node['rect']
+        walk(window['layers'][0]['layout'])
+        return places, window['focused_block_id']
+
+    def shows(self, pane):
+        """The words of the program in front in a pane."""
+        until(lambda: (self.call('process', pane).get('foreground') or {}).get('name') == 'Plain')
+        front = self.call('process', pane).get('foreground') or {}
+        return subprocess.run(['ps', '-o', 'command=', '-p', str(front.get('pid', 0))], capture_output=True, text=True).stdout.strip(), front.get('cwd')
+
+
+def journey(folder, name, extra=''):
+    tab = Tab(folder, name, extra)
+    try:
+        asked, answer = tab.press(tab.agent)
+        rows = [(i['title'], i['subtitle'], i['detail']) for i in asked['items']] if asked else answer.stderr
+        check(f'{name}: the files of the repository, newest first, without what git ignores',
+              rows == [('plan é.md', 'plain repo/docs', '5 min ago'), ('README.md', 'plain repo', '2 h ago'), ('old.md', 'plain repo/docs', '2 days ago')], rows)
+        check(f'{name}: no program of the repository ran', not (tab.root / 'hook ran').exists())
+        check(f'{name}: no pick, no pane', tab.blocks() == [tab.agent] and answer.returncode == 0, (tab.blocks(), answer.stderr))
+
+        # The hook of the installed Plain told which files the agent wrote.
+        far, stranger = tab.root / 'elsewhere/far.md', tab.root / 'elsewhere/stranger.md'
+        tab.write(far, 7200)
+        tab.write(stranger, 1)
+        records = tab.root / 'Library/Application Support/com.clementrog.plain/Handoff/writers.jsonl'
+        records.parent.mkdir(parents=True)
+        wrote = [(far, 'talk'), (tab.repo / 'drafts/ignored.md', 'talk'), (stranger, 'another talk'), (tab.root / 'gone.md', 'talk')]
+        records.write_text(''.join(json.dumps({'path': os.path.realpath(p), 'agent': 'claude', 'session': s, 'cwd': '/', 'time': 1}) + '\n' for p, s in wrote))
+        asked, _ = tab.press(tab.agent)
+        rows = [(i['title'], i['subtitle']) for i in asked['items']]
+        check(f'{name}: first what the agent wrote, wherever it is, ignored or not',
+              rows[:3] == [('ignored.md', 'plain repo/drafts'), ('far.md', '~/elsewhere'), ('plan é.md', 'plain repo/docs')] and len(rows) == 5, rows)
+
+        plan = asked['items'][2]['id']
+        _, answer = tab.press(tab.agent, plan)
+        places, front = tab.layout()
+        words, cwd = tab.shows(front)
+        check(f'{name}: the pick opens in Plain, beside the agent, in front', len(places) == 2 and front != tab.agent and words == f'{PLAIN} --pane {plan}'
+              and places[tab.agent][2] == .5 and places[front][0] == .5 and os.path.samefile(cwd, tab.repo / 'docs'), (answer.stderr, places, words, cwd))
+        pane = front
+
+        tab.focus(tab.agent)
+        tab.press(tab.agent, plan)
+        places, front = tab.layout()
+        check(f'{name}: picked again, its pane comes in front, no second one', len(places) == 2 and front == pane, (places, front))
+
+        asked, _ = tab.press(pane, asked['items'][1]['id'])
+        places, front = tab.layout()
+        check(f'{name}: from the Plain pane, the same list', [i['title'] for i in asked['items']] == [r[0] for r in rows], asked)
+        check(f'{name}: from the Plain pane, the next file opens under it', len(places) == 3 and places[front][:2] == [.5, .5] and places[tab.agent][2] == .5, places)
+        check(f'{name}: nothing hidden is left running', len(tab.blocks()) == 3, tab.blocks())
+        return tab
+    finally:
+        tab.stop()
+
+
+@group
+def list_and_pane(folder):
+    journey(folder, 'on this Mac')
+
+
+@group
+def another_mac(folder):
+    journey(folder, 'on another Mac', ELSEWHERE)
+
+
+@group
+def a_long_list(folder):
+    tab = Tab(folder, 'long', ELSEWHERE)
+    try:
+        for n in range(600):
+            tab.write(tab.repo / f'notes of the year/a note with a long name, été {n:03}.md', 1000 + n)
+        asked, answer = tab.press(tab.agent)
+        rows = [i['title'] for i in asked['items']]
+        check('on another Mac: a list of 500 files comes back whole, newest first', len(rows) == 500
+              and rows[:3] == ['plan é.md'] + [f'a note with a long name, été {n:03}.md' for n in (0, 1)] and rows[-1].endswith('498.md'), (len(rows), rows[:3], rows[-1:]))
+    finally:
+        tab.stop()
+
+
+@group
+def other_tabs(folder):
+    tools = folder / 'tools'
+    tools.mkdir()
+    (tools / 'uname').write_text('#!/bin/sh\necho Linux\n')
+    (tools / 'uname').chmod(0o755)
+    tab = Tab(folder, 'linux', ELSEWHERE, {'PATH': f'{tools}:{os.environ["PATH"]}'})
+    try:
+        asked, _ = tab.press(tab.agent)
+        check('a tab on another kind of machine: said in the palette', asked and asked['items'][0]['title'] == 'Plain runs only on a Mac', asked)
+    finally:
+        tab.stop()
+    tab = Tab(folder, 'login', LAUNCHER)
+    try:
+        tab.rex('do', '-s', tab.session, '-b', tab.agent, 'launch', '--args', json.dumps({'command': [sys.executable, str(tab.root / 'agent.py')], 'cwd': str(tab.repo)}))
+        pane = tab.blocks()[-1]
+        until(lambda: tab.call('program_status', pane)['records'])
+        asked, _ = tab.press(pane)
+        check('an agent started by a key of their own: its files too', asked and [i['title'] for i in asked['items']] == ['plan é.md', 'README.md', 'old.md'], asked)
+    finally:
+        tab.stop()
+    tab = Tab(folder, 'empty')
+    try:
+        empty = tab.root / 'empty folder'
+        empty.mkdir()
+        made = tab.json('new', 'two', '--shell=none', '--json', '-c', empty, '--', '/bin/sleep', '300')
+        tab.session, pane = made['session_id'], made['initial_windows'][0]['block_ids'][0]
+        asked, _ = tab.press(pane)
+        check('no Markdown there: said in the palette', asked and asked['items'][0]['title'] == 'No Markdown files in empty folder', asked)
+        _, answer = tab.press(pane, origin='api')
+        check('no Markdown there: said by `rex do`', 'No Markdown files in empty folder' in answer.stdout, (answer.stdout, answer.stderr))
+    finally:
+        tab.stop()
+
+
+@group
+def reloading(folder):
+    home = Home(folder, 'live', MINE).start()
+    try:
+        actions = lambda: [a['name'] for a in home.json('keymap', '--json')['actions'] if a['kind'] == 'lua']
+        before = actions()
+        said = home.add().stdout
+        check('a Rex that runs has the command at once', before == [] and actions() == ['plain_open'], (said, actions()))
+        home.remove()
+        check('a Rex that runs loses it at once', actions() == [], actions())
+    finally:
+        home.stop()
+
+
+def main():
+    names, began = sys.argv[1:] or list(CHECKS), time.time()
+    # A socket's path must be short: not in the long temp folder of macOS.
+    with tempfile.TemporaryDirectory(prefix='plrex-', dir='/private/tmp') as root, concurrent.futures.ThreadPoolExecutor(4) as pool:
+        def run(name):
+            folder = Path(root) / name[:12]
+            folder.mkdir()
+            try:
+                CHECKS[name](folder)
+            except Exception as error:
+                check(f'{name} ran to its end', False, repr(error))
+        list(pool.map(run, names))
+    failed = [name for name, ok in results if not ok]
+    print(f'REX: {len(results) - len(failed)} passed, {len(failed)} failed  ({time.time() - began:.0f} s)')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

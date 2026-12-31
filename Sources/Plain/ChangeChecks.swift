@@ -714,7 +714,7 @@ enum ChangeChecks {
 
         // The user's note on the changed word mentions the removed word, "Monday".
         note("why not Monday?", after: "Tuesday")
-        let withNote = "# Plan\n\nShip on Tuesday<!-- note: why not Monday? --> to ten people.\n\nOther line.\n"
+        let withNote = "# Plan\n\nShip on Tuesday<!-- note: \"Tuesday\": why not Monday? --> to ten people.\n\nOther line.\n"
         expect("notes: a note on a changed word is not part of the change, and Monday stays a red mark",
                editor.text == withNote && marks() == marked && editor.changeCount == 1 && untinted(), marks())
         textView.undoManager?.undo()
@@ -743,7 +743,7 @@ enum ChangeChecks {
         editor.changeMarks.putBack(monday)
         settle()
         expect("notes: put back next to a note restores the word and keeps the note",
-               editor.text == "# Plan\n\nShip on Monday<!-- note: why not Monday? --> to ten people.\n\nOther line.\n"
+               editor.text == "# Plan\n\nShip on Monday<!-- note: \"Tuesday\": why not Monday? --> to ten people.\n\nOther line.\n"
                && editor.changeCount == 0, "\(editor.changeCount) \(editor.text.debugDescription)")
         textView.undoManager?.undo()
         settle()
@@ -782,7 +782,7 @@ enum ChangeChecks {
         textView.undoManager?.redo()
         settle()
         expect("notes: undone and redone, still none", editor.changeCount == 2 && unplaced() == unfenced
-               && editor.text == "# Code\n\nalpha\nbeta<!-- note: why? -->\n\nEnd.\n", marks())
+               && editor.text == "# Code\n\nalpha\nbeta<!-- note: \"beta\": why? -->\n\nEnd.\n", marks())
 
         // A `<!--` in inline code before a note does not take the note with it.
         editor.text = "Use `<!--` to open.\n\nShip on Tuesday to ten people.\n"
@@ -1078,15 +1078,18 @@ enum ChangeChecks {
             guard let spot = textView.noteSpot() else { return expect("steady: \(way): a note can go at the caret", false) }
             textView.insertNote("why here?", at: spot)
             steady("a note added")
-            // The caret back inside the note, after "why", as when he goes on writing it.
+            // The caret put inside the note's comment, which is not drawn: it goes next to its mark,
+            // and what is typed then leaves the note whole.
             let inNote = (textView.string as NSString).range(of: "why here?", options: .backwards)
             textView.setSelectedRange(NSRange(location: inNote.location + 3, length: 0))
-            steady("the caret in the note")
+            steady("the caret next to the note")
             for key in ["d", "e"] {
                 textView.insertText(key, replacementRange: textView.selectedRange())
-                steady("typed \(key) in the note")
+                steady("typed \(key) next to the note")
             }
-            expect("steady: \(way): the keys went into the note", (textView.string as NSString).range(of: "<!-- note: whyde here? -->").length > 0)
+            let typed = (textView.string as NSString).substring(with: NSRange(location: max(0, inNote.location - 14), length: inNote.length + 24))
+            expect("steady: \(way): the keys went next to the note, not into it",
+                   typed.contains("<!-- note: why here? -->de") || typed.contains("de<!-- note: why here? -->"), typed.debugDescription)
         }
     }
 }

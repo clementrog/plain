@@ -1,0 +1,1327 @@
+#!/usr/bin/env python3
+"""Checks `Plain --pane` in a pseudo-terminal that answers as Rex does.
+
+Usage: scripts/pane-check [--save FOLDER] [NAME...]
+Needs ./build.sh --dev. It works on copies in a temp folder, with a store of its own: no real file, clipboard
+or terminal is touched. --save keeps pictures of what the terminal shows, light and dark.
+"""
+import base64, concurrent.futures, contextlib, fcntl, json, os, pty, re, select, signal, struct, subprocess, sys, tempfile, termios, time, zlib
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+PLAIN = REPO / 'dev/Plain.app/Contents/MacOS/Plain'
+COLUMNS, ROWS, CELL = 100, 41, (16, 34)
+SHIFT, ALT, CTRL, CMD = 1, 2, 4, 8
+
+
+class Pane:
+    """The terminal: keeps the pictures and where they are, answers, and counts what is sent."""
+
+    def __init__(self, file, store, dark=False, size=(COLUMNS, ROWS), arguments=(), env={}, back=None):
+        self.size, self.dark = size, dark
+        # The colour of its background, which it tells when asked.
+        self.back = back or ((16, 22, 35) if dark else (255, 255, 255))
+        self.pictures, self.places, self.modes, self.keyboard = {}, {}, set(), 0
+        self.data, self.text, self.row, self.status, self.copied = b'', '', 0, '', None
+        self.sent = self.frames = self.lost = 0
+        # A slow terminal: it tells its colour when it is told of the next picture, and then takes its time to read that.
+        self.slow, self.late = False, b''
+        # Every page shown, once it is a list.
+        self.film = None
+        self.end = None
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            # Never his Rex: no pane, no server, unless a check gives its own.
+            env = {k: v for k, v in os.environ.items() if not k.startswith('REX_')} | {'PLAIN_STORE': str(store), 'TERM': 'xterm-256color'} | env
+            time.sleep(.05)
+            os.execve(PLAIN, [str(PLAIN), '--pane', str(file), '-PlainFont', 'mono', '-PlainFontSize', '13', *arguments], env)
+        self.resize(*size)
+        self.before = termios.tcgetattr(self.fd)
+
+    def resize(self, columns, rows):
+        self.size = (columns, rows)
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, columns * CELL[0], rows * CELL[1]))
+
+    # What the program writes
+
+    def pump(self, seconds):
+        """Reads for up to this long. False once the program has closed the terminal."""
+        if not select.select([self.fd], [], [], seconds)[0]:
+            return True
+        try:
+            new = os.read(self.fd, 1 << 16)
+        except OSError:
+            new = b''
+        if not new:
+            return False
+        self.data += new
+        while self.data:
+            m = re.match(rb'\x1b_G([^;\x1b]*);?([^\x1b]*)\x1b\\|\x1b\]([^\x07\x1b]*)(?:\x07|\x1b\\)|\x1b\[([0-9;?<>=]*)([@-~])|\x1b([78])|([^\x1b]+)', self.data)
+            if not m:
+                break
+            self.data = self.data[m.end():]
+            if m[1] is not None:
+                self.graphics(dict(p.split('=') for p in m[1].decode().split(',')), m[2])
+            elif m[3] is not None:
+                if m[3].startswith(b'52;c;'):
+                    self.copied = base64.b64decode(m[3][5:]).decode()
+                if m[3] == b'11;?':
+                    answer = b'\x1b]11;rgb:%02x%02x/%02x%02x/%02x%02x\x1b\\' % tuple(c for c in self.back for _ in range(2))
+                    if self.slow:
+                        self.late = answer
+                    else:
+                        self.send(answer)
+            elif m[5]:
+                self.code(m[4].decode(), m[5].decode())
+            elif m[7]:
+                self.text += m[7].decode(errors='replace')
+        return True
+
+    def code(self, body, last):
+        if last in 'hl' and body.startswith('?'):
+            for mode in body[1:].split(';'):
+                (self.modes.add if last == 'h' else self.modes.discard)(mode)
+            if last == 'l' and '2026' in body:
+                self.frames += 1
+                if self.film is not None:
+                    self.film.append(self.page())
+        elif last == 'u':
+            self.keyboard += 1 if body.startswith('>') else -1
+        elif last == 'n' and body == '5':
+            self.send(b'\x1b[0n')
+        elif last == 'n' and body == '?996':
+            self.send(b'\x1b[?997;%dn' % (1 if self.dark else 2))
+        elif last == 'H':
+            self.row = int(body.split(';')[0] or 1) if body else 1
+            if self.row == self.size[1]:
+                self.text = ''
+        elif last == 'm' and self.row == self.size[1]:
+            self.status = self.text
+
+    def graphics(self, keys, payload):
+        action, number = keys.get('a', 't'), int(keys.get('i', 0))
+        if action in 'tTq':
+            path = base64.b64decode(payload).decode()
+            size = int(keys['s']) * int(keys['v']) * 4
+            if self.slow and action == 't':
+                self.send(self.late)
+                self.late = b''
+                time.sleep(.25)
+            if not os.path.exists(path):
+                self.lost += 1
+                return self.send(b'\x1b_Gi=%d;ENOENT:gone\x1b\\' % number)
+            assert 'tty-graphics-protocol' in path and os.stat(path).st_mode & 0o77 == 0, path
+            pixels = Path(path).read_bytes()
+            os.unlink(path)
+            ok = len(pixels) == size
+            if action == 't':
+                self.pictures[number] = (int(keys['s']), pixels)
+                self.sent += size
+            self.send(b'\x1b_Gi=%d;%s\x1b\\' % (number, b'OK' if ok else b'ENODATA:short'))
+        elif action == 'p':
+            if self.lost and number not in self.pictures:
+                return
+            assert number in self.pictures, 'a picture the terminal does not hold is placed'
+            top, height = (self.row - 1) * CELL[1] + int(keys['Y']), int(keys['h'])
+            assert int(keys['c']) == self.size[0] and int(keys['w']) == self.size[0] * CELL[0], 'a picture is not as wide as the pane'
+            assert int(keys['Y']) < CELL[1] and top + height <= (self.size[1] - 1) * CELL[1], 'a picture is placed over the last row'
+            assert (int(keys['y']) + height) * int(keys['w']) * 4 <= len(self.pictures[number][1]), 'more of a picture is placed than there is'
+            self.places[number, int(keys['p'])] = (top, int(keys['y']), height)
+        elif action == 'd':
+            what = keys['d']
+            if what == 'A':
+                self.pictures, self.places = {}, {}
+            elif what == 'i':
+                self.places.pop((number, int(keys['p'])), None)
+            elif what == 'I':
+                assert number not in [picture for picture, _ in self.places], 'a picture in view is deleted'
+                del self.pictures[number]
+
+    # What a person does
+
+    def send(self, data):
+        os.write(self.fd, data)
+
+    def type(self, text):
+        self.send(text.encode())
+
+    def key(self, code, held=0):
+        self.send(b'\x1b[%d;%du' % (ord(code) if isinstance(code, str) else code, held + 1))
+
+    def arrow(self, letter, held=0, times=1):
+        self.send(b'\x1b[1;%d%s' % (held + 1, letter.encode()) * times)
+
+    def mouse(self, button, x, y, up=False):
+        self.send(b'\x1b[<%d;%d;%d%s' % (button, x + 1, y + 1, b'm' if up else b'M'))
+
+    def click(self, x, y, times=1):
+        for _ in range(times):
+            self.mouse(0, x, y)
+            self.mouse(0, x, y, up=True)
+
+    def tap(self, word):
+        """A click on a word of the last row."""
+        assert word in self.status, (word, self.status)
+        self.click(int((self.status.index(word) + len(word) / 2) * CELL[0]), (self.size[1] - 1) * CELL[1] + CELL[1] // 2)
+
+    def wait(self, what, seconds=20):
+        """Until this is so, then until nothing more is drawn for a moment."""
+        end = time.time() + seconds
+        while time.time() < end:
+            if not self.pump(.02):
+                self.finish()
+                return what()
+            if what():
+                return True
+        return False
+
+    def rest(self, seconds=.35):
+        """Until no frame came for this long."""
+        last, since, end = self.frames, time.time(), time.time() + 20
+        while time.time() - since < seconds:
+            assert time.time() < end, 'frames come without end'
+            if not self.pump(.02):
+                return
+            if self.frames != last:
+                last, since = self.frames, time.time()
+
+    def open(self):
+        assert self.wait(lambda: self.places and '2026' not in self.modes), 'no page: ' + repr(self.text[-300:])
+        self.rest(.7)
+        return self
+
+    def page(self):
+        """The pixels on screen, line by line. Nothing shows of an update until its end."""
+        until = time.time() + 5
+        while '2026' in self.modes and time.time() < until and self.pump(.05):
+            pass
+        line, below = self.size[0] * CELL[0] * 4, 0
+        page = bytearray(line * (self.size[1] - 1) * CELL[1])
+        for (number, _), (top, start, height) in sorted(self.places.items(), key=lambda place: place[1]):
+            assert top >= below, 'a picture is placed over another'
+            below = top + height
+            page[top * line:below * line] = self.pictures[number][1][start * line:(start + height) * line]
+        return bytes(page)
+
+    def seen(self):
+        """The page as the terminal shows it: its own background where nothing was drawn."""
+        page, empty = bytearray(self.page()), bytes((*self.back, 255))
+        for at in range(3, len(page), 4):
+            if page[at] == 0:
+                page[at - 3:at + 1] = empty
+        return bytes(page)
+
+    def finish(self):
+        if self.end is None:
+            _, status = os.waitpid(self.pid, 0)
+            self.end = os.waitstatus_to_exitcode(status)
+
+    def ended(self, seconds=10):
+        until = time.time() + seconds
+        while time.time() < until and self.pump(.05):
+            pid, status = os.waitpid(self.pid, os.WNOHANG) if self.end is None else (0, 0)
+            if pid:
+                self.end = os.waitstatus_to_exitcode(status)
+                while self.pump(0) and select.select([self.fd], [], [], 0)[0]:
+                    pass
+                return True
+        if self.end is None:
+            self.finish()
+        return True
+
+    def left_clean(self):
+        """Nothing of the pane stays in the terminal."""
+        return not self.modes - {'25'} and '25' in self.modes and self.keyboard == 0 and not self.pictures
+
+    def kill(self):
+        if self.end is None:
+            os.kill(self.pid, signal.SIGKILL)
+            self.finish()
+        os.close(self.fd)
+
+
+def png(path, width, pixels):
+    """RGBA pixels to a PNG file."""
+    def chunk(name, data):
+        return struct.pack('>I', len(data)) + name + data + struct.pack('>I', zlib.crc32(name + data))
+    line, height = width * 4, len(pixels) // (width * 4)
+    raw = b''.join(b'\0' + pixels[y * line:(y + 1) * line] for y in range(height))
+    Path(path).write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0))
+                           + chunk(b'IDAT', zlib.compress(raw, 1)) + chunk(b'IEND', b''))
+
+
+def rendered(folder, file, dark):
+    """What `Plain --render` draws of the same file at the same width, as RGB rows from the top."""
+    out = folder / ('render-dark.png' if dark else 'render-light.png')
+    subprocess.run([PLAIN, '--render', file, out, '--width', str(COLUMNS * CELL[0] // 2), '--max-height', str((ROWS - 1) * CELL[1] // 2)]
+                   + ['--in-pane'] + (['--dark'] if dark else []), check=True, capture_output=True)
+    bmp = out.with_suffix('.bmp')
+    subprocess.run(['sips', '-s', 'format', 'bmp', out, '--out', bmp], check=True, capture_output=True)
+    data = bmp.read_bytes()
+    start, width, height, bits = struct.unpack_from('<I', data, 10)[0], *struct.unpack_from('<ii', data, 18), struct.unpack_from('<H', data, 28)[0]
+    step, line = bits // 8, (width * bits // 8 + 3) // 4 * 4
+    rows = []
+    for y in range(abs(height)):
+        at = start + (y if height < 0 else height - 1 - y) * line
+        row = data[at:at + width * step]
+        rows.append((row[2::step], row[1::step], row[0::step]))
+    return width, rows
+
+
+CHECKS, SAVE = {}, None
+results = []
+
+
+def check(name, ok, detail=''):
+    results.append((bool(ok), name))
+    print(('PASS  ' if ok else 'FAIL  ') + name + ('' if ok else '  -- ' + str(detail)[:400]), flush=True)
+
+
+def group(f):
+    CHECKS[f.__name__] = f
+    return f
+
+
+def start(folder, name, text, **options):
+    file = folder / name
+    file.write_text(text, newline='')
+    return file, Pane(file, folder / 'store/Seen', **options).open()
+
+
+def same_as_render(folder, dark):
+    look = 'dark' if dark else 'light'
+    file = folder / 'elements.md'
+    file.write_bytes((REPO / 'samples/elements.md').read_bytes())
+    # A terminal with the background of that picture.
+    width, rows = rendered(folder, file, dark)
+    pane = Pane(file, folder / 'store/Seen', dark=dark, back=tuple(channel[0] for channel in rows[0])).open()
+    # Not in front: no caret, as in a picture of --render.
+    pane.send(b'\x1b[O')
+    pane.rest()
+    page = pane.seen()
+    line = COLUMNS * CELL[0] * 4
+    off = [y for y, row in enumerate(rows)
+           if any(abs(a - b) > 2 for channel in range(3) if row[channel] != page[y * line + channel:(y + 1) * line:4]
+                  for a, b in zip(row[channel], page[y * line + channel:(y + 1) * line:4]))]
+    check(f'the page is what --render draws, {look}', width * 4 == line and len(rows) == (ROWS - 1) * CELL[1] and not off,
+          f'{width} wide, {len(rows)} rows, {len(off)} rows differ, first {off[:5]}')
+    bare = pane.page()
+    check(f'the page has no background of its own, {look}', bare[3::4].count(0) > len(bare) // 4 * .6 and set(bare[:line]) == {0}, bare[3::4].count(0) / (len(bare) // 4))
+    check(f'no pixel is left for the terminal to mix, {look}', set(bare[3::4]) == {0, 255}, set(bare[3::4]))
+    if dark:
+        # The theme changes for another dark one, which only the colour tells.
+        pane.back = (16, 22, 35)
+        pane.send(b'\x1b[I\x1b[O')
+        band = tuple(round(c + (255 - c) * .08) for c in pane.back)
+
+        def mixed():
+            page = pane.page()
+            return any(all(abs(p - b) <= 1 for p, b in zip(page[at:at + 3], band)) for at in range(0, len(page), 4 * 97))
+        check('another theme: the page is mixed with its colour', pane.wait(mixed, 5), band)
+    if SAVE:
+        pane.rest()
+        png(SAVE / f'pane-{look}.png', COLUMNS * CELL[0], pane.seen())
+    pane.key('q', CTRL)
+    pane.ended()
+    check(f'ctrl+q closes a saved file at once, the terminal as it was, {look}', pane.end == 0 and pane.left_clean(), (pane.end, pane.modes, pane.keyboard))
+    pane.kill()
+
+
+@group
+def light(folder):
+    same_as_render(folder, False)
+
+
+@group
+def dark(folder):
+    same_as_render(folder, True)
+
+
+@group
+def typing(folder):
+    file, pane = start(folder, 'typing.md', '# Title\n\nHello world.\n')
+    kind = subprocess.run(['lsappinfo', 'info', '-only', 'ApplicationType', str(pane.pid)], capture_output=True, text=True).stdout
+    check('no Dock icon', 'BackgroundOnly' in kind or not kind.strip(), kind)
+    windows = subprocess.run(['osascript', '-l', 'JavaScript', '-e', "ObjC.import('CoreGraphics');JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject("
+                              "$.CGWindowListCopyWindowInfo(1,0))).filter(w=>w.kCGWindowOwnerPID==%d))" % pane.pid], capture_output=True, text=True).stdout
+    check('no window on screen', windows.strip() == '[]', windows)
+    pane.arrow('B', CMD)
+    pane.type('é ç ê œ 🙂👩‍👩‍👧 @ /')
+    pane.send('\r'.encode())
+    pane.type('- one\r')
+    pane.type('two')
+    check('typed text shows as edited', pane.wait(lambda: 'edited' in pane.status), pane.status)
+    check('typing writes nothing to the file', file.read_text() == '# Title\n\nHello world.\n')
+    pane.key('s', CTRL)
+    want = '# Title\n\nHello world.\né ç ê œ 🙂👩‍👩‍👧 @ /\n- one\n- two'
+    check('ctrl+s saves what was typed, accents and emoji too', pane.wait(lambda: 'saved' in pane.status and file.read_text() == want), (pane.status, file.read_bytes()))
+    # Select "two" and type over it, then paste three lines.
+    pane.arrow('D', SHIFT, times=3)
+    pane.rest()
+    pane.key('c', CTRL)
+    check('ctrl+c copies the selection to the clipboard of the terminal', pane.wait(lambda: pane.copied == 'two'), pane.copied)
+    # In one write: each is a step of its own to undo all the same.
+    pane.send('X\x1b[200~ pasted é\r\nsecond\rthird\x1b[201~'.encode())
+    pane.rest()
+    pane.key('s', CMD)
+    pasted = want[:-3] + 'X pasted é\nsecond\nthird'
+    check('typing over a selection, then a paste of three lines, cmd+s', pane.wait(lambda: file.read_text() == pasted), file.read_bytes())
+    pane.key('z', CTRL)
+    pane.rest()
+    pane.key('s', CTRL)
+    check('ctrl+z takes the paste back, and only it', pane.wait(lambda: file.read_text() == want[:-3] + 'X'), file.read_bytes())
+    pane.key('z', CTRL | SHIFT)
+    pane.rest()
+    pane.key('s', CTRL)
+    check('ctrl+shift+z puts it back', pane.wait(lambda: file.read_text() == pasted), file.read_bytes())
+    pane.type(' more')
+    pane.key('q', CTRL)
+    check('ctrl+q with edits asks', pane.wait(lambda: '[S]ave' in pane.status and '[D]iscard' in pane.status), pane.status)
+    pane.type('x')
+    pane.key(27)
+    check('Esc keeps the pane open', pane.wait(lambda: 'edited' in pane.status), pane.status)
+    check('the file is still as saved', file.read_text() == pasted)
+    pane.key('q', CTRL)
+    pane.wait(lambda: '[S]ave' in pane.status)
+    pane.type('s')
+    pane.ended()
+    check('s saves and closes', pane.end == 0 and file.read_text() == pasted + ' more', (pane.end, file.read_bytes()))
+    check('the terminal is as it was', pane.left_clean(), (pane.modes, pane.keyboard, len(pane.pictures)))
+    pane.kill()
+    pane = Pane(file, folder / 'store/Seen').open()
+    pane.type('gone')
+    pane.key('q', CTRL)
+    pane.wait(lambda: '[D]iscard' in pane.status)
+    pane.type('d')
+    pane.ended()
+    check('d closes and leaves the file', pane.end == 0 and file.read_text() == pasted + ' more')
+    pane.kill()
+
+
+@group
+def moves(folder):
+    # Lines of text 20 points high, in cells of 17.
+    file, pane = start(folder, 'moves.md', '\n\n'.join(f'Paragraph {n} of the page, with a rule under it.\n\n---' for n in range(9)) + '\n')
+    line = COLUMNS * CELL[0] * 4
+    pane.type('\r')
+    pane.rest()
+    page, sent = pane.page(), pane.sent
+    pane.type('\r')
+    pane.rest()
+    down = next((by for by in range(1, 100) if pane.page()[(200 + by) * line:] == page[200 * line:-by * line]), None)
+    check('Return moves what is below it, and does not send it again', down == 40 and pane.sent - sent <= 80 * line, (down, (pane.sent - sent) / line))
+    frames = pane.frames
+    pane.wait(lambda: False, .5)
+    check('nothing is sent while nothing happens', pane.frames == frames, pane.frames - frames)
+    pane.kill()
+
+
+@group
+def pointer(folder):
+    lines = ''.join(f'Line {n} alpha beta gamma\n\n' for n in range(200))
+    file, pane = start(folder, 'pointer.md', lines)
+    # Where "alpha" of the first line is: the text column starts where the first dark pixel is.
+    width = COLUMNS * CELL[0]
+    page = pane.seen()
+    ink = [(x, y) for y in range(0, 5 * CELL[1], 2) for x in range(0, width, 2) if page[(y * width + x) * 4] < 120]
+    top, left = min(y for _, y in ink), min(x for x, _ in ink)
+    y, advance = top + 10, 2 * 7.83
+    pane.click(int(left + advance * 9.5), y)
+    pane.rest()
+    pane.type('|')
+    pane.rest()
+    pane.key('s', CTRL)
+    check('a click puts the caret there', pane.wait(lambda: 'saved' in pane.status and '|' in file.read_text()) and file.read_text().startswith('Line 0 al|pha') or
+          file.read_text().startswith('Line 0 alp|ha'), file.read_text()[:30])
+    pane.key('z', CTRL)
+    pane.rest()
+    time.sleep(.6)
+    pane.click(int(left + advance * 14.5), y, times=2)
+    pane.rest()
+    pane.key('c', CTRL)
+    check('a double click selects a word', pane.wait(lambda: pane.copied == 'beta'), pane.copied)
+    time.sleep(.6)
+    pane.mouse(0, int(left + advance * 7.1), y)
+    for x in range(8, 17):
+        pane.mouse(32, int(left + advance * x), y)
+    pane.mouse(0, int(left + advance * 17.1), y, up=True)
+    pane.rest()
+    pane.copied = None
+    pane.key('c', CTRL)
+    check('a drag selects', pane.wait(lambda: pane.copied == 'alpha beta'), pane.copied)
+    under = (y - 6) * width * 4 + int(left + advance * 9) * 4
+    seen = pane.seen()
+    check('the selection has the colour of a window in front', seen[under + 2] - seen[under] > 40, tuple(seen[under:under + 3]))
+    if SAVE:
+        png(SAVE / 'pane-selection.png', width, seen)
+    # A press inside the selection selects anew: there is no window to drag the text in.
+    time.sleep(.6)
+    pane.mouse(0, int(left + advance * 9.1), y)
+    pane.mouse(32, int(left + advance * 14.1), y)
+    pane.mouse(0, int(left + advance * 16.1), y, up=True)
+    pane.rest()
+    pane.copied = None
+    pane.key('c', CTRL)
+    check('a drag from inside the selection selects', pane.wait(lambda: pane.copied == 'pha bet', 5), pane.copied)
+    # The release is lost: the next key still types.
+    pane.mouse(0, int(left + advance * 7.1), y)
+    pane.mouse(32, int(left + advance * 12.1), y)
+    pane.rest()
+    pane.type('Z')
+    check('a drag whose release is lost does not hold the keyboard', pane.wait(lambda: 'edited' in pane.status), pane.status)
+    pane.key('z', CTRL)
+    pane.rest()
+    whole, sent = pane.page(), pane.sent
+    for _ in range(5):
+        pane.mouse(65, 300, 300)
+    pane.rest()
+    row = width * 4 * CELL[1]
+    below = pane.page()
+    check('the wheel scrolls by rows, and only what comes into view is sent',
+          below[:-5 * row] == whole[5 * row:] and pane.sent - sent <= 6 * row, (pane.sent - sent) / row)
+    sent, pane.film = pane.sent, []
+    for _ in range(5):
+        pane.mouse(64, 300, 300)
+    pane.rest()
+    film, pane.film = pane.film, None
+    check('and back, with nothing sent again', pane.page() == whole and pane.sent == sent, (pane.sent - sent) / row)
+    # Each page on the way is a part of the whole that is seen from the first to the last.
+    line = width * 4
+    seen = whole[:5 * row] + below
+    ways = [next((at for at in range(5 * CELL[1] + 1) if seen[at * line:at * line + len(page)] == page), None) for page in film]
+    check('a scroll glides: each frame is a little further, and none shows a gap',
+          None not in ways and len(set(ways)) >= 4 and ways == sorted(ways, reverse=True) and ways[-1] == 0, ways)
+    pane.resize(70, 30)
+    check('a new size is followed', pane.wait(lambda: pane.pictures and all(w == 70 * CELL[0] for w, _ in pane.pictures.values()), 5),
+          [w for w, _ in pane.pictures.values()])
+    pane.rest()
+
+    def text(page=None):
+        """How bright the text is, on average."""
+        page = page or pane.page()
+        reds = [page[i] for i in range(0, len(page), 4) if page[i + 3] == 255]
+        return sum(reds) / max(1, len(reds))
+    before = text()
+    pane.back, pane.film = (16, 22, 35), []
+    pane.send(b'\x1b[?997;1n')
+    pane.wait(lambda: text() > 160, 5)
+    check('light to dark is followed', before < 110 and text() > 160, (before, text()))
+    pane.rest(.3)
+    film, pane.film = [text(page) for page in pane.film], None
+    # Only one of them may be the last: what follows it may not come.
+    check('and no frame on the way has dark text on the dark page', film and min(film) > 160, film)
+    pane.kill()
+
+
+@group
+def slow(folder):
+    # The answer about the colour, or a new size, may come before the terminal has read the last frame.
+    file, pane = start(folder, 'slow.md', '# Title\n\nHello `world`.\n')
+    pane.slow = True
+    for back, look in (((16, 22, 35), 1), ((255, 255, 255), 2), ((16, 22, 35), 1)):
+        pane.back = back
+        pane.send(b'\x1b[?997;%dn' % look)
+        pane.wait(lambda: pane.lost, 1)
+    for size in ((70, 30), (64, 28)):
+        pane.type('a')
+        pane.resize(*size)
+        pane.wait(lambda: pane.lost, 1)
+    pane.rest()
+    page = pane.page()
+    check('a terminal slow to read: no picture is gone before it is read', pane.lost == 0, pane.lost)
+    check('and the page is the last one, in the last colours', max(page, default=0) == 255 and pane.size == (64, 28)
+          and sum(1 for i in range(0, len(page), 4) if page[i + 3] and page[i] > 200) > 100, len(pane.places))
+    pane.kill()
+
+
+@group
+def closed(folder):
+    for how in ('SIGHUP', 'SIGTERM', 'gone'):
+        text = f'# {how}\n\nKept as it is.\n'
+        file, pane = start(folder, f'closed {how}.md', text)
+        pane.arrow('B', CMD)
+        pane.type('Not saved é🙂\rtwo')
+        pane.wait(lambda: 'edited' in pane.status)
+        pane.rest()
+        if how == 'gone':
+            os.close(pane.fd)
+            pane.finish()
+        else:
+            os.kill(pane.pid, getattr(signal, how))
+            pane.ended()
+            check(f'{how}: the terminal is as it was', pane.left_clean(), (pane.modes, pane.keyboard))
+        copies = [p for p in (folder / 'store/Recovered').rglob('*.md') if p.name.endswith(file.name)]
+        check(f'{how} with edits: the file is unchanged', file.read_text() == text, file.read_bytes())
+        check(f'{how} with edits: one copy, exact, only the user can read', len(copies) == 1 and copies[0].read_text() == text + 'Not saved é🙂\ntwo'
+              and copies[0].stat().st_mode & 0o77 == 0, copies)
+        again = Pane(file, folder / 'store/Seen').open()
+        check(f'{how}: the next pane says where', 'did not save are in' in again.status, again.status)
+        again.key('q', CTRL)
+        again.ended()
+        check(f'{how}: and prints the whole path when it closes', len(copies) == 1 and str(copies[0]) in again.text.replace('\r\n', ''), again.text[-300:])
+        again.kill()
+        third = Pane(file, folder / 'store/Seen').open()
+        check(f'{how}: said once, and the copy stays', 'did not save' not in third.status and copies[0].exists(), third.status)
+        third.kill()
+    file, pane = start(folder, 'closed clean.md', 'Nothing typed.\n')
+    os.kill(pane.pid, signal.SIGHUP)
+    pane.ended()
+    check('closed with no edits: no copy', not [p for p in (folder / 'store/Recovered').rglob('*clean*')])
+    file, pane = start(folder, 'crash.md', 'Text.\n')
+    os.kill(pane.pid, signal.SIGSEGV)
+    pane.ended()
+    check('a crash leaves the terminal as it was', pane.end == -signal.SIGSEGV and pane.left_clean(), (pane.end, pane.modes, pane.keyboard))
+    pane.kill()
+
+
+@group
+def outside(folder):
+    first = '# Plan\n\nOne line.\n\nTwo line.\n\nThree line.\n'
+    file, pane = start(folder, 'outside.md', first)
+    page = pane.page()
+    file.write_text(first.replace('One', 'An agent wrote this'))
+    check('a write from outside shows', pane.wait(lambda: pane.page() != page, 5))
+    check('and is not an edit', 'saved' in pane.status, pane.status)
+    if SAVE:
+        pane.rest()
+        png(SAVE / 'pane-agent-wrote.png', COLUMNS * CELL[0], pane.seen())
+    # Typed, saved, written from outside, typed at the same place: each counts as an edit.
+    pane.arrow('B', CMD)
+    pane.type('a')
+    pane.wait(lambda: 'edited' in pane.status)
+    pane.key('s', CTRL)
+    pane.wait(lambda: 'saved' in pane.status)
+    pane.rest()
+    pane.type('b')
+    check('typing on after a save is an edit', pane.wait(lambda: 'edited' in pane.status, 3), pane.status)
+    pane.key('s', CTRL)
+    pane.wait(lambda: 'saved' in pane.status)
+    pane.rest()
+    page = pane.page()
+    file.write_text(file.read_text().replace('Plan', 'The plan'))
+    pane.wait(lambda: pane.page() != page)
+    # As in the app, the caret keeps its place counted from the start of the file.
+    pane.arrow('B', CMD)
+    pane.type('c')
+    check('typing on after a write from outside is an edit', pane.wait(lambda: 'edited' in pane.status, 3), pane.status)
+    for _ in range(3):
+        pane.key(127)
+    pane.key('s', CTRL)
+    pane.wait(lambda: 'saved' in pane.status)
+    first = first.replace('Plan', 'The plan')
+    check('deleted again: the bytes before', file.read_text() == first.replace('One', 'An agent wrote this'), file.read_bytes())
+    pane.arrow('B', CMD)
+    pane.type('Mine.')
+    pane.wait(lambda: 'edited' in pane.status)
+    pane.rest()
+    page = pane.page()
+    file.write_text(first.replace('One', 'An agent wrote this').replace('Two', 'Second'))
+    pane.wait(lambda: pane.page() != page)
+    pane.key('s', CTRL)
+    want = first.replace('One', 'An agent wrote this').replace('Two', 'Second') + 'Mine.'
+    check('a write from outside is merged into unsaved edits', pane.wait(lambda: file.read_text() == want), (pane.status, file.read_bytes()))
+    # Both change the same words.
+    pane.arrow('D', CMD | SHIFT)
+    pane.type('My words.')
+    pane.wait(lambda: 'edited' in pane.status)
+    pane.rest()
+    theirs = want.replace('Mine.', 'Their words.')
+    file.write_text(theirs)
+    check('a conflict is said in the status line', pane.wait(lambda: '1 conflict' in pane.status, 5), pane.status)
+    if SAVE:
+        pane.rest()
+        png(SAVE / 'pane-conflict.png', COLUMNS * CELL[0], pane.seen())
+    pane.key('s', CTRL)
+    check('a save then asks, and writes nothing', pane.wait(lambda: '[K]eep' in pane.status) and file.read_text() == theirs, pane.status)
+    pane.type('k')
+    check('k keeps mine', pane.wait(lambda: file.read_text() == want.replace('Mine.', 'My words.')), file.read_bytes())
+    # A version that cannot be merged: not UTF-8.
+    pane.type('More.')
+    pane.wait(lambda: 'edited' in pane.status)
+    pane.rest()
+    file.write_bytes(b'\xff\xfe\xfa')
+    check('a version that cannot be merged is said', pane.wait(lambda: 'not merged' in pane.status, 5), pane.status)
+    pane.key('s', CTRL)
+    asks = pane.wait(lambda: '[S]ave My Version' in pane.status)
+    pane.key(27)
+    pane.rest()
+    check('a save asks which one, Esc writes nothing', asks and file.read_bytes() == b'\xff\xfe\xfa', pane.status)
+    file.unlink()
+    folder.chmod(0o500)
+    pane.key('s', CTRL)
+    said = pane.wait(lambda: 'edited' in pane.status and len(pane.status) > 30, 5)
+    folder.chmod(0o700)
+    check('a save that fails says so and keeps the edits', said, pane.status)
+    pane.kill()
+
+
+@group
+def narrow(folder):
+    name = 'meeting notes of the long name kind.md'
+    file, pane = start(folder, name, 'Text.\n', size=(60, 12))
+    pane.type('a')
+    pane.wait(lambda: 'edited' in pane.status)
+    pane.key('q', CTRL)
+    check('60 columns, a long name: every answer to the close question is in view',
+          pane.wait(lambda: all(k in pane.status for k in ('[S]ave', '[D]iscard', '[Esc] Cancel')), 5) and len(pane.status) <= 60, pane.status)
+    pane.key(27)
+    pane.rest()
+    file.write_bytes(b'\xff\xfe\xfa')
+    pane.rest(.6)
+    pane.key('s', CTRL)
+    check('and to which version to keep',
+          pane.wait(lambda: all(k in pane.status for k in ('[S]ave My Version', '[L]oad Disk Version', '[Esc] Cancel')), 5) and len(pane.status) <= 60, pane.status)
+    pane.kill()
+    odd = folder / 'odd\x1b[31m\x9b5n.md'
+    odd.write_text('Text.\n')
+    pane = Pane(odd, folder / 'store/Seen').open()
+    pane.type('b')
+    pane.wait(lambda: 'edited' in pane.status)
+    check('a name with codes for the terminal is shown without them', 'odd?[31m?5n.md' in pane.status, pane.status)
+    pane.send('c\x1b[115;5u'.encode())
+    os.kill(pane.pid, signal.SIGTERM)
+    pane.ended()
+    pane.kill()
+    pane = Pane(odd, folder / 'store/Seen').open()
+    pane.key('q', CTRL)
+    pane.ended()
+    check('nor printed with them when it closes', 'odd?[31m?5n.md' in pane.text.replace('\r\n', ''), pane.text[-200:])
+    pane.kill()
+
+
+WIDE, PHONE = (COLUMNS, ROWS), (41, 19)
+TABLE = '|  |  |  |\n|---|---|---|\n|  |  |  |\n|  |  |  |'
+
+
+def ink(pane):
+    """The pixels, in the page, of the marks of notes: amber, unlike anything else."""
+    page, width = pane.seen(), pane.size[0] * CELL[0]
+    return [(x, y) for y in range(0, len(page) // (width * 4), 2) for x in range(0, width, 2)
+            if (lambda r, g, b: r > 230 and 150 < g < 225 and b < 160)(*page[(y * width + x) * 4:(y * width + x) * 4 + 3])]
+
+
+def tint(pane):
+    """Whether the page has the tint behind the words a note is about."""
+    page = pane.seen()
+    return sum(1 for at in range(0, len(page), 8) if all(abs(a - b) < 4 for a, b in zip(page[at:at + 3], (254, 242, 212))))
+
+
+def picture(pane, name):
+    if SAVE:
+        pane.rest()
+        png(SAVE / f'{name}.png', pane.size[0] * CELL[0], pane.seen())
+        (SAVE / f'{name}.txt').write_text(pane.status + '\n')
+
+
+def notes_at(folder, size):
+    at = f'{size[0]}×{size[1]}'
+    text = '# Title\n\nHello world.\n\nLast line here.\n'
+    file, pane = start(folder, f'notes {size[0]}.md', text, size=size)
+    saved = lambda want: pane.wait(lambda: file.read_text() == want, 6)
+    check(f'{at}: Note and Send are in the last row', all(w in pane.status for w in ('Note', 'Send')) and 'Table' not in pane.status and len(pane.status) <= size[0]
+          and ('⌃N Note  ⌃G Send' in pane.status), pane.status)
+    # "world" selected, a note on it, by key, with accents, an undo of its own and a paste.
+    pane.arrow('A', CMD)
+    pane.arrow('B', times=2)
+    pane.arrow('C', ALT, times=1)
+    pane.arrow('C')
+    pane.arrow('C', ALT | SHIFT)
+    pane.rest()
+    page = pane.page()
+    pane.key('n', CTRL)
+    check(f'{at}: ctrl+n opens a field in the page', pane.wait(lambda: pane.page() != page, 5))
+    pane.type('é à la')
+    pane.rest()
+    pane.send('\x1b[200~ façon\x1b[201~'.encode())
+    pane.rest()
+    pane.key('z', CTRL)
+    pane.rest()
+    pane.send('\x1b[200~ mode\x1b[201~'.encode())
+    pane.arrow('D', SHIFT, times=4)
+    pane.type('ville')
+    picture(pane, f'note-{size[0]}' + ('-dark' if pane.dark else ''))
+    check(f'{at}: nothing goes to the text while it is typed', 'saved' in pane.status, pane.status)
+    pane.send(b'\r')
+    pane.key('s', CTRL)
+    want = text.replace('world', 'world<!-- note: "world": é à la ville -->')
+    check(f'{at}: Return puts the note after the selection', saved(want), file.read_bytes())
+    pane.rest()
+    check(f'{at}: it is its mark at once, the caret still next to it, and the words it is on have a tint',
+          ink(pane) and (pane.dark or tint(pane) > 200), (len(ink(pane)), tint(pane)))
+    picture(pane, f'note-kept-{size[0]}' + ('-dark' if pane.dark else ''))
+    # One left by Esc, opened by a click on the word.
+    pane.rest()
+    pane.tap('Note')
+    pane.rest()
+    pane.type('not kept')
+    pane.key(27)
+    pane.type('X')
+    pane.key('s', CTRL)
+    check(f'{at}: Esc leaves the text, and the keys go back to it', saved(want.replace('-->', '-->X')), file.read_bytes())
+    pane.key('z', CTRL)
+    pane.key('s', CTRL)
+    saved(want)
+    # The mark of the note, away from the caret: a click opens the note, to change it.
+    pane.arrow('B', CMD)
+    pane.rest()
+    marks = ink(pane)
+    check(f'{at}: the note has its mark', marks)
+    middle = (sum(x for x, _ in marks) // len(marks), sum(y for _, y in marks) // len(marks))
+    pane.click(*middle)
+    pane.rest()
+    pane.type(' é')
+    pane.send(b'\r')
+    pane.key('s', CTRL)
+    want = want.replace('ville', 'ville é')
+    check(f'{at}: a click on a note opens it, and Return keeps the change', saved(want), file.read_bytes())
+    # Opened again, half typed, and a click in the text far from it: kept, as in the app.
+    time.sleep(.6)
+    pane.click(*middle)
+    pane.rest()
+    pane.type(' --')
+    pane.send(b'\r')
+    check(f'{at}: a note that cannot be kept stays open, and the last row says why', pane.wait(lambda: 'cannot hold --' in pane.status, 5), pane.status)
+    # As in the app's field, a dash may have become a long one meanwhile: the word before goes too.
+    pane.arrow('D', ALT | SHIFT)
+    pane.rest()
+    pane.type('é ok')
+    pane.rest()
+    pane.click(size[0] * CELL[0] // 2, (size[1] - 2) * CELL[1])
+    pane.key('s', CTRL)
+    want = want.replace('ville é', 'ville é ok')
+    check(f'{at}: a click elsewhere keeps the note', saved(want), file.read_bytes())
+    # Its bin.
+    time.sleep(.6)
+    pane.rest()
+    page = pane.seen()
+    pane.click(*middle)
+    pane.rest()
+    width, after = size[0] * CELL[0], pane.seen()
+    changed = [(x, y) for y in range(0, len(page) // (width * 4), 2) for x in range(0, width, 4)
+               if abs(page[(y * width + x) * 4] - after[(y * width + x) * 4]) > 24]
+    # The card, without its shadow: the bin is at its right end, on its first line.
+    right, top = max(x for x, y in changed if y > middle[1]), min(y for x, y in changed if y > middle[1] + 24)
+    picture(pane, f'note-open-{size[0]}')
+    for x in range(right - 24, right - 48, -8):
+        pane.click(x, top + 34)
+        time.sleep(.6)
+        pane.rest()
+        if pane.status and 'edited' in pane.status:
+            break
+    pane.key('s', CTRL)
+    check(f'{at}: its bin takes the note out', saved(text), file.read_bytes())
+    pane.kill()
+
+
+@group
+def notes(folder):
+    notes_at(folder, WIDE)
+
+
+@group
+def notes_phone(folder):
+    notes_at(folder, PHONE)
+    # Where a note or a table cannot go.
+    file, pane = start(folder, 'a.yaml', 'a: 1\n', size=PHONE)
+    pane.key('n', CTRL)
+    check('no note in YAML: said', pane.wait(lambda: 'No notes in YAML' in pane.status, 5), pane.status)
+    pane.key('t', CTRL)
+    check('no table in YAML: said', pane.wait(lambda: 'No tables in YAML' in pane.status, 5), pane.status)
+    pane.key('k', CMD)
+    check('a key of the app the pane has not: said', pane.wait(lambda: 'Not in the pane yet' in pane.status, 5), pane.status)
+    pane.key('k', CMD)
+    check('once', pane.wait(lambda: 'Not in' not in pane.status, 5), pane.status)
+    pane.kill()
+    long = 'a very long name for a plan of the week.md'
+    file, pane = start(folder, long, 'a\n', size=PHONE)
+    check('41 columns, a long name: the two words stay', all(w in pane.status for w in ('…', 'saved', 'Note', 'Send')) and len(pane.status) <= 41, pane.status)
+    pane.kill()
+    # Closed from outside with a note half typed. Once more with its place gone, the file being all code now.
+    for how, typed in (('kept', 'half é typed'), ('its place gone', 'half é typed')):
+        text = 'One line.\n'
+        file, pane = start(folder, f'half {how}.md', text, size=PHONE)
+        pane.arrow('F')
+        pane.key('n', CTRL)
+        pane.type(typed)
+        pane.rest()
+        if how != 'kept':
+            text = '    all code\n    now\n'
+            page = pane.page()
+            file.write_text(text)
+            pane.wait(lambda: pane.page() != page)
+            pane.rest()
+        os.kill(pane.pid, signal.SIGHUP)
+        pane.ended()
+        copies = [p.read_text() for p in (folder / 'store/Recovered').rglob('*.md') if p.name.endswith(file.name)]
+        check(f'closed from outside, a note half typed ({how}): in the copy, the file unchanged',
+              len(copies) == 1 and typed in copies[0] and (f'<!-- note: {typed} -->' in copies[0]) == (how == 'kept') and file.read_text() == text, copies)
+        pane.kill()
+
+
+def tables_at(folder, size):
+    at = f'{size[0]}×{size[1]}'
+    text = '# Title\n\nIntro.\n'
+    made = '# Title\n\nIntro.\n\n' + TABLE + '\n'
+    for how in ('key', 'pick', 'filter', 'click', 'typed'):
+        file, pane = start(folder, f'table {how} {size[0]}.md', text if how == 'key' else text + '\n', size=size)
+        want = made.replace('|  |', '| a |', 1)
+        if how == 'key':
+            pane.arrow('A', CMD)
+            pane.arrow('B', times=2)
+            pane.key('t', CTRL)
+        else:
+            want = want[:-1]
+            pane.arrow('B', CMD)
+            pane.rest()
+            page = pane.page()
+            pane.type('/' if how != 'typed' else '/table')
+            pane.rest()
+            check(f'{at}: / opens a list in the page', pane.page() != page) if how == 'pick' else None
+            if how == 'pick':
+                picture(pane, f'slash-{size[0]}')
+                pane.arrow('B', times=10)
+                pane.arrow('A')
+                pane.rest()
+                picture(pane, f'slash-moved-{size[0]}')
+            if how in ('filter', 'click'):
+                pane.type('tab')
+                pane.rest()
+            if how == 'click':
+                # The first row of the list is the one in the accent colour.
+                shown, width = pane.seen(), size[0] * CELL[0]
+                blue = [(x, y) for y in range(0, len(shown) // (width * 4), 2) for x in range(0, width, 4)
+                        if shown[(y * width + x) * 4 + 2] > 200 and shown[(y * width + x) * 4] < 80]
+                check(f'{at}: its first row is selected', blue)
+                pane.click(sum(x for x, _ in blue) // len(blue), sum(y for _, y in blue) // len(blue))
+            else:
+                pane.send(b'\r')
+        pane.rest()
+        pane.type('a')
+        picture(pane, f'table-{size[0]}') if how == 'key' else None
+        pane.key('s', CTRL)
+        check(f'{at}: a table, by {how}, the caret in its first cell', pane.wait(lambda: file.read_text() == want, 6), file.read_bytes())
+        pane.kill()
+    file, pane = start(folder, f'table esc {size[0]}.md', text, size=size)
+    pane.arrow('B', CMD)
+    pane.type('/tab')
+    pane.rest()
+    pane.key(27)
+    pane.type(' x')
+    pane.key('s', CTRL)
+    check(f'{at}: Esc closes the list and leaves what was typed', pane.wait(lambda: file.read_text() == text + '/tab x', 6), file.read_bytes())
+    (folder / 'other.md').write_text('Other.\n')
+    pane.type(' @oth')
+    pane.rest(.8)
+    picture(pane, f'mention-{size[0]}')
+    pane.send(b'\r')
+    pane.key('s', CTRL)
+    check(f'{at}: @ finds a file and Return links it', pane.wait(lambda: '(other.md)' in file.read_text(), 6), file.read_bytes())
+    pane.kill()
+
+
+@group
+def tables(folder):
+    tables_at(folder, WIDE)
+
+
+@group
+def tables_phone(folder):
+    tables_at(folder, PHONE)
+
+
+REX = """#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+home = Path(__file__).resolve().parents[1]
+args = [a for a in sys.argv[1:] if a != '--autostart=false']
+with open(home / 'calls', 'a') as f:
+    f.write(json.dumps([Path(__file__).name] + args) + '\\n')
+if Path(__file__).name == 'codex':
+    sys.exit(0)
+blocks = json.loads((home / 'rex.json').read_text())
+where = lambda name: {'block_id': name, 'window_id': blocks[name]['tab']}
+if args[:2] == ['block', 'inspect']:
+    if args[2] not in blocks:
+        sys.exit(1)
+    print(json.dumps({'session_id': 'session:1', 'block': where(args[2])}))
+elif args[:2] == ['block', 'ls']:
+    print(json.dumps({'blocks': [where(name) for name in blocks]}))
+elif args[:3] == ['api', 'call', 'block.method']:
+    call = json.loads(args[3])
+    print(json.dumps(blocks[call['block_id']].get(call['method'], {})))
+elif args[0] == 'ls':
+    print(json.dumps({'sessions': [{'session_id': 'session:1'}]}))
+"""
+
+
+class Tab:
+    """A home of its own with stand-ins for Rex, Claude and Codex: what each pane runs is made up here."""
+
+    def __init__(self, folder, name):
+        self.home = folder / name
+        (self.home / 'bin').mkdir(parents=True)
+        for tool in ('rex', 'codex'):
+            path = self.home / 'bin' / tool
+            path.write_text(REX)
+            path.chmod(0o755)
+        self.blocks, self.programs, self.locks = {'block:me': {'tab': 'window:1'}}, [], []
+        self.records = self.home / 'Library/Application Support/com.clementrog.plain/Handoff'
+        self.env = {'HOME': str(self.home), 'CFFIXED_USER_HOME': str(self.home), 'REX_BLOCK': 'block:me'}
+        self.write()
+
+    def write(self):
+        (self.home / 'rex.json').write_text(json.dumps(self.blocks))
+
+    def agent(self, kind, block, tab='window:1', state='idle', session=None, title=''):
+        """An agent in a pane, a real process so that its number is one."""
+        session = session or f'{len(self.programs):08d}-0000-4000-8000-000000000000'
+        program = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'],
+                                   env={'PATH': os.environ['PATH'], 'REX_BLOCK': block, 'REX_SESSION': 'session:1'})
+        self.programs.append(program)
+        owner = {'pid': program.pid, 'name': kind}
+        app = {'claude': 'claude-code', 'codex': 'codex'}[kind]
+        self.blocks[block] = {'tab': tab, 'title': {'title': title}, 'process': {'foreground': {'pid': program.pid, 'cwd': str(self.home)}},
+                              'program_status': {'records': [{'state': state, 'app': app, 'effective_app': app, 'owner': owner}]}}
+        if kind == 'claude':
+            sessions = self.home / '.claude/sessions'
+            sessions.mkdir(parents=True, exist_ok=True)
+            (sessions / f'{program.pid}.json').write_text(json.dumps({'pid': program.pid, 'sessionId': session, 'startedAt': time.time() * 1000}))
+        elif session != 'none':
+            self.blocks[block]['program_resume_records'] = {'records': [{'owner': owner, 'program': 'codex', 'command': ['/x/codex', 'resume', session]}]}
+            locks = self.home / '.codex/thread-writer-locks'
+            locks.mkdir(parents=True, exist_ok=True)
+            lock = open(locks / f'{session}.lock', 'w')
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.locks.append(lock)
+        self.write()
+        return session
+
+    def wrote(self, file, kind, session, block=None):
+        """The record of a write, as an agent's hook leaves it for the installed Plain."""
+        self.records.mkdir(parents=True, exist_ok=True)
+        with open(self.records / 'writers.jsonl', 'a') as f:
+            f.write(json.dumps({'path': str(file), 'agent': kind, 'session': session, 'cwd': str(self.home), 'time': time.time()} |
+                               ({'rexBlock': block, 'rexSession': 'session:1'} if block else {})) + '\n')
+
+    def calls(self):
+        path = self.home / 'calls'
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def typed(self):
+        """What was typed in which pane."""
+        calls = [json.loads(c[4]) for c in self.calls() if c[:4] == ['rex', 'api', 'call', 'block.method']]
+        return [(c['block_id'], c['args']['data']) for c in calls if c['method'] == 'write']
+
+    def queued(self):
+        return [c for c in self.calls() if c[0] == 'codex']
+
+    def reached(self):
+        return self.typed() or self.queued() or [c for c in self.calls() if c[1] in ('window', 'new')]
+
+    def close(self):
+        for program in self.programs:
+            program.kill()
+            program.wait()
+        for lock in self.locks:
+            lock.close()
+
+
+@contextlib.contextmanager
+def sending(folder, name, size, set_up=lambda tab, file: None):
+    """A pane on a file with one edit and one note in it, not saved, in a tab of its own."""
+    tab = Tab(folder, f'{name} {size[0]}')
+    file = tab.home / 'plan.md'
+    set_up(tab, file)
+    file.write_text('# Plan\n\nHello world.\n\nLast.\n')
+    pane = Pane(file, tab.home / 'store/Seen', size=size, env=tab.env).open()
+    try:
+        pane.arrow('B', CMD)
+        pane.type('Mine.')
+        pane.arrow('A', CMD)
+        pane.arrow('B', times=2)
+        pane.arrow('C', CMD)
+        pane.key('n', CTRL)
+        pane.type('do é this')
+        pane.rest()
+        yield tab, file, pane
+    finally:
+        pane.kill()
+        tab.close()
+
+
+def send_at(folder, size):
+    at = f'{size[0]}×{size[1]}'
+    text = '# Plan\n\nHello world.<!-- note: do é this -->\n\nLast.\nMine.'
+
+    def line(tab, file):
+        """The one line an agent gets, and what its handoff file says."""
+        sent = list((tab.home / 'Library/Application Support/com.clementrog.plain.dev/Handoff/Sent').glob('*.md'))
+        return (f'I edited {os.path.realpath(file)} in Plain. My changes and open notes are in {str(sent[0]).removeprefix('/private')}. Keep my edits, apply my notes, then delete each note you did.',
+                sent[0].read_text()) if len(sent) == 1 else (None, '')
+
+    # With the note's field still open: Send keeps it, saves, and sends.
+    with sending(folder, 'claude', size, lambda tab, file: tab.agent('claude', 'block:c')) as (tab, file, pane):
+        pane.key('g', CTRL)
+        check(f'{at}: sent to the Claude beside, and said', pane.wait(lambda: 'Sent to Claude: ' in pane.status and '1 note' in pane.status), pane.status)
+        picture(pane, f'sent-{size[0]}')
+        words, handoff = line(tab, file)
+        check(f'{at}: saved first, then the one line and Return, in its pane', file.read_text() == text and tab.typed() == [('block:c', words), ('block:c', '\r')],
+              (file.read_bytes(), tab.typed()))
+        check(f'{at}: its handoff holds the change and the note', '+Mine.' in handoff and 'do é this' in handoff and 'last wrote' not in handoff, handoff)
+        check(f'{at}: nothing is written in the record of the installed Plain', not tab.records.exists())
+    with sending(folder, 'two', size, lambda tab, file: (tab.agent('claude', 'block:c'), tab.agent('codex', 'block:x'))) as (tab, file, pane):
+        pane.rest()
+        pane.key(27)
+        pane.rest()
+        pane.tap('Send')
+        check(f'{at}: two beside: asked which, nothing sent yet', pane.wait(lambda: '[1] Claude' in pane.status and '[2] Codex' in pane.status and '[Esc]' in pane.status)
+              and not tab.reached(), (pane.status, tab.reached()))
+        picture(pane, f'which-{size[0]}')
+        pane.key(27)
+        check(f'{at}: Esc sends nothing', pane.wait(lambda: 'Nothing sent' in pane.status) and not tab.reached(), pane.status)
+        pane.key('d', CMD | SHIFT)
+        pane.wait(lambda: '[2] Codex' in pane.status)
+        pane.tap('[2] Codex')
+        sent = pane.wait(lambda: 'Sent to Codex: 1 change' in pane.status)
+        check(f'{at}: a click on Codex queues it in its conversation, and only there', sent and not tab.typed() and tab.queued() ==
+              [['codex', 'queue', '--thread', '00000001-0000-4000-8000-000000000000', '--message', line(tab, file)[0]]], (pane.status, tab.reached()))
+    with sending(folder, 'known', size, lambda tab, file: tab.wrote(file, 'claude', tab.agent('claude', 'block:far', tab='window:2'), 'block:far')) as (tab, file, pane):
+        before = {p: p.read_bytes() for p in tab.records.iterdir()}
+        pane.key('g', CTRL)
+        check(f'{at}: none beside: the session that wrote the file, in another tab', pane.wait(lambda: 'Sent to Claude: ' in pane.status)
+              and [b for b, _ in tab.typed()] == ['block:far'] * 2, (pane.status, tab.typed()))
+        check(f'{at}: the record is only read', {p: p.read_bytes() for p in tab.records.iterdir()} == before)
+    with sending(folder, 'none', size, lambda tab, file: tab.agent('claude', 'block:far', tab='window:2')) as (tab, file, pane):
+        pane.key('g', CTRL)
+        check(f'{at}: none beside and none known: nothing sent, and why', pane.wait(lambda: 'Nothing sent: no agent in this tab' in pane.status)
+              and not tab.reached() and file.read_text() == text, (pane.status, tab.reached()))
+        picture(pane, f'none-{size[0]}')
+    for kind in ('claude', 'codex'):
+        with sending(folder, f'asks {kind}', size, lambda tab, file: tab.agent(kind, 'block:q', state='blocked')) as (tab, file, pane):
+            pane.key('g', CTRL)
+            check(f'{at}: a {kind} waiting on a question gets nothing', pane.wait(lambda: 'waiting on a question' in pane.status) and not tab.reached(),
+                  (pane.status, tab.reached()))
+
+
+@group
+def send(folder):
+    send_at(folder, WIDE)
+
+
+@group
+def send_phone(folder):
+    send_at(folder, PHONE)
+
+
+@group
+def send_guards(folder):
+    # A Codex nothing was said to yet; two Claudes, told apart by name; a Claude that changed conversation.
+    with sending(folder, 'fresh', PHONE, lambda tab, file: tab.agent('codex', 'block:x', session='none')) as (tab, file, pane):
+        pane.key('g', CTRL)
+        check('a Codex with no conversation yet gets nothing, and it is said', pane.wait(lambda: 'Codex has no conversation yet' in pane.status) and not tab.reached(), pane.status)
+    with sending(folder, 'twins', PHONE, lambda tab, file: (tab.agent('claude', 'block:a', title='Fix login'), tab.agent('claude', 'block:b', title='Write docs'))) as (tab, file, pane):
+        pane.key('g', CTRL)
+        check('two Claudes: by the names of their panes', pane.wait(lambda: '[1] Fix lo' in pane.status and '[2] Write ' in pane.status and '[Esc] Cancel' in pane.status), pane.status)
+        # The first one moved to another program meanwhile.
+        tab.blocks['block:a']['process']['foreground']['pid'] = 1
+        tab.write()
+        pane.type('1')
+        check('an agent that left since gets nothing', pane.wait(lambda: 'Nothing sent' in pane.status) and not tab.reached(), (pane.status, tab.reached()))
+        # Closed with the question open: nothing goes.
+        tab.blocks['block:a']['process']['foreground']['pid'] = tab.programs[0].pid
+        tab.write()
+        pane.key('g', CTRL)
+        pane.wait(lambda: '[2]' in pane.status)
+        os.kill(pane.pid, signal.SIGHUP)
+        pane.ended()
+        check('closed from outside at the question: nothing sent, and it ends', pane.end is not None and not tab.reached(), (pane.end, tab.reached()))
+
+
+def changes(file, store):
+    """What `Plain --changes` tells an agent."""
+    return subprocess.run([PLAIN, '--changes', file], capture_output=True, text=True, env=dict(os.environ, PLAIN_STORE=str(store))).stdout
+
+
+def edited(diff):
+    """The lines a diff takes away and adds."""
+    return [line for line in diff.splitlines()[2:] if line[0] in '-+']
+
+
+@group
+def two_panes(folder):
+    """One file in two panes: what is saved in either is the user's, what an agent writes is not."""
+    lines = ['# List', '', 'Agent 0.'] + [f'- item {i}' for i in range(10)]
+    file, one = start(folder, 'two.md', ''.join(line + '\n' for line in lines))
+    store = folder / 'store/Seen'
+    two = Pane(file, store).open()
+    shown = {one: one.page(), two: two.page()}
+
+    def both():
+        """Until each pane shows the file as it is now."""
+        for pane in (one, two):
+            pane.wait(lambda: pane.page() != shown[pane], 5)
+            pane.rest(.2)
+            shown[pane] = pane.page()
+
+    def save(pane, text):
+        """The user types a line at the end of the file and saves."""
+        before = file.read_text()
+        pane.arrow('B', CMD)
+        pane.type(text + '\r')
+        pane.wait(lambda: 'edited' in pane.status)
+        pane.key('s', CTRL)
+        return pane.wait(lambda: file.read_text() == before + text + '\n')
+
+    # Saves in one pane, then in the other, with an agent's write after each five.
+    lost, taken, mine = [], [], []
+    for turn in range(20):
+        pane = (one, two)[turn // 2 % 2 ^ turn % 2]
+        saved = save(pane, f'Mine {turn}.')
+        mine.append(f'+Mine {turn}.')
+        both()
+        found = edited(changes(file, store))
+        if not saved or found != mine:
+            lost.append((turn, saved, found))
+        if turn % 5 == 4:
+            if turn % 2:
+                # Right after a save: the panes have not read it yet.
+                save(pane, 'Mine, just before.')
+            file.write_text(file.read_text().replace('Agent ', 'Agent 1'))
+            both()
+            said = changes(file, store)
+            if not said.startswith('Nothing'):
+                taken.append((turn, said))
+            mine = []
+    check('two panes: each of 20 saves is the user\'s, in either pane', not lost, lost)
+    check('two panes: an agent\'s write between two saves is not', not taken, taken)
+
+    # Not saved in one pane when the other one saves: merged, then saved.
+    two.arrow('B', CMD)
+    two.type('Kept in the second.\r')
+    two.wait(lambda: 'edited' in two.status)
+    text = file.read_text()
+    one.arrow('A', CMD)
+    one.type('First. ')
+    one.wait(lambda: 'edited' in one.status)
+    one.key('s', CTRL)
+    one.wait(lambda: file.read_text() != text)
+    two.rest(1)
+    two.key('s', CTRL)
+    want = text.replace('# List', 'First. # List') + 'Kept in the second.\n'
+    merged = two.wait(lambda: file.read_text() == want, 5)
+    found = edited(changes(file, store))
+    check('two panes: a save merged into edits in the other pane, then saved there: both are the user\'s',
+          merged and found == ['-# List', '+First. # List', '+Kept in the second.'], (two.status, found))
+    one.kill()
+    two.kill()
+
+
+@group
+def two_panes_send(folder):
+    """A list item deleted and saved, then a note on another line and Send, with the file in a second pane."""
+    tab = Tab(folder, 'home')
+    file = tab.home / 'plan.md'
+    tab.agent('claude', 'block:c')
+    file.write_text('# Plan\n\n- one\n- two\n- three\n\nLast.\n')
+    one, two = (Pane(file, tab.home / 'store/Seen', env=tab.env).open() for _ in range(2))
+    try:
+        page = two.page()
+        one.arrow('A', CMD)
+        one.arrow('B', times=3)
+        one.arrow('B', SHIFT)
+        one.key(127)
+        one.wait(lambda: 'edited' in one.status)
+        one.key('s', CTRL)
+        saved = one.wait(lambda: file.read_text() == '# Plan\n\n- one\n- three\n\nLast.\n')
+        two.wait(lambda: two.page() != page, 5)
+        two.rest()
+        one.arrow('B', CMD)
+        one.arrow('D')
+        one.key('n', CTRL)
+        one.type('shorter')
+        one.key('g', CTRL)
+        sent = one.wait(lambda: 'Sent to Claude: 2 changes · 1 note' in one.status)
+        files = list((tab.home / 'Library/Application Support/com.clementrog.plain.dev/Handoff/Sent').glob('*.md'))
+        handoff = files[0].read_text() if len(files) == 1 else ''
+        check('two panes: Send tells the line deleted and the note', saved and sent and '\n-- two\n' in handoff and 'shorter' in handoff,
+              (file.read_bytes(), one.status, handoff))
+        two.rest(1)
+        found = edited(changes(file, tab.home / 'store/Seen'))
+        check('two panes: and so does --changes after it', found[:1] == ['-- two'], found)
+    finally:
+        one.kill()
+        two.kill()
+        tab.close()
+
+
+@group
+def still(folder):
+    text = 'First line.\n\n' + ''.join('#' * level + ' Title here\n\n' for level in range(1, 5)) + 'Last line.\n'
+    for size in (PHONE, (53, 24), (COLUMNS, ROWS)):
+        file, pane = start(folder, f'still-{size[0]}.md', text, size=size)
+        pane.send(b'\x1b[O')
+        pane.rest()
+        line, page = size[0] * CELL[0], pane.seen()
+
+        def ink(page, y):
+            return [x for x in range(line) if page[(y * line + x) * 4] < 90]
+        rows = [y for y in range(len(page) // 4 // line) if ink(page, y)]
+        # The rows of each line of text: more than 6 empty ones between two.
+        lines = [[rows[0], rows[0]]]
+        for y in rows:
+            lines[-1][1] = y if y - lines[-1][1] <= 6 else lines[-1][1]
+            if y > lines[-1][1]:
+                lines.append([y, y])
+        end = lambda page, top, bottom: max(max(ink(page, y), default=0) for y in range(top, bottom + 1))
+        pane.send(b'\x1b[I')
+        moved = []
+        for top, bottom in lines[1:5]:
+            before = end(page, top, bottom)
+            pane.click(before - 30, (top + bottom) // 2, 2)
+            pane.rest(.6)
+            moved.append(end(pane.seen(), top, bottom) - before)
+        check(f'{size[0]} columns: a double click on a heading, level 1 to 4, moves nothing', len(moved) == 4 and max(map(abs, moved)) <= 2, moved)
+        pane.kill()
+
+
+@group
+def refusals(folder):
+    run = lambda *a: subprocess.run([PLAIN, '--pane', *a], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20,
+                                    env=dict(os.environ, PLAIN_STORE=str(folder / 'store/Seen')))
+    file = folder / 'a.md'
+    file.write_text('a\n')
+    check('not in a terminal: says so', run(file).returncode == 1 and 'terminal' in run(file).stdout)
+    check('a file that is not there: says so, makes nothing', run(folder / 'none.md').returncode == 1 and not (folder / 'none.md').exists())
+    pane = Pane(file, folder / 'store/Seen')
+    pane.graphics = lambda keys, payload: None
+    pane.ended()
+    check('a terminal without pictures: says so and leaves it as it was', pane.end == 1 and 'pictures' in pane.text and not pane.modes - {'25'}, (pane.end, pane.text[-200:]))
+    pane.kill()
+
+
+def main():
+    global SAVE
+    words = sys.argv[1:]
+    if '--save' in words:
+        at = words.index('--save')
+        SAVE = Path(words[at + 1])
+        SAVE.mkdir(parents=True, exist_ok=True)
+        del words[at:at + 2]
+    names = words or list(CHECKS)
+    began = time.time()
+    with tempfile.TemporaryDirectory(prefix='plain-pane-') as root, concurrent.futures.ThreadPoolExecutor(5) as pool:
+        def run(name):
+            folder = Path(root).resolve() / name
+            folder.mkdir()
+            try:
+                CHECKS[name](folder)
+            except Exception as error:
+                check(f'{name} ran to its end', False, repr(error))
+        list(pool.map(run, names))
+    failed = [name for ok, name in results if not ok]
+    print(f'PANE: {len(results) - len(failed)} passed, {len(failed)} failed  ({time.time() - began:.0f} s)')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -33,6 +33,14 @@ if arguments.first == "--changes" { exit(Changes.run(Array(arguments.dropFirst()
 if arguments.first == "--notes" { exit(MainActor.assumeIsolated { Handoff.runNotes(Array(arguments.dropFirst())) }) }
 if arguments.first == "--diagram" { exit(DiagramCommand.run(Array(arguments.dropFirst()))) }
 
+// `Plain --pane file.md`: the editor in a terminal pane, with no window. See PaneSession.swift.
+if arguments.first == "--pane" { exit(MainActor.assumeIsolated { PaneSession.run(Array(arguments.dropFirst())) }) }
+
+// Plain's plugin for Rex (RexPlugin.swift), and the list it shows (RexFiles.swift): no app.
+if arguments.first == "--add-to-rex" { exit(RexPlugin.run(adding: true)) }
+if arguments.first == "--remove-from-rex" { exit(RexPlugin.run(adding: false)) }
+if arguments.first == "--rex-files" { exit(RexFiles.run(Array(arguments.dropFirst()))) }
+
 if arguments.first == "--selftest" {
     let unknown = MainActor.assumeIsolated { SelfTest.unknownGroups(in: Array(arguments.dropFirst())) }
     if !unknown.isEmpty {
@@ -55,7 +63,7 @@ if let status = Checks.runHeadless(arguments) {
 
 // A check command that is not known must not open the app in its place.
 if let first = arguments.first, first.hasPrefix("--"), !["--selftest", "--bench", "--tour", "--film"].contains(first) {
-    print("Plain: unknown command \(first). Known: --roundtrip --render --render-shortcuts --dump --check-files --check-styles --check-changes --check-seen --check-merge --check-handoff --changes --notes --diagram --wait --open --owner --deliver --open-session --send --record-write --record-stop --wait-turn --bench --selftest --tour --film --feedback")
+    print("Plain: unknown command \(first). Known: --roundtrip --render --render-shortcuts --dump --check-files --check-styles --check-changes --check-seen --check-merge --check-handoff --changes --notes --diagram --pane --add-to-rex --remove-from-rex --rex-files --wait --open --owner --deliver --open-session --send --record-write --record-stop --wait-turn --bench --selftest --tour --film --feedback")
     exit(2)
 }
 

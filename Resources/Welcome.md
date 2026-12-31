@@ -5,8 +5,8 @@ Plain shows Markdown without its markers, and the text stays the file, byte for 
 ## Reading and writing
 
 - Type Markdown as usual. The styling follows as you type.
-- A file changes only when you save it, with ⌘S. Nothing is saved by itself.
-- When an agent rewrites a file you have open, Plain reloads it. With unsaved edits, it keeps your text and asks before a save.
+- Your edits are saved when you go to another tab or app, close the tab or quit, never while you type. ⌘S saves at once.
+- When an agent rewrites a file you have open, Plain reloads it. If you are typing, it merges the two, and shows you both versions where you changed the same words.
 - ⌘-click a link to open it: [the Markdown syntax](https://daringfireball.net/projects/markdown/syntax).
 - YAML files, `.yml` and `.yaml`, open too. They are shown as typed, and Tab types two spaces.
 
@@ -30,7 +30,7 @@ Every file opens as a tab of one window. ⌘← and ⌘→ go to the previous an
 A code block has a copy button at its top right.
 ```
 
-No settings, no images, no autosave: on purpose.
+No settings, no themes: on purpose.
 
 ## Make Plain your Markdown app
 

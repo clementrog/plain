@@ -147,7 +147,22 @@ package enum Theme {
 
     /// Behind inline code, and across the lines of a code block.
     static let codeBackground = NSColor.quaternaryLabelColor
-    static let codeBlockBackground = NSColor.quinaryLabel
+    /// The page is in a terminal's pane, on the terminal's own background. The faint fills and lines of
+    /// a window are lost there, so these are stronger, and a code block has an edge.
+    package static var inPane = false
+    private static func veil(dark: CGFloat, light: CGFloat) -> NSColor {
+        NSColor(name: nil) {
+            $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: dark) : NSColor(white: 0, alpha: light)
+        }
+    }
+    private static let paneFill = veil(dark: 0.08, light: 0.045), paneHeader = veil(dark: 0.13, light: 0.075), paneLine = veil(dark: 0.24, light: 0.19)
+    private static let paneLabel = veil(dark: 0.75, light: 0.65)
+    static var codeBlockBackground: NSColor { inPane ? paneFill : .quinaryLabel }
+    static var tableHeaderBackground: NSColor { inPane ? paneHeader : codeBlockBackground }
+    static var line: NSColor { inPane ? paneLine : .separatorColor }
+    /// The language of a code block, and its copy button.
+    static var fenceLabel: NSColor { inPane ? paneLabel : .tertiaryLabelColor }
+    static var copyIcon: NSColor { inPane ? paneLabel : .secondaryLabelColor }
     /// How far the text of a code block starts in from the left of its band.
     package private(set) static var codeInset: CGFloat = 12
 
@@ -182,6 +197,7 @@ package enum Theme {
     package static let textInset = CGSize(width:20,height:14)
     static let columnWidth: CGFloat = 10000
     static let codeBackground = UIColor.quaternaryLabel
+    static let noteTint = UIColor { UIColor(red:0.98,green:0.75,blue:0.22,alpha:$0.userInterfaceStyle == .dark ? 0.17 : 0.20) }
     static let codeBlockBackground = UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.07) : UIColor(white:0.96,alpha:1) }
     package static func scaled(_ value: CGFloat) -> CGFloat { value * fontSize / actualSize }
     package static func headingStep(level: Int) -> CGFloat { scaled(level == 1 ? 7 : level == 2 ? 3 : 0) }

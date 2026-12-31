@@ -20,6 +20,7 @@ enum SeenChecks {
     }
 
     static func run(_ arguments: [String]) -> Int32 {
+        if arguments.count == 2, arguments[0] == "beside" { return beside(arguments[1]) }
         folder = FileCodec.resolve(FileManager.default.temporaryDirectory.appendingPathComponent("plain-seen-\(UUID().uuidString.prefix(8))"))
         SeenStore.folder = folder.appendingPathComponent("store")
         Document.settleTime = 0.02
@@ -27,6 +28,7 @@ enum SeenChecks {
         baselines()
         changesCommand()
         renames()
+        twoPlains()
         try? FileManager.default.removeItem(at: folder)
         print("SEEN: \(passed) passed, \(failures.count) failed")
         return failures.isEmpty ? 0 : 1
@@ -355,6 +357,85 @@ enum SeenChecks {
         check("--changes: saved as over someone's file, the diff is from that file",
               over.out.contains("+Mine.\n") && over.out.contains(" Someone's text.\n") && !over.out.contains("/dev/null"), over.out)
         mine.close()
+    }
+
+    // MARK: Two Plains on one file
+
+    /// `Plain --check-seen beside <file>`: another Plain, for `twoPlains`, with the file in a tab. It tells the
+    /// size of each version it has read and noted, and how many changes it marks, and ends when its input does.
+    private static func beside(_ file: String) -> Int32 {
+        Document.settleTime = 0.02
+        guard let document = open(URL(fileURLWithPath: file)) else { return 1 }
+        DispatchQueue.global().async {
+            while readLine() != nil {}
+            exit(0)
+        }
+        var told: String?
+        while true {
+            if document.content.string != told {
+                told = document.content.string
+                SeenStore.flush()
+                print("read \(document.content.string.utf8.count), marked \(editor(document).changeCount)")
+                fflush(stdout)
+            }
+            spin(0.02)
+        }
+    }
+
+    /// Each save is noted late here, long after the other Plain saw the file change: the order that lost his edits.
+    private static func twoPlains() {
+        let first = "- one\n- two\n- three\n"
+        let url = write("two/list.md", first)
+        guard let document = open(url) else { return check("two Plains: opens", false) }
+        let other = Process(), input = Pipe(), output = Pipe()
+        other.executableURL = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
+        other.arguments = ["--check-seen", "beside", url.path]
+        other.environment = ProcessInfo.processInfo.environment.merging(["PLAIN_STORE": SeenStore.folder.path]) { $1 }
+        other.standardInput = input
+        other.standardOutput = output
+        var told = ""
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let new = String(decoding: handle.availableData, as: UTF8.self)
+            DispatchQueue.main.async { told += new }
+        }
+        do { try other.run() } catch { return check("two Plains: the other one starts", false, "\(error)") }
+        defer {
+            output.fileHandleForReading.readabilityHandler = nil
+            try? input.fileHandleForWriting.close()
+            other.waitUntilExit()
+            document.close()
+        }
+        func otherRead(_ text: String, marked: Int) -> Bool {
+            let line = "read \(text.utf8.count), marked \(marked)\n"
+            spin(10) { told.hasSuffix(line) }
+            return told.hasSuffix(line)
+        }
+        func saveNotedLate(_ words: String) -> Bool {
+            type(words, in: document, at: (document.content.string as NSString).length)
+            FileCodec.whileRemoving = { SeenStore.queue.async { usleep(500_000) } }
+            defer { FileCodec.whileRemoving = nil }
+            return save(document)
+        }
+        check("two Plains: setup, the other one has the file open", otherRead(first, marked: 0), told)
+        for round in 1...3 {
+            let saved = saveNotedLate("Mine \(round).\n") && otherRead(document.content.string, marked: 0)
+            let mine = changes(url)
+            check("two Plains: save \(round), read by the other one before it is noted, is his, and not marked there", saved
+                  && (1...round).allSatisfy { mine.out.contains("+Mine \($0).\n") } && mine.out.contains(" - three\n"), told + mine.out)
+        }
+        // An agent writes right after a save, before that save is noted.
+        let agent = "- one\n- two, by the agent\n- three\nMine 1.\n"
+        let saved = saveNotedLate("Mine 4.\n")
+        try? Data(agent.utf8).write(to: url)
+        spin(5) { document.content.string == agent }
+        let read = document.content.string == agent && otherRead(agent, marked: 2)
+        let theirs = changes(url)
+        check("two Plains: an agent's write right after a save is not his", saved && read && theirs.out.hasPrefix("Nothing"), told + theirs.out)
+        let again = saveNotedLate("Mine 5.\n")
+        spin(5) { told.contains("read \(document.content.string.utf8.count),") }
+        let since = changes(url)
+        check("two Plains: his next save shows only what he changed since that write", again && since.out.contains("+Mine 5.\n")
+              && since.out.contains(" - two, by the agent\n") && since.out.components(separatedBy: "\n+").count == 3, told + since.out)
     }
 
     // MARK: Renaming

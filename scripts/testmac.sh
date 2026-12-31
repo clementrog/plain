@@ -41,13 +41,20 @@ tart list --source oci --quiet 2>/dev/null | grep -qx "$IMAGE" \
 [ -x "$APP/Contents/MacOS/Plain" ] || { echo "TESTMAC: no $APP, run ./build.sh --dev first"; exit 4; }
 
 # macOS lets two macOS virtual machines run at once. Other projects use Tart too: wait for a free one.
-running() { tart list --format json 2>/dev/null | python3 -I -c 'import json,sys; print(sum(1 for v in json.load(sys.stdin) if v.get("Running")))'; }
+# Linux machines are not part of that limit, so they do not count.
+running() {
+    count=0
+    for name in $(tart list --format json 2>/dev/null | python3 -I -c 'import json,sys; [print(v["Name"]) for v in json.load(sys.stdin) if v.get("Running")]'); do
+        tart get "$name" --format json 2>/dev/null | grep -q '"OS" *: *"linux"' || count=$((count + 1))
+    done
+    echo $count
+}
 waited=0
 while [ "$(running)" -ge 2 ] && [ $waited -lt 3600 ]; do
-    [ $waited -eq 0 ] && echo "TESTMAC: two virtual machines are already running, waiting for one to stop"
+    [ $waited -eq 0 ] && echo "TESTMAC: two macOS virtual machines are already running, waiting for one to stop"
     sleep 15; waited=$((waited + 15))
 done
-[ "$(running)" -ge 2 ] && { echo "TESTMAC: two virtual machines still running after an hour"; exit 4; }
+[ "$(running)" -ge 2 ] && { echo "TESTMAC: two macOS virtual machines still running after an hour"; exit 4; }
 
 vm="plain-testmac-$$"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/plain-testmac.XXXXXX")
@@ -66,7 +73,9 @@ if [ "${1:-}" = "--film" ]; then
     tart set "$vm" --cpu 12 --memory 24576 > /dev/null \
         || { echo "TESTMAC: could not set the film VM's CPU and memory"; exit 4; }
 fi
-tart run --no-graphics --no-clipboard "$vm" > "$tmp/run.log" 2>&1 &
+# Not connected to this Mac's microphone and speakers (it keeps a sound device that plays nowhere). Connected,
+# its programs hang for 4 minutes when this Mac's audio service does not answer.
+tart run --no-graphics --no-clipboard --no-audio "$vm" > "$tmp/run.log" 2>&1 &
 
 # Cirrus Labs' image has one user, admin, password admin, logged in on its screen. The machine is only
 # reachable from this Mac. The password logs in once, to add a key made for this run; every other

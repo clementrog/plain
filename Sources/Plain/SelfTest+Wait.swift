@@ -242,6 +242,36 @@ extension SelfTest {
                 + "says \((commit.isRunning ? "" : String(data: (commit.standardError as! Pipe).fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "").debugDescription) "
                 + "file \(text(message)?.debugDescription ?? "nil") .git holds \(listing(repo.appendingPathComponent(".git"))) tab at \(editMessage.fileURL?.path ?? "nil")")
         if commit.isRunning { commit.terminate() }
+
+        // A message typed and left, then closed without a save, calls the commit off: this tab is never
+        // saved by itself.
+        write("wait/repo/a.txt", "b\n")
+        guard runNow(["add", "a.txt"]).0 == 0 else { return check("wait: git add runs again", false) }
+        let calledOff = git(["commit"])
+        try? calledOff.run()
+        guard let dropped = await shown(message, 10), let droppedWindow = window(dropped) else {
+            check("wait: a second git commit opens COMMIT_EDITMSG in Plain", false, "git running \(calledOff.isRunning)")
+            calledOff.terminate()
+            return
+        }
+        await drain()
+        let template = text(message)
+        textView(dropped).setSelectedRange(NSRange(location: 0, length: 0))
+        await type("Not this")
+        _ = await open(write("wait/elsewhere.md", "elsewhere\n"))
+        let untouched = text(message) == template && dropped.isDocumentEdited
+        droppedWindow.makeKeyAndOrderFront(nil)
+        await drain()
+        await press("w", [.command])
+        let question = await sheet(on: dropped)
+        check("wait: leaving a commit message does not save it, and ⌘W asks", untouched && question != nil,
+              "untouched \(untouched) asked \(question != nil)")
+        if let question { await dontSave(question) }
+        await until(10) { !calledOff.isRunning }
+        check("wait: closed without a save, git calls the commit off",
+              !calledOff.isRunning && calledOff.terminationStatus != 0 && runNow(["log", "--format=%s"]).1 == "Fix the thing\n",
+              calledOff.isRunning ? "git still running" : "git status \(calledOff.terminationStatus)")
+        if calledOff.isRunning { calledOff.terminate() }
     }
 
     /// Another build of Plain, by its bundle id (Plain Dev and Plain differ only there): its command

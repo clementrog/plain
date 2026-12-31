@@ -72,12 +72,20 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             self?.reviewPanel?.changesChanged()
             self?.showChanges()
         }
-        // Review Edits in the ⌘K palette, while there is something to review.
+        // Review Edits in the ⌘K palette, while there is something to review, then Plain's place in Rex.
         editor.hostCommands = { [weak self] in
-            guard let self, self.editor.changeCount > 0 || self.reviewPanel != nil else { return [] }
-            return [HostCommand(title: Self.reviewTitle, keys: Commands.keys("r", [.command, .option]), aliases: ["diff", "changes", "edits"]) { [weak self] in
-                self?.toggleReviewPanel()
-            }]
+            guard let self else { return [] }
+            var commands: [HostCommand] = []
+            if self.editor.changeCount > 0 || self.reviewPanel != nil {
+                commands.append(HostCommand(title: Self.reviewTitle, keys: Commands.keys("r", [.command, .option]), aliases: ["diff", "changes", "edits"]) { [weak self] in
+                    self?.toggleReviewPanel()
+                })
+            }
+            // Never the first row, which ⌘K and Return run: only under Send to Agent.
+            if (self.document as? Document)?.canSendToAgent == true, let title = AppDelegate.rexTitle {
+                commands.append(HostCommand(title: title, keys: "", aliases: ["rex", "plugin", "terminal"]) { AppDelegate.changeRex() })
+            }
+            return commands
         }
         // Keep on the card of one change: that change is seen from now on.
         editor.onKeep = { [weak self] baseline in (self?.document as? Document)?.noteKept(baseline) }
@@ -123,7 +131,16 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidResize(_ notification: Notification) { layoutStrip() }
 
+    private var isClosing = false
+
+    /// Another tab or another app comes to the front. Not while the window closes: the close saved
+    /// already, or the user chose not to.
+    func windowDidResignMain(_ notification: Notification) {
+        if !isClosing { (document as? Document)?.saveOnLeaving() }
+    }
+
     func windowWillClose(_ notification: Notification) {
+        isClosing = true
         closeReviewPanel(animated: false)
         if let window = window as? TabWindow { Tabs.group(of: window)?.remove(window) }
     }

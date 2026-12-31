@@ -14,17 +14,15 @@ targets:
     type: application
     platform: iOS
     sources:
+      # Holds PlainPhone.icon too: the ¶ in black and white, an Icon Composer file. The Mac has its own.
       - Plain
-      # The Mac's Icon Composer file, shared so both apps show the same icon.
-      - path: ../Resources/Plain.icon
-        buildPhase: resources
     dependencies:
       - package: Plain
         product: PlainKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.clementrog.plain.ios
-        ASSETCATALOG_COMPILER_APPICON_NAME: Plain
+        ASSETCATALOG_COMPILER_APPICON_NAME: PlainPhone
         TARGETED_DEVICE_FAMILY: "1"
     info:
       path: Plain/Info.plist

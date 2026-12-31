@@ -23,13 +23,23 @@ package enum CopyButton {
 
     /// Drawn in the flipped coordinates of the text view. The square is first filled with the colour
     /// of the band, so a long first line of code goes under the button instead of through the icon.
-    static func draw(in rect: NSRect, hovered: Bool, copied: Bool) {
-        let square = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
-        NSColor.textBackgroundColor.setFill()
-        square.fill()
+    /// `clear`: the page has no background, so what is under the square is taken away instead.
+    static func draw(in rect: NSRect, hovered: Bool, copied: Bool, clear: Bool = false) {
+        // In a pane the block has an edge: the square stays under it, whatever the size of the text.
+        let line = NSRect(x: rect.minX, y: rect.midY - Theme.lineHeight / 2 + 1, width: rect.width, height: Theme.lineHeight - 1)
+        let square = NSBezierPath(roundedRect: Theme.inPane ? rect.intersection(line) : rect, xRadius: 4, yRadius: 4)
+        if clear {
+            NSGraphicsContext.current?.saveGraphicsState()
+            NSGraphicsContext.current?.compositingOperation = .clear
+            square.fill()
+            NSGraphicsContext.current?.restoreGraphicsState()
+        } else {
+            NSColor.textBackgroundColor.setFill()
+            square.fill()
+        }
         (hovered ? NSColor.quaternaryLabelColor : Theme.codeBlockBackground).setFill()
         square.fill()
-        let color: NSColor = hovered || copied ? .labelColor : .secondaryLabelColor
+        let color: NSColor = hovered || copied ? .labelColor : Theme.copyIcon
         guard let image = symbol(copied ? "checkmark" : "doc.on.doc", color: color) else { return }
         let size = image.size
         let place = NSRect(x: (rect.midX - size.width / 2).rounded(), y: (rect.midY - size.height / 2).rounded(),

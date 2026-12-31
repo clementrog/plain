@@ -40,6 +40,8 @@ final class SelfTest {
             ("failed-save", SelfTest.testFailedSave),
             ("conflict", SelfTest.testConflict),
             ("no-write", SelfTest.testNoWriteWithoutSave),
+            ("leave", SelfTest.testSaveOnLeaving),
+            ("leave-note", SelfTest.testLeaveRefusedNote),
             ("refuse", SelfTest.testRefusal),
             ("open-a", SelfTest.testOpenFromOutside),
             ("wait", SelfTest.testWait),
@@ -367,7 +369,10 @@ final class SelfTest {
     @discardableResult
     func open(_ url: URL) async -> Document? {
         DispatchQueue.main.async { self.appDelegate.open(url) }
-        await until(3) { self.document(at: url)?.editorController?.window?.isVisible == true }
+        if !(await until(3) { self.document(at: url)?.editorController?.window?.isVisible == true }) {
+            print("NOTE  \(url.lastPathComponent) did not open within 3 s: on disk \(FileManager.default.fileExists(atPath: url.path)), "
+                  + "document \(document(at: url) != nil), message: \(NSApp.modalWindow.map { labels(in: $0) } ?? "none")")
+        }
         await drain()
         return document(at: url)
     }

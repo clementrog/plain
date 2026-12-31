@@ -74,6 +74,9 @@ rm -rf "$ICONTMP"
 cp -R Resources/Licenses "$APP/Contents/Resources/Licenses"
 # The text of the Welcome tab.
 cp Resources/Welcome.md "$APP/Contents/Resources/Welcome.md"
+# The plugin Plain adds to Rex. See RexPlugin.swift.
+mkdir -p "$APP/Contents/Resources/rex"
+cp Resources/rex/init.lua "$APP/Contents/Resources/rex/init.lua"
 if [ "$mode" = "--release" ]; then
     codesign --force --options runtime --timestamp \
         --sign "$PLAIN_SIGN_IDENTITY" "$APP"

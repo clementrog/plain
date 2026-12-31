@@ -88,6 +88,12 @@ enum Delivery {
         guard let block = writer.rexBlock else {
             return closed("The Claude session that wrote this file did not run in Rex.")
         }
+        return type(line, in: block, writer, closed: closed)
+    }
+
+    /// Types the line in a Claude's pane, and Return. `closed`: what to do when that Claude is not there.
+    static func type(_ line: String, in block: String, _ writer: WriterRecord,
+                     closed: (String) -> Outcome = { .needsSession($0) }) -> Outcome {
         switch Rex.claudePane(block, writer: writer) {
         case .gone(let why):
             return closed(why)
@@ -116,11 +122,11 @@ enum Delivery {
 
 // MARK: Starting programs
 
-/// A program Plain starts: `rex`, `ssh` to the other Mac, or an agent. An agent on a named account
+/// A program Plain starts: `rex`, `ssh` to the other Mac, `git`, or an agent. An agent on a named account
 /// goes through the account library's `ai_run`, when installed. Otherwise Plain runs the agent
 /// directly, looking in `~/bin` first for wrappers. Arguments are passed as separate words.
 struct Command: Equatable {
-    /// "rex", "ssh", "codex" or "claude".
+    /// "rex", "ssh", "git", "codex" or "claude".
     var tool: String
     var arguments: [String]
     var folder: String?
@@ -136,6 +142,12 @@ struct Command: Equatable {
     private var directExecutable: String {
         if tool == "ssh" { return "/usr/bin/ssh" }
         if tool == "rex" { return Rex.executable() ?? Rex.app }
+        // Not /usr/bin/git: with no developer tools it opens a window that offers to install them.
+        if tool == "git" {
+            let paths = ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git",
+                         "/Applications/Xcode.app/Contents/Developer/usr/bin/git"]
+            return paths.first { FileManager.default.isExecutableFile(atPath: $0) } ?? paths[0]
+        }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let paths = ["\(home)/bin", "\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"].map { "\($0)/\(tool)" }
         return paths.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/opt/homebrew/bin/\(tool)"
@@ -174,12 +186,18 @@ struct Command: Equatable {
         // Opened from the Finder, Plain has a short PATH. The wrappers find their programs there.
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         environment["PATH"] = "\(home)/bin:\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        // Reading a repository must not fetch: its own settings can name the program that does it.
+        // The second is for a git from before the first, which came in 2.45.
+        if tool == "git" { environment["GIT_NO_LAZY_FETCH"] = "1"; environment["GIT_ALLOW_PROTOCOL"] = "" }
         process.environment = environment
         let out = Pipe(), err = Pipe()
         process.standardOutput = out
         process.standardError = err
         let stdin = input.map { _ in Pipe() }
         process.standardInput = stdin ?? FileHandle.nullDevice
+        // `waitUntilExit` looks only every 70 ms or so.
+        let ended = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in ended.signal() }
         do { try process.run() } catch { return Result(status: -1, output: "", error: "\(error.localizedDescription)") }
         if let stdin, let input {
             // Written on its own: a program that reads only after it writes would stop on a full pipe.
@@ -197,7 +215,7 @@ struct Command: Equatable {
         DispatchQueue.global().async { errors = err.fileHandleForReading.readDataToEndOfFile(); group.leave() }
         output = out.fileHandleForReading.readDataToEndOfFile()
         group.wait()
-        process.waitUntilExit()
+        ended.wait()
         timer.cancel()
         return Result(status: process.terminationStatus, output: String(decoding: output, as: UTF8.self),
                       error: String(decoding: errors, as: UTF8.self))
@@ -239,6 +257,14 @@ enum Rex {
         guard let data = try? JSONSerialization.data(withJSONObject: request) else { return nil }
         let result = call(["api", "call", "block.method", String(decoding: data, as: UTF8.self)])
         return result.status == 0 ? result.json : nil
+    }
+
+    /// The tab a pane is in: the pane's full id, its session, and every pane of the tab in Rex's order.
+    static func tab(of block: String) -> (pane: String, session: String, panes: [String])? {
+        guard let found = call(["block", "inspect", block, "--json"]).json, let session = found["session_id"] as? String,
+              let here = found["block"] as? [String: Any], let tab = here["window_id"] as? String, let pane = here["block_id"] as? String,
+              let blocks = call(["block", "ls", "-s", session, "--json"]).json?["blocks"] as? [[String: Any]] else { return nil }
+        return (pane, session, blocks.filter { $0["window_id"] as? String == tab }.compactMap { $0["block_id"] as? String })
     }
 
     static func write(_ text: String, block: String, session: String) -> Bool {

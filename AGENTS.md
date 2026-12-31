@@ -8,7 +8,7 @@ Plain reads and edits Markdown and YAML on Mac and iPhone. The apps share PlainK
 
 ## Goals
 
-Keep the original file safe. Save only on request, merge unrelated edits and let the reader decide when changes overlap.
+Keep the original file safe. Save when the reader asks or leaves the file, never while they type. Merge unrelated edits and let the reader decide when changes overlap.
 
 ## Non-goals
 

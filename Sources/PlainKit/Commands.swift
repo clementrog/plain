@@ -1297,6 +1297,8 @@ package enum Commands {
     @MainActor package final class BlockList: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         package let panel: NSPanel
         package let table = Mention.Table()
+        /// What the panel holds, or the page itself in a terminal pane.
+        private let back = Box(radius: 12, fill: Paint.back, border: Paint.border)
         private let scroll = NSScrollView()
         private let note = NSTextField(labelWithString: "")
         private var rows: [Block] = []
@@ -1307,7 +1309,7 @@ package enum Commands {
         /// 15 rows in the height 12 took at 32: the list has no scroller to reach the others.
         private static let rowHeight: CGFloat = 26
 
-        override init() {
+        init(inPage: Bool = false) {
             panel = Mention.Panel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 40),
                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
             super.init()
@@ -1316,8 +1318,8 @@ package enum Commands {
             panel.hasShadow = true
             panel.isReleasedWhenClosed = false
             panel.hidesOnDeactivate = true
-            let back = Box(radius: 12, fill: Paint.back, border: Paint.border)
-            panel.contentView = back
+            back.frame = NSRect(origin: .zero, size: panel.frame.size)
+            if !inPage { panel.contentView = back }
             table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("block")))
             table.headerView = nil
             table.rowHeight = Self.rowHeight
@@ -1367,6 +1369,7 @@ package enum Commands {
         /// is no room below. `closing` runs when the window stops being key.
         func place(at anchor: Int, in view: EditorTextView, closing: @escaping () -> Void) {
             guard let window = view.window, let layout = view.layoutManager else { return }
+            if view.inPage { return view.putInPage(back, size: panel.frame.size, under: view.lineRect(at: anchor)) }
             if panel.parent !== window {
                 window.addChildWindow(panel, ordered: .above)
                 resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window,
@@ -1392,6 +1395,7 @@ package enum Commands {
         func hide() {
             if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
             resignObserver = nil
+            if panel.contentView !== back { return back.removeFromSuperview() }
             panel.parent?.removeChildWindow(panel)
             panel.orderOut(nil)
         }
@@ -1482,7 +1486,7 @@ package final class Slash {
     private weak var view: EditorTextView?
     /// What the list shows now, in order.
     package private(set) var rows: [Commands.Block] = []
-    package let list = Commands.BlockList()
+    package let list: Commands.BlockList
 
     package var titles: [String] { rows.map(\.title) }
     package var selectedTitle: String? { rows.indices.contains(list.table.selectedRow) ? rows[list.table.selectedRow].title : nil }
@@ -1491,6 +1495,7 @@ package final class Slash {
         self.view = view
         self.anchor = anchor
         self.end = end
+        list = Commands.BlockList(inPage: view.inPage)
         length = view.textStorage?.length ?? 0
         list.pick = { [weak self] row in self?.pick(row) }
     }

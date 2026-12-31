@@ -72,7 +72,7 @@ extension SelfTest {
         await type("why not Monday")
         await press(.returnKey)
         await until(2) { field == nil }
-        let noted = second.replacingOccurrences(of: "Tuesday", with: "Tuesday<!-- note: why not Monday -->")
+        let noted = second.replacingOccurrences(of: "Tuesday", with: "Tuesday<!-- note: \"Tuesday\": why not Monday -->")
         await until(1) { marksStay() }
         check("seen: ⌥⌘M on a changed word: the note is no change, the red mark of Monday stays",
               document.content.string == noted && marksStay(), "\(bar(document)) \(document.content.string.debugDescription)")
