@@ -341,12 +341,12 @@ extension ChangeMarks {
     /// Where the old words of the change in focus go: on the character just before it, a space
     /// most of the time, else on its first one. None for lines only removed (their dash says it),
     /// for old words that were only spaces, or next to a character drawn another way (a marker, a
-    /// table's grid).
+    /// table's grid). None in a table either: the row would leave its columns, so the bar says them.
     private func wantedRoom() -> Room? {
         guard let view, let storage = view.textStorage, let index = focusIndex else { return nil }
         let hunk = hunks[index]
         guard let old = hunk.old, !old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              blocks[hunk.block].lines.length > 0 else { return nil }
+              blocks[hunk.block].lines.length > 0, oldInCard(hunk) == nil else { return nil }
         let text = storage.string as NSString
         func usable(_ character: Int) -> Bool {
             guard character >= 0, character < text.length else { return false }
@@ -373,6 +373,14 @@ extension ChangeMarks {
         let advance = ceil(own.size().width)
         return Room(character: character, before: before, old: fitted, oldWidth: oldWidth, advance: advance,
                     width: advance + oldWidth + 6 + 6)
+    }
+
+    /// The words a change in a table replaced, for the bar to show. Nil anywhere else.
+    private func oldInCard(_ hunk: Hunk) -> String? {
+        guard let view, let storage = view.textStorage, hunk.range.location < storage.length,
+              view.content?.isInTable(hunk.range.location) == true, let old = hunk.old else { return nil }
+        let words = Self.oneLine(old)
+        return words.isEmpty ? nil : words
     }
 
     /// Text on one line: line ends and runs of spaces as one space.
@@ -419,7 +427,10 @@ extension ChangeMarks {
         cardLine = wanted
         guard let view, let layout = view.layoutManager, let length = view.textStorage?.length else { return }
         for character in [old, wanted].compactMap({ $0 }) where character < length {
-            layout.invalidateLayout(forCharacterRange: NSRange(location: character, length: 1), actualCharacterRange: nil)
+            // A row of a table whole: laid out from the middle of it, its cells leave their columns.
+            let range = view.content?.isInTable(character) == true
+                ? (view.string as NSString).lineRange(for: NSRange(location: character, length: 0)) : NSRange(location: character, length: 1)
+            layout.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
         }
     }
 
@@ -443,6 +454,7 @@ extension ChangeMarks {
         card.title = writer ?? "Changed on disk"
         card.position = "\(index + 1) of \(hunks.count)"
         card.putBack = hunk.old.map { view.content?.isYAML == true || !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } == true ? "Put back" : "Remove"
+        card.old = oldInCard(hunk) ?? ""
         card.count = hunks.count
         card.canEdit = view.isEditable
         card.active = cardActive
@@ -450,13 +462,14 @@ extension ChangeMarks {
         placeCard()
     }
 
-    /// Under the line the change in focus ends on, at the column's left, as wide as the column, in
-    /// the room the layout left there.
+    /// Under the line the change in focus ends on, at the column's left, as wide as what it holds and
+    /// never wider than the column, in the room the layout left there.
     package func placeCard() {
         guard let card, !card.isHidden, let view, let layout = view.layoutManager, let container = view.textContainer,
               let storage = view.textStorage else { return }
         let origin = view.textContainerOrigin
-        let left = origin.x + ConflictBoxes.columnLeft(container), width = ConflictBoxes.columnWidth(container)
+        let left = origin.x + ConflictBoxes.columnLeft(container)
+        let width = card.fit(ConflictBoxes.columnWidth(container))
         // The whole text removed: at the top, where it was.
         if storage.length == 0 {
             let frame = NSRect(x: left, y: origin.y, width: width, height: ChangeCard.height).integral
@@ -703,10 +716,8 @@ package final class ChangeCard: NSView {
     package var putBack = ""
     package var count = 0
     var canEdit = true
-    /// The keys are the bar's: Keep shows in the accent colour.
-    package var active = false {
-        didSet { if active != oldValue { needsDisplay = true } }
-    }
+    /// The keys are the bar's.
+    package var active = false
 
     package override var isFlipped: Bool { true }
 
@@ -736,26 +747,62 @@ package final class ChangeCard: NSView {
 
     package required init?(coder: NSCoder) { fatalError("not used") }
 
-    private static let labelFont = NSFont.systemFont(ofSize: 12.5, weight: .medium)
-    private static let keyFont = NSFont.systemFont(ofSize: 12)
+    private static let labelFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+    private static let quietFont = NSFont.systemFont(ofSize: 12)
+    private static let capHeight: CGFloat = 16
 
-    private static func buttonWidth(_ label: String, key: String) -> CGFloat {
-        let text = NSAttributedString(string: label, attributes: [.font: labelFont]).size().width
-        let keyWidth = NSAttributedString(string: key, attributes: [.font: keyFont]).size().width
-        return ceil(text + 6 + keyWidth) + 18
+    /// The words a change in a table replaced, struck through at the bar's left; empty elsewhere.
+    package var old = ""
+    /// What the bar leaves out in a narrow column, a whole piece at a time: 0 nothing, 1 the keys are
+    /// signs, not words, 2 and who changed it, 3 and the keys, 4 and which one. The old words stay.
+    private var level = 0
+    private var keepCap: [String] { level == 0 ? ["Return"] : level < 3 ? ["\u{21A9}"] : [] }
+    private var putBackCap: [String] { level == 0 ? ["Delete"] : level < 3 ? ["\u{232B}"] : [] }
+
+    private static func width(_ text: String, _ font: NSFont) -> CGFloat {
+        ceil(NSAttributedString(string: text, attributes: [.font: font]).size().width)
+    }
+
+    private static func buttonWidth(_ label: String, _ font: NSFont, caps: [String]) -> CGFloat {
+        10 + width(label, font) + (caps.isEmpty ? 10 : 8 + Commands.capsWidth(caps, height: capHeight) + 6)
+    }
+
+    private var info: String { level < 2 ? "\(title) \u{00B7} \(position)" : level < 4 ? position : "" }
+    private var infoWidth: CGFloat { info.isEmpty ? 0 : Self.width(info, Self.labelFont) + 16 }
+
+    /// The old words as the bar shows them, cut short only when nothing else is left to leave out.
+    package var oldShown: String {
+        let room = keepRow.minX - 12 - infoWidth - 20
+        guard !old.isEmpty, room > 0 else { return "" }
+        let text = ChangeMarks.cut(old, to: min(140, room), font: Self.quietFont)
+        return text == "\u{2026}" ? "" : text
+    }
+
+    /// As wide as what it holds, up to `column`.
+    package func fit(_ column: CGFloat) -> CGFloat {
+        let oldWidth = old.isEmpty ? 0 : Self.width(ChangeMarks.cut(old, to: 140, font: Self.quietFont), Self.quietFont) + 20
+        func ideal() -> CGFloat {
+            12 + oldWidth + infoWidth + Self.buttonWidth("Keep", Self.labelFont, caps: keepCap) + 4
+                + Self.buttonWidth(putBack, Self.quietFont, caps: putBackCap) + 8 + 24 + 24 + 4 + 24 + 4
+        }
+        let was = level
+        level = 0
+        while level < 4, ideal() > column { level += 1 }
+        if level != was { needsDisplay = true }
+        return min(column, ideal())
     }
 
     // The buttons, from the right.
     private var buttonHeight: CGFloat { bounds.height - 8 }
     package var closeButton: NSRect { NSRect(x: bounds.maxX - 4 - 24, y: 4, width: 24, height: buttonHeight) }
-    package var downButton: NSRect { NSRect(x: closeButton.minX - 8 - 24, y: 4, width: 24, height: buttonHeight) }
+    package var downButton: NSRect { NSRect(x: closeButton.minX - 4 - 24, y: 4, width: 24, height: buttonHeight) }
     package var upButton: NSRect { downButton.offsetBy(dx: -24, dy: 0) }
     package var putBackRow: NSRect {
-        let width = Self.buttonWidth(putBack, key: "\u{232B}")
+        let width = Self.buttonWidth(putBack, Self.quietFont, caps: putBackCap)
         return NSRect(x: upButton.minX - 8 - width, y: 4, width: width, height: buttonHeight)
     }
     package var keepRow: NSRect {
-        let width = Self.buttonWidth("Keep", key: "\u{21A9}")
+        let width = Self.buttonWidth("Keep", Self.labelFont, caps: keepCap)
         return NSRect(x: putBackRow.minX - 4 - width, y: 4, width: width, height: buttonHeight)
     }
 
@@ -771,40 +818,62 @@ package final class ChangeCard: NSView {
         return nil
     }
 
+    /// Drawn as the review panel's buttons are: Keep outlined on the page's colour, Put back quiet,
+    /// each with its key in a cap.
     package override func draw(_ dirtyRect: NSRect) {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let grey = dark ? NSColor(srgbRed: 0.553, green: 0.557, blue: 0.576, alpha: 1) : NSColor(srgbRed: 0.525, green: 0.525, blue: 0.545, alpha: 1)
-        let ink = dark ? NSColor(srgbRed: 0.91, green: 0.91, blue: 0.918, alpha: 1) : NSColor(srgbRed: 0.114, green: 0.114, blue: 0.122, alpha: 1)
-        let quiet = dark ? NSColor(white: 1, alpha: 0.07) : NSColor(white: 0, alpha: 0.05)
-        // The bar: a rounded panel, a little lighter than the page in dark, white in light.
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        (dark ? NSColor(srgbRed: 0.149, green: 0.153, blue: 0.169, alpha: 1) : NSColor.white).setFill()
+        func pick(_ light: (CGFloat, CGFloat, CGFloat, CGFloat), _ night: (CGFloat, CGFloat, CGFloat, CGFloat)) -> NSColor {
+            let c = dark ? night : light
+            return NSColor(srgbRed: c.0 / 255, green: c.1 / 255, blue: c.2 / 255, alpha: c.3)
+        }
+        let ink = pick((29, 29, 31, 1), (232, 232, 234, 1)), quiet = pick((94, 96, 102, 1), (164, 166, 171, 1))
+        let border = pick((27, 28, 31, 0.16), (255, 255, 255, 0.16)), cap = pick((27, 28, 31, 0.06), (255, 255, 255, 0.09))
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
+        pick((255, 255, 255, 1), (40, 40, 42, 1)).setFill()
         shape.fill()
-        (dark ? NSColor(white: 1, alpha: 0.12) : NSColor(white: 0, alpha: 0.12)).setStroke()
-        shape.lineWidth = 1
+        pick((27, 28, 31, 0.12), (255, 255, 255, 0.10)).setStroke()
         shape.stroke()
 
-        func draw(_ text: String, _ font: NSFont, _ color: NSColor, x: CGFloat, midY: CGFloat, right: Bool = false) {
-            let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
-            let size = string.size()
-            string.draw(at: NSPoint(x: right ? x - size.width : x, y: (midY - size.height / 2).rounded()))
+        func draw(_ text: String, _ font: NSFont, _ color: NSColor, x: CGFloat, struck: Bool = false) {
+            var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+            if struck { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            let string = NSAttributedString(string: text, attributes: attributes)
+            string.draw(at: NSPoint(x: x, y: (bounds.midY - string.size().height / 2).rounded()))
         }
-        func button(_ rect: NSRect, _ label: String, key: String, fill: NSColor, ink: NSColor, keyInk: NSColor) {
-            fill.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
-            draw(label, Self.labelFont, ink, x: rect.minX + 9, midY: rect.midY)
-            draw(key, Self.keyFont, keyInk, x: rect.maxX - 9, midY: rect.midY, right: true)
+        func button(_ rect: NSRect, _ label: String, _ font: NSFont, caps: [String], ink: NSColor) {
+            draw(label, font, ink, x: rect.minX + 10)
+            guard !caps.isEmpty else { return }
+            Commands.drawCaps(caps, x: rect.maxX - 6 - Commands.capsWidth(caps, height: Self.capHeight), midY: rect.midY,
+                              height: Self.capHeight, radius: 4, fill: cap, ink: quiet)
         }
-        // Who, and which one, cut short when the column is narrow.
-        let left = ChangeMarks.cut("\(title) \u{00B7} \(position)", to: max(0, keepRow.minX - 12 - 12), font: .systemFont(ofSize: 12, weight: .medium))
-        draw(left, .systemFont(ofSize: 12, weight: .medium), grey, x: 12, midY: bounds.midY)
-        let accent = dark ? NSColor(srgbRed: 0.192, green: 0.4, blue: 0.788, alpha: 1) : NSColor(srgbRed: 0.184, green: 0.42, blue: 0.871, alpha: 1)
-        button(keepRow, "Keep", key: "\u{21A9}", fill: active ? accent : quiet, ink: active ? .white : ink,
-               keyInk: active ? NSColor(white: 1, alpha: 0.75) : grey)
-        button(putBackRow, putBack, key: "\u{232B}", fill: quiet, ink: canEdit ? ink : grey, keyInk: grey)
-        draw("\u{2191}", Self.keyFont, ink, x: upButton.midX - 4, midY: bounds.midY)
-        draw("\u{2193}", Self.keyFont, ink, x: downButton.midX - 4, midY: bounds.midY)
-        draw("\u{00D7}", .systemFont(ofSize: 15), grey, x: closeButton.midX - 4, midY: bounds.midY - 1)
+        func sign(_ name: String, _ rect: NSRect) {
+            let look = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold).applying(.init(paletteColors: [quiet]))
+            guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(look) else { return }
+            image.draw(in: NSRect(x: (rect.midX - image.size.width / 2).rounded(), y: (rect.midY - image.size.height / 2).rounded(),
+                                  width: image.size.width, height: image.size.height), from: .zero, operation: .sourceOver,
+                       fraction: 1, respectFlipped: true, hints: nil)
+        }
+        var x: CGFloat = 12
+        let was = oldShown
+        if !was.isEmpty {
+            let width = Self.width(was, Self.quietFont) + 10
+            Theme.removedFill.setFill()
+            NSBezierPath(roundedRect: NSRect(x: x - 4, y: bounds.midY - 10, width: width, height: 20), xRadius: 4, yRadius: 4).fill()
+            draw(was, Self.quietFont, Theme.removedText, x: x + 1, struck: true)
+            x += width + 10
+        }
+        // Who, and which one.
+        draw(info, Self.labelFont, quiet, x: x)
+        let keep = NSBezierPath(roundedRect: keepRow.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        NSColor.textBackgroundColor.setFill()
+        keep.fill()
+        border.setStroke()
+        keep.stroke()
+        button(keepRow, "Keep", Self.labelFont, caps: keepCap, ink: ink)
+        button(putBackRow, putBack, Self.quietFont, caps: putBackCap, ink: canEdit ? quiet : quiet.withAlphaComponent(0.5))
+        sign("chevron.up", upButton)
+        sign("chevron.down", downButton)
+        sign("xmark", closeButton)
     }
 
     package override func resetCursorRects() {

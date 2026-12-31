@@ -522,9 +522,9 @@ enum ChangeChecks {
             .offsetBy(dx: origin.x, dy: origin.y)
         let left = origin.x + ConflictBoxes.columnLeft(wide.container)
         if let bar = wide.changeMarks.card?.frame {
-            expect("review: a wide window, the bar right under the change's line at the column's left, as wide as the column",
+            expect("review: a wide window, the bar right under the change's line at the column's left, no wider than what it holds",
                    bar.minY >= line.maxY && bar.minY - line.maxY < 20 && abs(bar.minX - left) <= 1
-                    && abs(bar.width - ConflictBoxes.columnWidth(wide.container)) <= 1 && bar.maxX < wide.textView.bounds.maxX - 100,
+                    && bar.width > 200 && bar.width < ConflictBoxes.columnWidth(wide.container),
                    "bar \(bar) line \(line) left \(left)")
         } else {
             expect("review: a wide window, the bar shows once opened", false)
@@ -561,6 +561,62 @@ enum ChangeChecks {
         expect("review: a changed table row, the bar under it at the column's left",
                (wide.changeMarks.card?.frame).map { $0.minY >= rowRect.maxY && abs($0.minX - left) <= 1 } == true,
                "\(String(describing: wide.changeMarks.card?.frame)) row \(rowRect)")
+        wide.baseline = nil
+
+        // The old words of a cell are in the bar: nothing in the row moves to make room for them.
+        wide.text = "| Task | Who | When |\n|---|---|---|\n| Post | Ana | Friday |\n"
+        wide.baseline = "| Task | Who | When |\n|---|---|---|\n| Post | Maxime | Friday |\n"
+        settle()
+        func cellX(_ word: String) -> CGFloat {
+            let glyph = wide.layoutManager.glyphIndexForCharacter(at: (wide.text as NSString).range(of: word).location)
+            return wide.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minX + wide.layoutManager.location(forGlyphAt: glyph).x
+        }
+        wide.layoutManager.ensureLayout(for: wide.container)
+        let cellsBefore = [cellX("Ana"), cellX("Friday")]
+        wide.changeMarks.focus(0, activate: true)
+        wide.layoutManager.ensureLayout(for: wide.container)
+        let cellsAfter = [cellX("Ana"), cellX("Friday")]
+        expect("review: a changed table cell, its old word in the bar, the row still in its columns",
+               wide.changeMarks.card?.old == "Maxime" && zip(cellsBefore, cellsAfter).allSatisfy { abs($0 - $1) < 1 },
+               "\(wide.changeMarks.card?.old ?? "no bar") \(cellsBefore) → \(cellsAfter)")
+        // In a narrow column the bar leaves out everything else before the old words.
+        if let bar = wide.changeMarks.card {
+            let shown = [600, 440, 380, 340, 290].map { column -> String in
+                bar.setFrameSize(NSSize(width: bar.fit(column), height: ChangeCard.height))
+                return bar.frame.width <= column ? bar.oldShown : "wider than \(column)"
+            }
+            expect("review: the old word of a cell whole in the bar down to a column of 290 pt", shown.allSatisfy { $0 == "Maxime" }, "\(shown)")
+            bar.old = "0"
+            bar.setFrameSize(NSSize(width: bar.fit(600), height: ChangeCard.height))
+            expect("review: an old cell of one digit shows in the bar", bar.oldShown == "0", bar.oldShown)
+        }
+
+        // A row that wraps in a narrow window: its cells stay where they are as the bar opens and closes.
+        do {
+            let narrow = PlainEditorView(frame: NSRect(x: 0, y: 0, width: 310, height: 600))
+            narrow.text = "| Task | Who | When |\n|---|---|---|\n| Email to the list | Me | Thursday |\n| Social (post on X) | Ana | Before Friday |\n| Answer every reply | Me | Friday |\n\nThe end.\n"
+            narrow.baseline = narrow.text.replacingOccurrences(of: "Ana", with: "Maxime").replacingOccurrences(of: "The end", with: "An end")
+            settle()
+            func cellPoints() -> [NSPoint] {
+                narrow.layoutManager.ensureLayout(for: narrow.container)
+                return ["Social", "Ana", "Before"].map { word in
+                    let glyph = narrow.layoutManager.glyphIndexForCharacter(at: (narrow.text as NSString).range(of: word).location)
+                    let line = narrow.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                    return NSPoint(x: line.minX + narrow.layoutManager.location(forGlyphAt: glyph).x, y: line.minY)
+                }
+            }
+            func same(_ a: [NSPoint], _ b: [NSPoint]) -> Bool { zip(a, b).allSatisfy { abs($0.x - $1.x) < 1 && abs($0.y - $1.y) < 1 } }
+            let rest = cellPoints()
+            narrow.changeMarks.focus(0, activate: true)
+            let opened = cellPoints()
+            narrow.changeMarks.keepFocused()
+            let kept = cellPoints()
+            narrow.changeMarks.close()
+            let closed = cellPoints()
+            expect("review: a row that wraps keeps its cells in their columns, the bar opened, kept and closed",
+                   same(rest, opened) && same(rest, kept) && same(rest, closed), "\(rest) \(opened) \(kept) \(closed)")
+            narrow.baseline = nil
+        }
         wide.baseline = nil
 
         // Two changes at one place: the one chosen stays in focus.

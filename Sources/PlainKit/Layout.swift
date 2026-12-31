@@ -926,7 +926,7 @@ package final class EditorLayoutManager: NSLayoutManager {
     package override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         // The rows of each grid that are being drawn, and where their lines go.
         var grids: [(lines: (verticals: [CGFloat], left: CGFloat, right: CGFloat), count: Int,
-                     rows: [(index: Int, top: CGFloat, bottom: CGFloat)])] = []
+                     rows: [(index: Int, top: CGFloat, bottom: CGFloat, card: CGFloat)])] = []
         if let storage = textStorage, let content = storage.delegate as? TextContent {
 #if canImport(UIKit)
             let tableGrids=content.phoneGrids
@@ -940,12 +940,23 @@ package final class EditorLayoutManager: NSLayoutManager {
                 let rows = rows(of: grid, meeting: characters)
                 guard !rows.isEmpty else { continue }
                 let lines = lines(of: grid)
-                grids.append((lines, grid.rows.count, rows))
+                // Under a row whose change is in focus is the room of the review bar: the grid stops
+                // above it and starts again under it. Not when a conflict's box hangs there too.
+                func card(_ index: Int) -> CGFloat {
+#if os(macOS)
+                    guard let view = firstTextView as? EditorTextView, let marks = view.changeMarks, let container = textContainers.first,
+                          (view.conflictBoxes?.room(for: grid.rows[index], width: ConflictBoxes.columnWidth(container)) ?? 0) == 0 else { return 0 }
+                    return marks.cardRoom(for: grid.rows[index], in: container)
+#else
+                    return 0
+#endif
+                }
+                grids.append((lines, grid.rows.count, rows.map { ($0.index, $0.top, $0.bottom, card($0.index)) }))
                 // The header row on a faint band.
                 if let header = rows.first(where: { $0.index == 0 }) {
                     Shapes.headerColor.setFill()
                     NSRect(x: lines.left + origin.x, y: header.top + origin.y,
-                           width: lines.right - lines.left, height: header.bottom - header.top).fill(using: .sourceOver)
+                           width: lines.right - lines.left, height: header.bottom - header.top - card(0)).fill(using: .sourceOver)
                 }
             }
         }
@@ -1016,12 +1027,12 @@ package final class EditorLayoutManager: NSLayoutManager {
 #if canImport(UIKit)
                 if row.index == 1,abs(row.bottom-row.top) < 0.5 { continue }
 #endif
-                let top = row.top + origin.y, bottom = row.bottom + origin.y
+                let top = row.top + origin.y, bottom = row.bottom + origin.y - row.card
                 for x in grid.lines.verticals {
                     NSRect(x: (x + origin.x - 0.5).rounded(), y: top, width: 1, height: bottom - top).fill(using: .sourceOver)
                 }
                 var edges = [top]
-                if row.index == grid.count - 1 { edges.append(bottom) }
+                if row.index == grid.count - 1 || row.card > 0 { edges.append(bottom) }
                 for y in edges {
                     NSRect(x: left, y: (y - 0.5).rounded(), width: right - left, height: 1).fill(using: .sourceOver)
                 }

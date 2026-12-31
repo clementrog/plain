@@ -19,11 +19,12 @@ package enum Notes {
         let center = NSPoint(x: room.minX + markRoom / 2, y: lineTop + Theme.baseline - Theme.mono.capHeight / 2)
         let body = NSRect(x: (center.x - width / 2).rounded(), y: (center.y - height / 2 - 1).rounded(), width: width, height: height)
         let bubble = NSBezierPath(roundedRect: body, xRadius: 3, yRadius: 3)
-        // The tail, under the left of the body: y grows downwards in the text view.
+        // The tail, under the left of the body: y grows downwards in the text view. It turns the same
+        // way as the body: the other way, the strip they share is left unpainted.
         let tail = NSBezierPath()
         tail.move(to: NSPoint(x: body.minX + 3, y: body.maxY - 0.5))
-        tail.line(to: NSPoint(x: body.minX + 3, y: body.maxY + 3))
         tail.line(to: NSPoint(x: body.minX + 7, y: body.maxY - 0.5))
+        tail.line(to: NSPoint(x: body.minX + 3, y: body.maxY + 3))
         tail.close()
         bubble.append(tail)
         let ink = lit || opacity != nil ? Theme.noteMarkLit : Theme.noteMark

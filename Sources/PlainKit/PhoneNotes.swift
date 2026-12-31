@@ -83,9 +83,10 @@ extension PlainPhoneEditor {
         let dark=traitCollection.userInterfaceStyle == .dark
         let body=CGRect(x:room.minX+2.5,y:lineTop+Theme.baseline-Theme.mono.capHeight/2-6,width:13,height:10)
         let bubble=UIBezierPath(roundedRect:body,cornerRadius:3)
+        // The tail turns the same way as the body: the other way, the strip they share is left unpainted.
         bubble.move(to:CGPoint(x:body.minX+3,y:body.maxY-0.5))
-        bubble.addLine(to:CGPoint(x:body.minX+3,y:body.maxY+3))
-        bubble.addLine(to:CGPoint(x:body.minX+7,y:body.maxY-0.5));bubble.close()
+        bubble.addLine(to:CGPoint(x:body.minX+7,y:body.maxY-0.5))
+        bubble.addLine(to:CGPoint(x:body.minX+3,y:body.maxY+3));bubble.close()
         (dark ? UIColor(red:0.98,green:0.76,blue:0.28,alpha:0.55) : UIColor(red:0.96,green:0.68,blue:0.10,alpha:0.50)).setFill();bubble.fill()
         (dark ? UIColor(white:0.10,alpha:0.55) : UIColor(white:1,alpha:0.85)).setFill()
         UIRectFill(CGRect(x:body.minX+3,y:body.minY+3,width:7,height:1))
