@@ -1061,3 +1061,22 @@ body { margin:0; color:var(--color-ink); background:#fff; font:14px/20px var(--f
   .film__play { width:56px; height:56px; }
 }
 @media (prefers-reduced-motion: reduce) { .film__play { transition:none; } }
+/* Plain in Rex, 31 December: the film keeps its own shape, 1720 by 1080, so no key press is cropped. Beside it, the file list ⇧⌘M opens. */
+.tile--film-rex .film { max-width:650px; aspect-ratio:1720/1080; }
+.tile--film-rex .film__time { right:0; bottom:0; width:88px; padding:3px 14px 5px 0; text-align:right; background:#071119; text-shadow:none; }
+.tile--rex .tile__copy { max-width:441px; }
+.rexlist { position:absolute; display:block; left:64px; right:64px; bottom:184px; max-width:441px; padding:6px; background:#161c26; border-radius:14px; box-shadow:0 0 0 .5px #00000066,0 30px 44px -18px #0000004d,0 4px 8px -2px #0000001a; color:#e5e5ea; font:400 15px/20px var(--font-sans); }
+.rexlist__field { display:flex; align-items:center; height:40px; margin-bottom:6px; padding:0 6px; border-radius:9px; background:#262d38; color:#8e8e93; }
+.rexlist__field b { padding:4px 9px; border-radius:6px; background:#3a424e; color:#fff; font-weight:500; }
+.rexlist__field i { width:2px; height:20px; margin:0 1px 0 8px; border-radius:1px; background:#6f97ea; }
+.rexlist__row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:7px 12px; border-radius:9px; }
+.rexlist__row.is-first { background:#2f6fdb; }
+.rexlist__row small { display:block; color:#98989d; font-size:13px; line-height:17px; }
+.rexlist__row em { flex:none; color:#98989d; font-size:13px; font-style:normal; }
+.rexlist__row.is-first :is(small,em) { color:#ffffffd1; }
+@media (width >= 85rem) { .tile--rex { order:-1; } }
+@media (700px <= width < 85rem) { .tile--lead.tile--rex { height:560px; } }
+@media (width < 700px) {
+  .tile--lead.tile--rex { height:auto; }
+  .rexlist { position:relative; left:auto; right:auto; bottom:auto; margin-top:28px; }
+}
