@@ -254,6 +254,7 @@ code { font-family: var(--mono); font-size: 0.88em; }
 <nav class="nav" aria-label="Main" inert>
   <a class="nav__brand" href="#top"><img src="assets/plain-icon.png" alt="" width="28" height="28">Plain</a>
   <div class="nav__links">
+    <a href="#try">Try it</a>
     <a href="https://github.com/clementrog/plain/releases">Releases <span aria-hidden="true">↗</span></a>
     <a href="https://github.com/clementrog/plain">Source code <span aria-hidden="true">↗</span></a>
     <a class="pill" href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip"><span class="pill__glyph" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="10"/><path d="M6 10h8M10.5 6.5 14 10l-3.5 3.5"/></svg></span>Download</a>
@@ -365,22 +366,8 @@ code { font-family: var(--mono); font-size: 0.88em; }
 </div>
 <article class="pane tile tile--lead"><picture class="tile__art"><source media="(max-width: 699px)" srcset="assets/loop-phone.webp" width="378" height="500"><img src="assets/loop-tile.webp" width="853" height="640" alt="Claude rewrote a paragraph of sync-post.md. A card offers Keep or Put back." loading="lazy" decoding="async"></picture><p class="tile__copy"><b>Review what your agent changed.</b> Keep each change or put it back, and never lose your unsaved words.</p></article>
 </div>
-</section><section class="download-bar" aria-labelledby="close-title"><img class="icon-tile" src="assets/plain-icon.png" alt="" width="72" height="72"><h2 class="download-bar__headline" id="close-title">Collaborate with your agents in Plain.</h2><div class="pills"><a class="pill pill--ghost" href="https://github.com/clementrog/plain">Star on GitHub</a><a class="pill" href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip"><span class="pill__glyph" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="10"/><path d="M6 10h8M10.5 6.5 14 10l-3.5 3.5"/></svg></span>Download for Mac</a></div></section></main>
-<footer class="footer-line">
-  <span class="footer-line__brand">Plain</span>
-  <span class="footer-line__rule" aria-hidden="true"></span>
-  <nav class="footer-line__links" aria-label="Footer">
-    <a href="https://github.com/clementrog/plain/releases">Release notes</a>
-    <a href="#try">Try it</a>
-    <a href="https://github.com/clementrog/plain/issues/new">Report a problem</a>
-    <a href="https://github.com/clementrog/plain">Source code</a>
-    <a href="https://clementrog.com">Clément Rog</a>
-    <span>© 2026</span>
-  </nav>
-</footer>
-
-
-<details class="live-try" id="try"><summary>Try the live editor</summary>    <section class="try-editor" aria-label="Try Plain">
+</section>
+<section class="pane tile try-editor" id="try" aria-label="Try Plain"><p class="tile__copy"><b>Try it.</b> Claude changed this plan. Keep what you like, put back the rest, and leave it a note.</p>
       <div class="editor-wrap">
         <div class="win" id="win">
       <div class="tb">
@@ -414,8 +401,7 @@ code { font-family: var(--mono); font-size: 0.88em; }
       <div class="pane__body">
 
         <div class="tools" role="toolbar" aria-label="Try it">
-      <span class="lbl picker__label">Try</span>
-      <button class="chip" data-act="palette">Commands<kbd>⌘K</kbd></button>
+            <button class="chip" data-act="palette">Commands<kbd>⌘K</kbd></button>
       <button class="chip" data-act="slash">Insert<kbd>/</kbd></button>
       <button class="chip" data-act="note">Note</button>
       <button class="chip" data-act="save">Save<kbd>⌘S</kbd></button>
@@ -426,7 +412,20 @@ code { font-family: var(--mono); font-size: 0.88em; }
     </div>
       </div>
     </section>
-<p class="editor-links"><a href="https://github.com/clementrog/plain/issues">Known issues</a> <a href="https://github.com/clementrog/plain/releases">Releases</a></p></details>
+<section class="download-bar" aria-labelledby="close-title"><img class="icon-tile" src="assets/plain-icon.png" alt="" width="72" height="72"><h2 class="download-bar__headline" id="close-title">Collaborate with your agents in Plain.</h2><div class="pills"><a class="pill pill--ghost" href="https://github.com/clementrog/plain">Star on GitHub</a><a class="pill" href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip"><span class="pill__glyph" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="10"/><path d="M6 10h8M10.5 6.5 14 10l-3.5 3.5"/></svg></span>Download for Mac</a></div></section></main>
+<footer class="footer-line">
+  <span class="footer-line__brand">Plain</span>
+  <span class="footer-line__rule" aria-hidden="true"></span>
+  <nav class="footer-line__links" aria-label="Footer">
+    <a href="https://github.com/clementrog/plain/releases">Release notes</a>
+    <a href="#try">Try it</a>
+    <a href="https://github.com/clementrog/plain/issues">Known issues</a>
+    <a href="https://github.com/clementrog/plain/issues/new">Report a problem</a>
+    <a href="https://github.com/clementrog/plain">Source code</a>
+    <a href="https://clementrog.com">Clément Rog</a>
+    <span>© 2026</span>
+  </nav>
+</footer>
 <script>
 /* The live editor */
 (() => {

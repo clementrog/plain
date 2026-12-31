@@ -909,20 +909,14 @@ body { margin:0; color:var(--color-ink); background:#fff; font:14px/20px var(--f
 .download-bar .pills { justify-content:flex-end; }
 .footer-line { gap:24px; }
 .footer-line__brand { font-size:15px; font-weight:500; }
-.live-try { margin:0 70px 32px; color:#737373; font:14px/20px var(--font-sans); }
-.live-try summary { cursor:pointer; padding:8px 0; width:fit-content; }
-.live-try[open] { color:#0a0a0a; }
-.try-editor { max-width:1100px; margin:20px auto; }
-.editor-wrap { padding:24px; background:#f5f5f5; border-radius:18px; }
+.editor-wrap { margin-top:40px; }
 .try-editor .win { width:100%; }
 .try-editor .body { height:520px; }
 .try-editor #ed { min-height:0; overflow:auto; padding:34px 56px 52px; }
 .try-editor .tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:16px 0; }
-.chip { display:inline-flex; align-items:center; gap:7px; padding:7px 13px; border:0; border-radius:999px; background:#f0f0f0; color:#404040; cursor:pointer; font:14px/20px var(--font-sans); }
+.chip { display:inline-flex; align-items:center; gap:7px; padding:7px 13px; border:0; border-radius:999px; background:#e9e9ea; color:#404040; cursor:pointer; font:14px/20px var(--font-sans); }
 .chip kbd { color:#737373; font:13px var(--font-mono); }
 .tools .sp { flex:1; }
-.editor-links { display:flex; gap:20px; }
-.editor-links a { color:inherit; }
 #ed:focus-visible,#rv:focus-visible { outline:none; box-shadow:inset 0 0 0 2px #ff5a4f33; }
 .try-editor .row { display:flex; }
 .try-editor .ccard .row { gap:0; }
@@ -949,7 +943,7 @@ body { margin:0; color:var(--color-ink); background:#fff; font:14px/20px var(--f
   .download-bar { grid-template-columns:44px 1fr; padding:48px 24px; gap:16px; }.download-bar .icon-tile { width:44px; height:44px; }.download-bar__headline { font-size:24px; line-height:28px; }
   .footer-line { padding:24px 30px; }.footer-line__rule { display:none; }.footer-line__links { gap:12px 20px; }
   .nav__links > a:not(.pill) { display:none; }
-  .live-try { margin:0 30px 24px; }.editor-wrap { padding:12px; }.try-editor #ed { padding:24px; max-height:408px; }
+  .editor-wrap { margin-top:28px; }.try-editor #ed { padding:24px; max-height:408px; }
   .try-editor .body { height:auto; max-height:650px; }.try-editor .body.open { flex-direction:column; }.try-editor .rv { width:auto; border-left:0; border-top:1px solid #ececef; }.try-editor .rv .list { max-height:250px; }
 }
 /* Proof wrap: 9 seconds. The inline diff follows the later locked page crop. */
@@ -1080,3 +1074,8 @@ body { margin:0; color:var(--color-ink); background:#fff; font:14px/20px var(--f
   .tile--lead.tile--rex { height:auto; }
   .rexlist { position:relative; left:auto; right:auto; bottom:auto; margin-top:28px; }
 }
+/* The live editor, 31 December: open, in its own tile above the download. */
+.try-editor { overflow:visible; scroll-margin-top:72px; font:14px/20px var(--font-sans); }
+.try-editor .tools { margin:20px 0 0; }
+.try-editor .win { box-shadow:var(--shadow-window); }
+@media (width >= 700px) { .try-editor .body { height:690px; } }

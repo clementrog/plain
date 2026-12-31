@@ -70,10 +70,6 @@
     once.observe(element);
   });
 
-  const tryEditor=document.querySelector(".live-try");
-  if(location.hash === "#try") tryEditor.open=true;
-  window.addEventListener("hashchange",()=>{ if(location.hash === "#try") tryEditor.open=true; });
-
   // The film shows its poster and one play button. The file loads on the click, then the browser's controls take over.
   document.querySelectorAll("[data-film]").forEach((film) => {
     const video = film.querySelector("video");
