@@ -141,6 +141,7 @@ The ? at the right of the title bar, or ⌘/ (Help > Keyboard Shortcuts), shows 
 | `/picture`, `/movie`, `/drawing` then Return | Choose a file and show it on that line |
 | Return in a quote, list item or task | Next line with the same `>` or marker (next number, empty box); on an empty one, step out. A numbered list counts by one again |
 | Tab and ⇧Tab on a list item, or on several selected | One level in or out, with the lines nested under them. A numbered list counts by one again |
+| ⌘⌫ at the end of a list item or task | Delete the row |
 | Deleting, cutting or pasting lines of a numbered list | The list counts by one again, from its first item's number |
 | Return after an opening ```` ``` ```` | An empty line and the closing fence |
 | ⇧Return | A plain line ending, no markers |

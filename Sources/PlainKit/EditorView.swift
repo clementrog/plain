@@ -346,6 +346,20 @@ package final class EditorTextView: NSTextView {
         if !deleteFoldedNote(to: caret < length ? textStorage?.nextWord(from: caret, forward: true) ?? length : length) { super.deleteWordForward(sender) }
     }
 
+    /// ⌘⌫ at the end of a list item or a task takes the whole row, see `ListEdit.rowDeletion`. The
+    /// numbered list it was in counts by one again, as after any other deletion.
+    package override func deleteToBeginningOfLine(_ sender: Any?) {
+        guard isEditable, !hasMarkedText(), let content, !content.isYAML,
+              ListEdit.mayDeleteRow(selection: selectedRange(), text: content.storage.string as NSString) else {
+            return super.deleteToBeginningOfLine(sender)
+        }
+        content.restyleNow()
+        guard content.isStyled, let change = ListEdit.rowDeletion(selection: selectedRange(), text: content.storage.string as NSString,
+                                                                  codeBlocks: content.codeBlocks, tables: content.tables, body: content.body)
+        else { return super.deleteToBeginningOfLine(sender) }
+        apply(change)
+    }
+
     /// From the caret to here, when a note drawn as its mark is on the way: it goes whole. Its comment
     /// is not drawn, so a part of it must never go unseen.
     private func deleteFoldedNote(to end: Int) -> Bool {

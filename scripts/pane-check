@@ -399,6 +399,25 @@ def typing(folder):
 
 
 @group
+def rows(folder):
+    """⌘⌫ at the end of a row, as the Kitty keyboard sends it and as ctrl+u, which some terminals send for it."""
+    text = '# Todo\n\n- [x] one\n- [ ] two\n- [ ] three\n- [ ] four'
+    for name, press in (('cmd+backspace', lambda pane: pane.key(127, CMD)), ('ctrl+u', lambda pane: pane.key('u', CTRL)),
+                        ('ctrl+u as one byte', lambda pane: pane.send(b'\x15'))):
+        file, pane = start(folder, name.replace(' ', '-') + '.md', text)
+        pane.arrow('B', CMD)
+        pane.arrow('A')
+        pane.key('e', CTRL)
+        press(pane)
+        pane.key('s', CTRL)
+        check(name + ' at the end of a row takes the row', pane.wait(lambda: file.read_text() == text.replace('- [ ] three\n', '')), file.read_bytes())
+        pane.key('z', CTRL)
+        pane.rest()
+        pane.key('s', CTRL)
+        check(name + ': one ctrl+z gives it back', pane.wait(lambda: file.read_text() == text), file.read_bytes())
+        pane.kill()
+
+@group
 def moves(folder):
     # Lines of text 20 points high, in cells of 17.
     file, pane = start(folder, 'moves.md', '\n\n'.join(f'Paragraph {n} of the page, with a rule under it.\n\n---' for n in range(9)) + '\n')

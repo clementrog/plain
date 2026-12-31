@@ -694,6 +694,8 @@ import PlainKit
             "backspace": [#selector(R.deleteBackward(_:))], "shift+backspace": [#selector(R.deleteBackward(_:))],
             "ctrl+h": [#selector(R.deleteBackward(_:))],
             "alt+backspace": [#selector(R.deleteWordBackward(_:))], "cmd+backspace": [#selector(R.deleteToBeginningOfLine(_:))],
+            // What a terminal may send for ⌘⌫, as a shell takes it.
+            "ctrl+u": [#selector(R.deleteToBeginningOfLine(_:))],
             "delete": [#selector(R.deleteForward(_:))], "ctrl+d": [#selector(R.deleteForward(_:))],
             "alt+delete": [#selector(R.deleteWordForward(_:))], "ctrl+k": [#selector(R.deleteToEndOfParagraph(_:))],
             "home": [#selector(R.scrollToBeginningOfDocument(_:))], "end": [#selector(R.scrollToEndOfDocument(_:))],

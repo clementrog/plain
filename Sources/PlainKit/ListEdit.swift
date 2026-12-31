@@ -70,6 +70,28 @@ package enum ListEdit {
         return steps.change.map { .change($0) } ?? .still
     }
 
+    /// ⌘⌫ with the caret at the end of an item or a task, which would leave its line empty: the line goes
+    /// with its line end, and the caret is at the end of the line above, or stays when there is none.
+    /// Nil anywhere else, where the key does what it does on a Mac.
+    package static func rowDeletion(selection: NSRange, text: NSString, codeBlocks: [CodeShape], tables: [TableShape],
+                                    body: Int) -> FormatEdit.Change? {
+        guard mayDeleteRow(selection: selection, text: text), let (line, _) = itemLine(selection: selection, text: text),
+              line.location >= body, !tables.contains(where: { NSLocationInRange(line.location, $0.range) }),
+              !codeBlocks.contains(where: { NSLocationInRange(line.location, $0.range) }) else { return nil }
+        var range = text.lineRange(for: line)
+        if line.location > body {
+            let above = contents(of: text.lineRange(for: NSRange(location: line.location - 1, length: 0)), in: text)
+            range = NSRange(NSMaxRange(above)..<NSMaxRange(line))
+        }
+        return FormatEdit.Change(range: range, text: "", selection: NSRange(location: range.location, length: 0))
+    }
+
+    /// Whether ⌘⌫ may take the row, from the caret's line alone, before the text is styled.
+    package static func mayDeleteRow(selection: NSRange, text: NSString) -> Bool {
+        guard selection.length == 0, let (line, _) = itemLine(selection: selection, text: text) else { return false }
+        return selection.location == NSMaxRange(line)
+    }
+
     /// Tab or ⇧Tab on several items: each one not nested under another goes, the first first. If
     /// the first cannot go, nothing does.
     private static func several(_ out: Bool, tops: [Int], selection: NSRange, in text: NSString, code: [NSRange]) -> Outcome {

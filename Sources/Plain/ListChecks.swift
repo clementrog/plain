@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import PlainKit
 
 /// Tab, ⇧Tab and ⌫ in lists. On the text only, no window: each case gives a
@@ -158,6 +158,42 @@ extension StyleChecks {
         expect("Tab on several: a selection ending at a line start leaves that line", .tab, "- a\n«- b\n- c\n»- d",
                .text("- a\n  «- b\n  - c\n»- d"))
         expect("Tab on several in a quote", .tab, "> - a\n> - «b\n> - c»", .text("> - a\n>   - «b\n>   - c»"))
+
+        // ⌘⌫. Nil: the key as on any Mac.
+        func row(_ name: String, _ before: String, _ after: String?) {
+            let (text, selection) = marked(before)
+            let map = Styler.style(text)
+            let change = ListEdit.rowDeletion(selection: selection, text: text as NSString, codeBlocks: map.codeBlocks,
+                                              tables: map.tables, body: map.body)
+            let got = change.map { ((text as NSString).replacingCharacters(in: $0.range, with: $0.text), $0.selection) }
+            let want = after.map { marked($0) }
+            record("lists: ⌘⌫ \(name)", got?.0 == want?.0 && got?.1 == want?.1, "got \(String(describing: got)), want \(String(describing: want))")
+        }
+        row("at the end of a task: the row goes", "- [x] a\n- [ ] b‸\n- [ ] c\n", "- [x] a‸\n- [ ] c\n")
+        row("at the end of the last item", "- a\n- b‸", "- a‸")
+        row("on the first line", "- a‸\n- b", "‸- b")
+        row("on the only line", "- a‸", "‸")
+        row("on an empty item", "- a\n- ‸\n- c", "- a‸\n- c")
+        row("on a nested item: its own line only", "- a\n  - b‸\n    - c", "- a‸\n    - c")
+        row("in a quote", "> - a\n> - b‸\n> - c", "> - a‸\n> - c")
+        row("under a heading: the blank line stays", "# T\n\n- a‸\n- b", "# T\n‸\n- b")
+        row("right under the front matter", "---\nt: 1\n---\n- a‸\n- b", "---\nt: 1\n---\n‸- b")
+        row("with \\r\\n line endings", "- a\r\n- b‸\r\n- c\r\n", "- a‸\r\n- c\r\n")
+        row("in the middle of an item: as before", "- a‸b\n- c", nil)
+        row("with a selection: as before", "- «a»\n- c", nil)
+        row("on a plain line: as before", "a\nb‸", nil)
+        row("in code: as before", "```\n- a‸\n```\n", nil)
+        do {
+            // In the view: the numbers count again, and one ⌘Z gives the row back.
+            let view = PlainEditorView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+            view.text = "1. a\n2. b\n3. c\n4. d\n"
+            view.textView.setSelectedRange(NSRange(location: 9, length: 0))
+            view.textView.deleteToBeginningOfLine(nil)
+            let gone = view.text
+            view.textView.undoManager?.undo()
+            record("lists: ⌘⌫ on a numbered item: the list counts by one, one ⌘Z gives the row back",
+                   gone == "1. a\n2. c\n3. d\n" && view.text == "1. a\n2. b\n3. c\n4. d\n", "\(gone.debugDescription) then \(view.text.debugDescription)")
+        }
 
         // His other edits: the selection «…» replaced by `typed`, as deleting, cutting, pasting or
         // typing over it do; then the lists at its ends count by one. `after` without the count:
