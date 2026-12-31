@@ -932,9 +932,9 @@ body { margin:0; color:var(--color-ink); background:#fff; font:14px/20px var(--f
   .pitch .display { font-size:32px; line-height:34px; }
   .pitch .pills { flex-wrap:wrap; }
   .pill:not(.pill--ghost) { padding:8px 24px 8px 16px; }.pill--ghost { padding:8px 16px; }
-  .hero-visual { height:600px; background-size:1000px 650px; background-position:-420px -40px; }
+  .hero-visual { height:600px; background-size:1000px 650px; background-position:max(-420px, 100%) -40px; }
   .hero-art #p-hero-mac { left:18px; top:96px; height:860px; transform-origin:0 0; transform:scale(.6); }
-  .hero-art #p-hero-iph { left:168px; top:104px; transform:scale(.445); }
+  .hero-art #p-hero-iph { left:calc(100% - 200px); top:232px; transform:scale(.445); }
   .intro { padding:56px 24px 24px; gap:16px; }
   .intro .statement { font-size:22px; line-height:27px; }.intro .copy { font-size:17px; line-height:23px; }
   .proof-wrap { margin-top:24px; flex-direction:column; align-items:stretch; gap:18px; height:228px; padding:22px 12px 16px 26px; }
