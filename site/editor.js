@@ -58,6 +58,20 @@ function decider(all, k, out) {
 const nextOf = s => { const l = about(s); return l.blanks + { task: '- [ ] ', li: s.slice(l.blanks.length, l.pre), ol: parseInt(s) + 1 + '. ' }[l.kind]; };
 const moved = (s, by) => ' '.repeat(Math.max(0, about(s).in + by)) + s.slice(about(s).blanks.length);
 
+// The numbers in the list around line k count by one again. start: the number of an item that is the first of its list.
+function count(all, k, start = (k, n) => n) {
+  const is = outline(all), last = new Map(), within = s => !s.trim() || about(s).item || about(s).in > 0;
+  while (k && within(all[k - 1])) k--;
+  for (; k < all.length && within(all[k]); k++) {
+    const { list } = is[k], n = parseInt(all[k]); if (!list) continue;
+    const to = last.has(list) ? last.get(list) + 1 : start(k, n), l = about(all[k]), by = about(to + '. ').step - l.step;
+    last.set(list, to); if (to === n) continue;
+    all[k] = l.blanks + to + all[k].slice(l.blanks.length + l.step - 2);
+    if (by) for (let u = k + 1; u < all.length && (!all[u].trim() || about(all[u]).in > l.in); u++) if (all[u].trim()) all[u] = moved(all[u], by);
+  }
+}
+const withText = (lines, all) => lines.map((l, k) => l.s === all[k] ? l : { ...l, s: all[k] });
+
 // The items in lines i to j, one level in or out. Null: these are not all items. The same lines: they cannot go.
 function nest(lines, i, j, out) {
   const all = lines.map(l => l.s), was = outline(all), tops = [];
@@ -73,18 +87,12 @@ function nest(lines, i, j, out) {
     all[k] = to + all[k].slice(l.blanks.length);
     for (let n = k + 1; all[n]?.trim() && about(all[n]).in > l.in; n++) all[n] = moved(all[n], columns(to) - l.in);
   }
-  // The numbers of this list count by one again. One that starts anew starts at 1, or where the one that left it did.
-  const is = outline(all), count = new Map(), first = list => was.findIndex(w => w.list === list), within = s => !s.trim() || about(s).item || about(s).in > 0;
-  let k = tops[0]; while (k && within(all[k - 1])) k--;
-  for (; k < all.length && within(all[k]); k++) {
-    const { list } = is[k], old = was[k].list, n = parseInt(all[k]); if (!list) continue;
-    const left = old && first(old) < k && tops.some(t => was[t].list === old);
-    count.set(list, count.has(list) ? count.get(list) + 1 : tops.includes(k) ? 1 : left ? (out ? 1 : parseInt(lines[first(old)].s)) : n);
-    const to = count.get(list), l = about(all[k]), by = about(to + '. ').step - l.step; if (to === n) continue;
-    all[k] = l.blanks + to + all[k].slice(l.blanks.length + l.step - 2);
-    if (by) for (let u = k + 1; u < all.length && (!all[u].trim() || about(all[u]).in > l.in); u++) if (all[u].trim()) all[u] = moved(all[u], by);
-  }
-  return lines.map((l, k) => l.s === all[k] ? l : { ...l, s: all[k] });
+  // A list that starts anew starts at 1, or where the one that left it did.
+  count(all, tops[0], (k, n) => {
+    const { list } = was[k], first = list && was.findIndex(w => w.list === list);
+    return tops.includes(k) ? 1 : list && first < k && tops.some(t => was[t].list === list) ? (out ? 1 : parseInt(lines[first].s)) : n;
+  });
+  return withText(lines, all);
 }
 
 // The line in pieces: [from, to, tag or 'mk', token].
@@ -405,13 +413,15 @@ export function createEditor(ed, { caret, over, changed }) {
   }
 
   function newLine(a, b) {
-    const [i, o] = at(now, a), { s } = now.lines[i], { pre, item, blanks } = about(s), start = startOf(now, i);
+    const [i, o] = at(now, a), { s } = now.lines[i], { pre, kind, item, blanks } = about(s), start = startOf(now, i);
+    // In the same step: the numbers below count on.
+    const on = () => { if (kind !== 'ol') return; const all = now.lines.map(l => l.s); count(all, i); now = restart(now, withText(now.lines, all)); show(...now.sel); };
     if (item && a === b && s.length === pre) {   // Return on an empty item: it is the next one of the list around it. With none around, the list ends
-      if (!blanks) return write(start, start + pre, '');
+      if (!blanks) { write(start, start + pre, ''); return on(); }
       const up = decider(now.lines.map(l => l.s), i, true);
       return relist(nest(up ? now.lines.with(i, { ...now.lines[i], s: blanks + nextOf(up).trimStart() }) : now.lines, i, i, true));
     }
-    write(a, b, '\n' + (item && o >= pre ? nextOf(s) : ''));
+    write(a, b, '\n' + (item && o >= pre ? nextOf(s) : '')); on();
   }
   function around(a, b, q) {
     if (at(now, a)[0] !== at(now, b)[0]) return;

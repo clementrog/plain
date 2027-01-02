@@ -60,7 +60,7 @@ save.addEventListener('click', () => {
   disk = disk.map(l => wants.has(l.id) ? ticked(l, wants.get(l.id)) : l);
   wants.forEach((on, id) => mac.set(id, on));
   if (document.activeElement === save) rows.of([...wants.keys()].at(-1))?.querySelector('.cb')?.focus({ preventScroll: true });
-  wants.clear(); show(); aloud.textContent = 'Saved to the Mac';
+  wants.clear(); show(); update(); aloud.textContent = 'Saved to the Mac';
 });
 
 /* ---------- Claude writes its line, once ---------- */
