@@ -1,0 +1,26 @@
+{
+  "name": "Rosé Pine",
+  "author": "Rosé Pine",
+  "link": "https://rosepinetheme.com",
+  "about": "Soft violet, with [a little rose].",
+  "light": {
+    "page": "#FAF4ED",
+    "panel": "#FFFAF3",
+    "text": "#464261",
+    "muted": "#797593",
+    "accent": "#286983",
+    "note": "#EA9D34",
+    "added": "#56949F",
+    "removed": "#B4637A"
+  },
+  "dark": {
+    "page": "#191724",
+    "panel": "#1F1D2E",
+    "text": "#E0DEF4",
+    "muted": "#908CAA",
+    "accent": "#C4A7E7",
+    "note": "#F6C177",
+    "added": "#9CCFD8",
+    "removed": "#EB6F92"
+  }
+}

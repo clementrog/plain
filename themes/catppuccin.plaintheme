@@ -1,0 +1,26 @@
+{
+  "name": "Catppuccin",
+  "author": "Catppuccin",
+  "link": "https://catppuccin.com",
+  "about": "Soft pastels, with [mauve] links.",
+  "light": {
+    "page": "#EFF1F5",
+    "panel": "#FFFFFF",
+    "text": "#4C4F69",
+    "muted": "#6C6F85",
+    "accent": "#8839EF",
+    "note": "#DF8E1D",
+    "added": "#40A02B",
+    "removed": "#D20F39"
+  },
+  "dark": {
+    "page": "#1E1E2E",
+    "panel": "#313244",
+    "text": "#CDD6F4",
+    "muted": "#A6ADC8",
+    "accent": "#CBA6F7",
+    "note": "#F9E2AF",
+    "added": "#A6E3A1",
+    "removed": "#F38BA8"
+  }
+}

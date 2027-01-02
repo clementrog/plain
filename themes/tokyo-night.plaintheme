@@ -1,0 +1,26 @@
+{
+  "name": "Tokyo Night",
+  "author": "Folke Lemaitre",
+  "link": "https://github.com/folke/tokyonight.nvim",
+  "about": "Blue on blue, like [city lights].",
+  "light": {
+    "page": "#E1E2E7",
+    "panel": "#F2F3F7",
+    "text": "#2F53A6",
+    "muted": "#6172B0",
+    "accent": "#2E7DE9",
+    "note": "#E0AF68",
+    "added": "#587539",
+    "removed": "#F52A65"
+  },
+  "dark": {
+    "page": "#1A1B26",
+    "panel": "#24283B",
+    "text": "#C0CAF5",
+    "muted": "#A9B1D6",
+    "accent": "#7AA2F7",
+    "note": "#E0AF68",
+    "added": "#9ECE6A",
+    "removed": "#F7768E"
+  }
+}

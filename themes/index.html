@@ -1,0 +1,233 @@
+<!doctype html>
+<!-- Written by scripts/themes-page.py from the .plaintheme files. Change those, or the script. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Themes for Plain</title>
+<meta name="description" content="Colors and fonts for Plain, the Markdown editor for Mac, in light and dark. Make yours and share it.">
+<link rel="icon" type="image/png" href="../icon.png" media="(prefers-color-scheme: light)">
+<link rel="icon" type="image/png" href="../icon-dark.png" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="../icon-512.png">
+<link rel="canonical" href="https://plainmac.com/themes/">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://plainmac.com/themes/">
+<meta property="og:title" content="Themes for Plain">
+<meta property="og:description" content="Colors and fonts for Plain, the Markdown editor for Mac.">
+<link rel="stylesheet" href="../site/site.css">
+<link rel="stylesheet" href="themes.css">
+<script>
+// Known before the first paint, as on the home page. An iPad says it is a Mac.
+{
+  const mac = /Mac/.test(navigator.platform);
+  document.documentElement.dataset.on = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || mac && navigator.maxTouchPoints > 1 ? 'touch' : mac ? 'mac' : 'other';
+}
+</script>
+<script type="module" src="themes.js"></script>
+
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+  <symbol id="t-open" viewBox="0 0 20 20"><rect x="1" y="1" width="18" height="18" rx="5" fill="none" stroke="var(--muted)" stroke-width="1.5"/></symbol>
+  <symbol id="t-done" viewBox="0 0 20 20"><rect width="20" height="20" rx="5.5" fill="var(--accent)"/><path d="M5.2 10.4l3.4 3.4 6.4-7.4" fill="none" stroke="var(--bg)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="t-note" viewBox="0 0 16 16"><path d="M3.2 1.5h9.6A2.2 2.2 0 0 1 15 3.7v5.6a2.2 2.2 0 0 1-2.2 2.2H8.2L5 14.6v-3.1H3.2A2.2 2.2 0 0 1 1 9.3V3.7a2.2 2.2 0 0 1 2.2-2.2z" fill="var(--note)"/></symbol>
+</svg>
+
+<div class="grid">
+<i class="v"></i><i class="v right"></i>
+
+<header>
+  <a class="name" href="/"><img src="../assets/plain-icon.png" width="28" height="28" alt="">Plain</a>
+  <nav>
+    <a href="./" aria-current="page">Themes</a>
+    <a class="wide" href="https://github.com/clementrog/plain/blob/main/docs/manual.md">Manual</a>
+    <a href="https://github.com/clementrog/plain">GitHub</a>
+    <a class="wide t-get" href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip">Download</a>
+  </nav>
+</header>
+
+<div class="rule"><i></i><i class="right"></i></div>
+
+<main>
+<div class="t-top">
+  <h1>Themes for Plain</h1>
+  <div class="t-switch" role="radiogroup" aria-label="Appearance">
+    <label><input type="radio" name="side" value="light" autocomplete="off">Light</label>
+    <label><input type="radio" name="side" value="dark" autocomplete="off">Dark</label>
+  </div>
+</div>
+
+<div class="rule"><i></i><i class="right"></i></div>
+
+<h2 class="t-own">Already in Plain</h2>
+<section class="themes" aria-label="Already in Plain">
+<article class="theme">
+  <div class="t-win" style="--bg: light-dark(#FBFAF8, #1F1F21); --card: light-dark(#FFFFFF, #2C2C2E); --text: light-dark(#1C1C1E, #F0F0F2); --accent: light-dark(#1C1C1E, #F0F0F2); --note: light-dark(#FABF38, #FABF38); --muted: light-dark(#6A6A6A, #9D9D9F); --plus: light-dark(#24833E, #3FB950); --minus: light-dark(#D1242F, #EF5B5B); --line: light-dark(#E0DFDE, #404042); --noted: light-dark(#FBECCA, #4F4226); --new: light-dark(#DAECDD, #253E2A); --new-row: light-dark(#DAECDD, #253E2A); --old-row: light-dark(#F7E5E4, #40292A)">
+    <div class="t-bar" aria-hidden="true"><i></i><i></i><i></i><b>weekend.md</b></div>
+    <div class="t-in">
+      <div class="t-text">
+        <h3>Graphite</h3>
+        <p>Black, white and <u>a little gray</u>.</p>
+        <div class="t-tasks" aria-hidden="true">
+          <div class="t-done"><svg><use href="#t-done"/></svg>Pay the rent</div>
+          <div><svg><use href="#t-open"/></svg><span>Buy bread <span class="t-new">and figs</span></span></div>
+          <div><svg><use href="#t-open"/></svg><span class="t-noted">Call Rosa</span><svg><use href="#t-note"/></svg><span class="t-card">Before noon</span></div>
+        </div>
+      </div>
+      <div class="t-side" aria-hidden="true">
+        <b>Review Edits</b>
+        <div class="t-change"><p><i>−</i>Buy bread</p><p><i>+</i>Buy bread and figs</p></div>
+        <div class="t-ask"><span>Put Back</span><b>Keep</b></div>
+      </div>
+    </div>
+  </div>
+  <div class="t-by">
+    <p>Clément Rog</p>
+  </div>
+</article>
+<article class="theme">
+  <div class="t-win" style="--bg: light-dark(#FFFFFF, #1F1F21); --card: light-dark(#F0F0EE, #2C2C2E); --text: light-dark(#17171A, #F0F0F2); --accent: light-dark(#3D7A72, #74A8A1); --note: light-dark(#FABF38, #FABF38); --muted: light-dark(#5E5E66, #9D9D9F); --plus: light-dark(#258640, #3FB950); --minus: light-dark(#C4262E, #EF5B5B); --line: light-dark(#E3E3E4, #404042); --noted: light-dark(#FEF0CF, #4F4226); --new: light-dark(#DDF0E3, #253E2A); --new-row: light-dark(#DDF0E3, #253E2A); --old-row: light-dark(#F9E9EA, #40292A)">
+    <div class="t-bar" aria-hidden="true"><i></i><i></i><i></i><b>weekend.md</b></div>
+    <div class="t-in">
+      <div class="t-text">
+        <h3>Mineral</h3>
+        <p>Gray, with <u>copper green</u> links.</p>
+        <div class="t-tasks" aria-hidden="true">
+          <div class="t-done"><svg><use href="#t-done"/></svg>Pay the rent</div>
+          <div><svg><use href="#t-open"/></svg><span>Buy bread <span class="t-new">and figs</span></span></div>
+          <div><svg><use href="#t-open"/></svg><span class="t-noted">Call Rosa</span><svg><use href="#t-note"/></svg><span class="t-card">Before noon</span></div>
+        </div>
+      </div>
+      <div class="t-side" aria-hidden="true">
+        <b>Review Edits</b>
+        <div class="t-change"><p><i>−</i>Buy bread</p><p><i>+</i>Buy bread and figs</p></div>
+        <div class="t-ask"><span>Put Back</span><b>Keep</b></div>
+      </div>
+    </div>
+  </div>
+  <div class="t-by">
+    <p>Clément Rog</p>
+  </div>
+</article>
+<article class="theme">
+  <div class="t-win" style="--bg: light-dark(#EFF1F5, #1E1E2E); --card: light-dark(#FFFFFF, #313244); --text: light-dark(#4C4F69, #CDD6F4); --accent: light-dark(#8839EF, #CBA6F7); --note: light-dark(#DF8E1D, #F9E2AF); --muted: light-dark(#6A6D82, #A6ADC8); --plus: light-dark(#327D22, #A6E3A1); --minus: light-dark(#D20F39, #F38BA8); --line: light-dark(#DBDEE4, #3A3B4E); --noted: light-dark(#EBD9C1, #4E494A); --new: light-dark(#D3E4D5, #394545); --new-row: light-dark(#D3E4D5, #394545); --old-row: light-dark(#ECDAE2, #402F42)">
+    <div class="t-bar" aria-hidden="true"><i></i><i></i><i></i><b>weekend.md</b></div>
+    <div class="t-in">
+      <div class="t-text">
+        <h3>Catppuccin</h3>
+        <p>Soft pastels, with <u>mauve</u> links.</p>
+        <div class="t-tasks" aria-hidden="true">
+          <div class="t-done"><svg><use href="#t-done"/></svg>Pay the rent</div>
+          <div><svg><use href="#t-open"/></svg><span>Buy bread <span class="t-new">and figs</span></span></div>
+          <div><svg><use href="#t-open"/></svg><span class="t-noted">Call Rosa</span><svg><use href="#t-note"/></svg><span class="t-card">Before noon</span></div>
+        </div>
+      </div>
+      <div class="t-side" aria-hidden="true">
+        <b>Review Edits</b>
+        <div class="t-change"><p><i>−</i>Buy bread</p><p><i>+</i>Buy bread and figs</p></div>
+        <div class="t-ask"><span>Put Back</span><b>Keep</b></div>
+      </div>
+    </div>
+  </div>
+  <div class="t-by">
+    <p><a href="https://catppuccin.com">Catppuccin</a></p>
+  </div>
+</article>
+<article class="theme">
+  <div class="t-win" style="--bg: light-dark(#E1E2E7, #1A1B26); --card: light-dark(#F2F3F7, #24283B); --text: light-dark(#2F53A6, #C0CAF5); --accent: light-dark(#2462B6, #7AA2F7); --note: light-dark(#E0AF68, #E0AF68); --muted: light-dark(#536297, #A9B1D6); --plus: light-dark(#516C34, #9ECE6A); --minus: light-dark(#BF214F, #F7768E); --line: light-dark(#CCD1DF, #353747); --noted: light-dark(#E1D6C9, #463C35); --new: light-dark(#CBD1CB, #343F34); --new-row: light-dark(#D3D7D6, #343F34); --old-row: light-dark(#E3D3DD, #3D2A37)">
+    <div class="t-bar" aria-hidden="true"><i></i><i></i><i></i><b>weekend.md</b></div>
+    <div class="t-in">
+      <div class="t-text">
+        <h3>Tokyo Night</h3>
+        <p>Blue on blue, like <u>city lights</u>.</p>
+        <div class="t-tasks" aria-hidden="true">
+          <div class="t-done"><svg><use href="#t-done"/></svg>Pay the rent</div>
+          <div><svg><use href="#t-open"/></svg><span>Buy bread <span class="t-new">and figs</span></span></div>
+          <div><svg><use href="#t-open"/></svg><span class="t-noted">Call Rosa</span><svg><use href="#t-note"/></svg><span class="t-card">Before noon</span></div>
+        </div>
+      </div>
+      <div class="t-side" aria-hidden="true">
+        <b>Review Edits</b>
+        <div class="t-change"><p><i>−</i>Buy bread</p><p><i>+</i>Buy bread and figs</p></div>
+        <div class="t-ask"><span>Put Back</span><b>Keep</b></div>
+      </div>
+    </div>
+  </div>
+  <div class="t-by">
+    <p><a href="https://github.com/folke/tokyonight.nvim">Folke Lemaitre</a></p>
+  </div>
+</article>
+<article class="theme">
+  <div class="t-win" style="--bg: light-dark(#FBF1C7, #282828); --card: light-dark(#F9F5D7, #3C3836); --text: light-dark(#3C3836, #EBDBB2); --accent: light-dark(#076678, #83A598); --note: light-dark(#B57614, #FABD2F); --muted: light-dark(#665C54, #BDAE93); --plus: light-dark(#746F0D, #B8BB26); --minus: light-dark(#9D0006, #FB5440); --line: light-dark(#E4DBB6, #47453E); --noted: light-dark(#EAD39C, #56492A); --new: light-dark(#E6DDA9, #454528); --new-row: light-dark(#E6DDA9, #454528); --old-row: light-dark(#F2D9B4, #4A2D2A)">
+    <div class="t-bar" aria-hidden="true"><i></i><i></i><i></i><b>weekend.md</b></div>
+    <div class="t-in">
+      <div class="t-text">
+        <h3>Gruvbox</h3>
+        <p>Warm, worn and <u>a bit retro</u>.</p>
+        <div class="t-tasks" aria-hidden="true">
+          <div class="t-done"><svg><use href="#t-done"/></svg>Pay the rent</div>
+          <div><svg><use href="#t-open"/></svg><span>Buy bread <span class="t-new">and figs</span></span></div>
+          <div><svg><use href="#t-open"/></svg><span class="t-noted">Call Rosa</span><svg><use href="#t-note"/></svg><span class="t-card">Before noon</span></div>
+        </div>
+      </div>
+      <div class="t-side" aria-hidden="true">
+        <b>Review Edits</b>
+        <div class="t-change"><p><i>−</i>Buy bread</p><p><i>+</i>Buy bread and figs</p></div>
+        <div class="t-ask"><span>Put Back</span><b>Keep</b></div>
+      </div>
+    </div>
+  </div>
+  <div class="t-by">
+    <p><a href="https://github.com/morhetz/gruvbox">Pavel Pertsev</a></p>
+  </div>
+</article>
+<article class="theme">
+  <div class="t-win" style="--bg: light-dark(#FAF4ED, #191724); --card: light-dark(#FFFAF3, #1F1D2E); --text: light-dark(#464261, #E0DEF4); --accent: light-dark(#286983, #C4A7E7); --note: light-dark(#EA9D34, #F6C177); --muted: light-dark(#6F6C87, #908CAA); --plus: light-dark(#45767F, #9CCFD8); --minus: light-dark(#A2596E, #EB6F92); --line: light-dark(#E4DFDC, #393745); --noted: light-dark(#F6DFC1, #4A3C36); --new: light-dark(#E0E5E1, #333C48); --new-row: light-dark(#E0E5E1, #333C48); --old-row: light-dark(#F3E6E2, #3B2536)">
+    <div class="t-bar" aria-hidden="true"><i></i><i></i><i></i><b>weekend.md</b></div>
+    <div class="t-in">
+      <div class="t-text">
+        <h3>Rosé Pine</h3>
+        <p>Soft violet, with <u>a little rose</u>.</p>
+        <div class="t-tasks" aria-hidden="true">
+          <div class="t-done"><svg><use href="#t-done"/></svg>Pay the rent</div>
+          <div><svg><use href="#t-open"/></svg><span>Buy bread <span class="t-new">and figs</span></span></div>
+          <div><svg><use href="#t-open"/></svg><span class="t-noted">Call Rosa</span><svg><use href="#t-note"/></svg><span class="t-card">Before noon</span></div>
+        </div>
+      </div>
+      <div class="t-side" aria-hidden="true">
+        <b>Review Edits</b>
+        <div class="t-change"><p><i>−</i>Buy bread</p><p><i>+</i>Buy bread and figs</p></div>
+        <div class="t-ask"><span>Put Back</span><b>Keep</b></div>
+      </div>
+    </div>
+  </div>
+  <div class="t-by">
+    <p><a href="https://rosepinetheme.com">Rosé Pine</a></p>
+  </div>
+</article>
+</section>
+
+<section class="t-make">
+  <div>
+    <h2>Make yours</h2>
+    <p>Pick eight colors and a font in Plain on a Mac, then share your theme here.</p>
+    <a href="https://github.com/clementrog/plain/blob/main/docs/themes.md">How themes work</a>
+  </div>
+  <svg class="t-large" width="420" height="220" aria-hidden="true">
+    <rect class="edge" x="200.5" y="0.5" width="219" height="219" rx="14"/>
+    <path class="text" d="M228 38h86v14h-86zM228 76h160v6h-160zM228 94h124v6h-124zM228 146h146v6h-146zM228 164h108v6h-108z"/>
+    <path class="join" d="M66 123.5H224"/><circle cx="14" cy="51.5" r="11.5"/><circle cx="50" cy="51.5" r="11.5"/><circle cx="14" cy="87.5" r="11.5"/><circle cx="50" cy="87.5" r="11.5"/><circle cx="14" cy="123.5" r="11.5"/><circle class="full" cx="50" cy="123.5" r="11.5"/><circle cx="14" cy="159.5" r="11.5"/><circle cx="50" cy="159.5" r="11.5"/>
+    <path class="full" d="M228 119h78v10h-78z"/><path class="end" d="M58.5 120.5h7v7h-7zM224.5 120.5h7v7h-7z"/>
+  </svg>
+  <svg class="t-small" height="184" aria-hidden="true">
+    <svg x="66"><svg x="100%" overflow="visible"><path class="join" d="M-230 103.5H-900"/></svg></svg><circle cx="14" cy="31.5" r="11.5"/><circle cx="50" cy="31.5" r="11.5"/><circle cx="14" cy="67.5" r="11.5"/><circle cx="50" cy="67.5" r="11.5"/><circle cx="14" cy="103.5" r="11.5"/><circle class="full" cx="50" cy="103.5" r="11.5"/><circle cx="14" cy="139.5" r="11.5"/><circle cx="50" cy="139.5" r="11.5"/><path class="end" d="M58.5 100.5h7v7h-7z"/>
+    <svg x="100%" overflow="visible">
+      <rect class="edge" x="-183.5" y="0.5" width="183" height="183" rx="14"/>
+      <path class="text" d="M-160 32h72v12h-72zM-160 64h134v5h-134zM-160 79h104v5h-104zM-160 122h122v5h-122zM-160 137h90v5h-90z"/>
+      <path class="full" d="M-160 99h66v9h-66z"/><path class="end" d="M-163.5 100.5h7v7h-7z"/>
+    </svg>
+  </svg>
+</section>
+</main>
+
+<div class="rule"><i></i><i class="right"></i></div>
+</div>

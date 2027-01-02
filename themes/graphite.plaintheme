@@ -1,0 +1,25 @@
+{
+  "name": "Graphite",
+  "author": "Clément Rog",
+  "about": "Black, white and [a little gray].",
+  "light": {
+    "page": "#FBFAF8",
+    "panel": "#FFFFFF",
+    "text": "#1C1C1E",
+    "muted": "#6A6A6A",
+    "accent": "#1C1C1E",
+    "note": "#FABF38",
+    "added": "#2DA44E",
+    "removed": "#D1242F"
+  },
+  "dark": {
+    "page": "#1F1F21",
+    "panel": "#2C2C2E",
+    "text": "#F0F0F2",
+    "muted": "#9D9D9F",
+    "accent": "#F0F0F2",
+    "note": "#FABF38",
+    "added": "#3FB950",
+    "removed": "#EF5B5B"
+  }
+}
