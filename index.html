@@ -124,6 +124,7 @@
 
 <link rel="stylesheet" href="site/rest.css">
 <script type="module" src="site/rest.js"></script>
+<script type="module" src="site/daily.js"></script>
 <div class="rest">
 
 <h2>Marks only at <br class="narrow">your caret, <br class="wide">plain <br class="narrow">Markdown on disk</h2>
@@ -206,6 +207,280 @@
 </div>
 
 <div class="rule"><i></i><i class="one"></i><i class="mid"></i><i class="right"></i></div>
+
+<h2>Edit the same file <br class="narrow">as your agent</h2>
+
+<div class="rule inner"><i></i><i class="one"></i><i class="mid"></i><i class="right"></i></div>
+
+<div class="cells">
+  <section class="cell">
+    <div class="pic comment">
+      <div class="text">
+        <p>Failed webhooks stay on disk</p>
+        <p>for <span class="amber"><mark>24 hours at most.</mark><svg width="24" height="21" viewBox="0 0 20 18" aria-hidden="true"><path d="M4 0h12a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4H9l-3.6 3.4c-.5.5-1.2.1-1.2-.5V14A4 4 0 0 1 0 10V4a4 4 0 0 1 4-4z"/><path d="M5 5h10M5 9h7"/></svg></span></p>
+        <div class="bubble" id="your-note"><span class="w">Keep 72 hours</span><i class="caret off" aria-hidden="true"></i></div>
+      </div>
+    </div>
+    <div class="words">
+      <h3>Comment on any words</h3>
+      <p>Writes &lt;!-- note: … --&gt; into the <br>Markdown, where your agent reads it.</p>
+    </div>
+  </section>
+  <section class="cell">
+    <div class="pic send">
+      <button type="button" class="keys" aria-label="Send to Agent, Shift Command D. Try it">
+        <span><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><path d="M18 5 5 19h7v10h12V19h7z"/></svg></span>
+        <span><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><path d="M13 13h10v10H13zM13 13H9a4 4 0 1 1 4-4zM23 13h4a4 4 0 1 0-4-4zM13 23H9a4 4 0 1 0 4 4zM23 23h4a4 4 0 1 1-4 4z"/></svg></span>
+        <span>D</span>
+      </button>
+      <p class="toast" role="status"></p>
+    </div>
+    <div class="words">
+      <h3>Send edits and notes back</h3>
+      <p>Codex in any terminal, Claude Code in Rex. <br>Set up a hook once.</p>
+    </div>
+  </section>
+  <section class="cell">
+    <div class="pic merge">
+      <div class="text">
+        <p>Traffic moves Tuesday <ins data-was="at 9">at 10</ins><span>.</span></p>
+        <p>Each worker runs <ins data-was="25 jobs/s">40 jobs/s</ins><span>.</span></p>
+        <p class="yours"><span class="w">If latency spikes, pause the</span></p>
+      </div>
+      <i class="caret off" aria-hidden="true"></i>
+    </div>
+    <div class="words">
+      <h3>3-way merge while you type</h3>
+      <p>Words your agent changes are underlined. <br>If you both change one, you choose.</p>
+    </div>
+  </section>
+</div>
+
+<div class="rule"><i></i><i class="one"></i><i class="mid"></i><i class="right"></i></div>
+
+<div class="fast">
+  <h2>Native AppKit, <br>no web view</h2>
+  <dl>
+    <div><dt>Open a 700 KB file</dt><dd>89 ms</dd></div>
+    <div><dt>Download</dt><dd>7 MB</dd></div>
+    <div><dt>Price</dt><dd>Free, no account</dd></div>
+    <div><dt>Network calls by default</dt><dd>0</dd></div>
+  </dl>
+</div>
+
+<div class="rule"><i></i><i class="one"></i><i class="right"></i></div>
+
+<h2>Built for daily <br class="narrow">Markdown work</h2>
+
+<div class="rule inner"><i></i><i class="one"></i><i class="right"></i></div>
+
+<div class="cells one-two">
+  <section class="cell">
+    <div class="pic pocket">
+      <div class="device">
+        <div class="clock" aria-hidden="true">9:41<i></i><svg width="24" height="12" viewBox="0 0 24 12"><rect x=".5" y=".5" width="20" height="11" rx="3.4"/><rect x="2" y="2" width="17" height="8" rx="2"/><path d="M22 4v4c.9-.3 1.5-1.1 1.5-2S22.9 4.3 22 4z"/></svg></div>
+        <div class="bar"><b>Plain</b><i><svg width="20" height="16" viewBox="0 0 20 16" aria-hidden="true"><path d="M1 13V3a2 2 0 0 1 2-2h4l2 2.2h8a2 2 0 0 1 2 2V13a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2zM1 6.2h18"/></svg></i><i><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" stroke-width="2" stroke-linecap="butt" stroke-dasharray="3.142"/><circle cx="10" cy="10" r="6.3"/><circle cx="10" cy="10" r="2.3"/></svg></i></div>
+        <label class="search"><svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true"><circle cx="6.3" cy="6.3" r="5"/><path d="M10.1 10.1 14 14"/></svg><input type="text" role="searchbox" placeholder="Search files and folders" aria-label="Search files and folders" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
+        <b class="recents">Recents</b>
+        <ul>
+          <li><svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true"><path d="M2.5 1h7.2L14 5.3v12.2a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 1 17.5v-15A1.5 1.5 0 0 1 2.5 1zM4.5 9h6M4.5 12.2h6M4.5 15.4h4"/></svg><div><span><b>rollout.md</b><small>MacBook Air › webhooks</small></span><small>9:38 AM</small><svg width="6" height="10" viewBox="0 0 6 10" aria-hidden="true"><path d="M1 1l4 4-4 4"/></svg></div></li>
+          <li><svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true"><path d="M2.5 1h7.2L14 5.3v12.2a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 1 17.5v-15A1.5 1.5 0 0 1 2.5 1zM4.5 9h6M4.5 12.2h6M4.5 15.4h4"/></svg><div><span><b>oncall.md</b><small>MacBook Air › webhooks</small></span><small>9:12 AM</small><svg width="6" height="10" viewBox="0 0 6 10" aria-hidden="true"><path d="M1 1l4 4-4 4"/></svg></div></li>
+          <li><svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true"><path d="M2.5 1h7.2L14 5.3v12.2a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 1 17.5v-15A1.5 1.5 0 0 1 2.5 1zM4.5 9h6M4.5 12.2h6M4.5 15.4h4"/></svg><div><span><b>retries.md</b><small>MacBook Air › webhooks</small></span><small>Yesterday</small><svg width="6" height="10" viewBox="0 0 6 10" aria-hidden="true"><path d="M1 1l4 4-4 4"/></svg></div></li>
+          <li><svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true"><path d="M2.5 1h7.2L14 5.3v12.2a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 1 17.5v-15A1.5 1.5 0 0 1 2.5 1zM4.5 9h6M4.5 12.2h6M4.5 15.4h4"/></svg><div><span><b>release-notes.md</b><small>MacBook Air › v2</small></span><small>Yesterday</small><svg width="6" height="10" viewBox="0 0 6 10" aria-hidden="true"><path d="M1 1l4 4-4 4"/></svg></div></li>
+          <li><svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true"><path d="M2.5 1h7.2L14 5.3v12.2a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 1 17.5v-15A1.5 1.5 0 0 1 2.5 1zM4.5 9h6M4.5 12.2h6M4.5 15.4h4"/></svg><div><span><b>ideas.md</b><small>MacBook Air › notes</small></span><small>Thursday</small><svg width="6" height="10" viewBox="0 0 6 10" aria-hidden="true"><path d="M1 1l4 4-4 4"/></svg></div></li>
+        </ul>
+        <p class="none" role="status"></p>
+      </div>
+    </div>
+    <div class="words">
+      <h3>Plain for iPhone</h3>
+      <p>Read, write and tap tasks to tick them. <br>Not in the App Store: build it in Xcode.</p>
+    </div>
+  </section>
+  <section class="cell">
+    <div class="pic settings">
+      <div class="window">
+        <div class="head"><svg width="60" height="14" viewBox="0 0 60 14" aria-hidden="true"><circle cx="7" cy="7" r="6.5" fill="#ff5f57"/><circle cx="30" cy="7" r="6.5"/><circle cx="53" cy="7" r="6.5"/></svg>iPhone</div>
+        <div class="tabs" aria-hidden="true">
+          <span><svg width="18" height="18" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" stroke-width="2" stroke-linecap="butt" stroke-dasharray="3.142"/><circle cx="10" cy="10" r="6.3"/><circle cx="10" cy="10" r="2.3"/></svg>General</span>
+          <span><svg width="20" height="18" viewBox="0 0 20 18"><rect x="1" y="1.5" width="18" height="15" rx="3"/><path d="M5 6l3 2.7-3 2.7M10 12h4"/></svg>Agents</span>
+          <span><svg width="18" height="18" viewBox="0 0 18 18"><path d="M3 1.5h3A1.5 1.5 0 0 1 7.5 3v3A1.5 1.5 0 0 1 6 7.5H3A1.5 1.5 0 0 1 1.5 6V3A1.5 1.5 0 0 1 3 1.5zM12 1.5h3A1.5 1.5 0 0 1 16.5 3v3A1.5 1.5 0 0 1 15 7.5h-3A1.5 1.5 0 0 1 10.5 6V3A1.5 1.5 0 0 1 12 1.5zM3 10.5h3A1.5 1.5 0 0 1 7.5 12v3A1.5 1.5 0 0 1 6 16.5H3A1.5 1.5 0 0 1 1.5 15v-3A1.5 1.5 0 0 1 3 10.5zM12 10.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3a1.5 1.5 0 0 1 1.5-1.5z"/></svg>Apps</span>
+          <span class="on"><svg width="12" height="18" viewBox="0 0 12 18"><rect x="1" y="1" width="10" height="16" rx="2.5"/><path d="M4.8 3.4h2.4"/></svg>iPhone</span>
+        </div>
+        <div class="form">
+          <div class="card line-card">Open this Mac’s files on your iPhone<button type="button" class="switch" role="switch" aria-checked="true" aria-label="Open this Mac’s files on your iPhone"></button></div>
+          <p class="hint">Needs Tailscale on this Mac and your iPhone, signed in to the same account.</p>
+          <div class="shared">
+            <div class="card code-card">
+              <svg viewBox="-1 -1 29 29" role="img" aria-label="A code that opens plainmac.com" shape-rendering="crispEdges"><rect x="-1" y="-1" width="29" height="29" rx="1.3"/><path d="M1 1h7v1h-7zM9 1h1v1h-1zM14 1h4v1h-4zM19 1h7v1h-7zM1 2h1v1h-1zM7 2h1v1h-1zM9 2h1v1h-1zM12 2h2v1h-2zM15 2h1v1h-1zM19 2h1v1h-1zM25 2h1v1h-1zM1 3h1v1h-1zM3 3h3v1h-3zM7 3h1v1h-1zM9 3h2v1h-2zM13 3h1v1h-1zM15 3h1v1h-1zM19 3h1v1h-1zM21 3h3v1h-3zM25 3h1v1h-1zM1 4h1v1h-1zM3 4h3v1h-3zM7 4h1v1h-1zM9 4h3v1h-3zM13 4h3v1h-3zM17 4h1v1h-1zM19 4h1v1h-1zM21 4h3v1h-3zM25 4h1v1h-1zM1 5h1v1h-1zM3 5h3v1h-3zM7 5h1v1h-1zM10 5h2v1h-2zM13 5h1v1h-1zM15 5h2v1h-2zM19 5h1v1h-1zM21 5h3v1h-3zM25 5h1v1h-1zM1 6h1v1h-1zM7 6h1v1h-1zM9 6h3v1h-3zM17 6h1v1h-1zM19 6h1v1h-1zM25 6h1v1h-1zM1 7h7v1h-7zM9 7h1v1h-1zM11 7h1v1h-1zM13 7h1v1h-1zM15 7h1v1h-1zM17 7h1v1h-1zM19 7h7v1h-7zM11 8h2v1h-2zM15 8h1v1h-1zM17 8h1v1h-1zM1 9h2v1h-2zM5 9h3v1h-3zM11 9h1v1h-1zM13 9h1v1h-1zM20 9h1v1h-1zM22 9h4v1h-4zM2 10h3v1h-3zM9 10h1v1h-1zM15 10h3v1h-3zM21 10h2v1h-2zM24 10h1v1h-1zM1 11h1v1h-1zM4 11h4v1h-4zM10 11h2v1h-2zM15 11h2v1h-2zM19 11h1v1h-1zM22 11h2v1h-2zM2 12h2v1h-2zM8 12h1v1h-1zM10 12h1v1h-1zM13 12h1v1h-1zM15 12h4v1h-4zM23 12h2v1h-2zM1 13h1v1h-1zM3 13h1v1h-1zM7 13h1v1h-1zM12 13h1v1h-1zM14 13h2v1h-2zM18 13h2v1h-2zM22 13h4v1h-4zM1 14h1v1h-1zM5 14h1v1h-1zM8 14h2v1h-2zM11 14h1v1h-1zM13 14h1v1h-1zM15 14h3v1h-3zM21 14h1v1h-1zM24 14h1v1h-1zM3 15h2v1h-2zM7 15h1v1h-1zM9 15h2v1h-2zM12 15h5v1h-5zM18 15h1v1h-1zM20 15h4v1h-4zM8 16h2v1h-2zM12 16h1v1h-1zM14 16h1v1h-1zM16 16h1v1h-1zM20 16h2v1h-2zM23 16h2v1h-2zM1 17h2v1h-2zM4 17h4v1h-4zM9 17h1v1h-1zM13 17h2v1h-2zM16 17h8v1h-8zM9 18h2v1h-2zM14 18h2v1h-2zM17 18h1v1h-1zM21 18h1v1h-1zM1 19h7v1h-7zM11 19h1v1h-1zM17 19h1v1h-1zM19 19h1v1h-1zM21 19h1v1h-1zM1 20h1v1h-1zM7 20h1v1h-1zM9 20h2v1h-2zM13 20h1v1h-1zM15 20h1v1h-1zM17 20h1v1h-1zM21 20h4v1h-4zM1 21h1v1h-1zM3 21h3v1h-3zM7 21h1v1h-1zM9 21h4v1h-4zM14 21h2v1h-2zM17 21h9v1h-9zM1 22h1v1h-1zM3 22h3v1h-3zM7 22h1v1h-1zM10 22h1v1h-1zM13 22h1v1h-1zM17 22h4v1h-4zM23 22h3v1h-3zM1 23h1v1h-1zM3 23h3v1h-3zM7 23h1v1h-1zM12 23h4v1h-4zM18 23h2v1h-2zM22 23h1v1h-1zM24 23h1v1h-1zM1 24h1v1h-1zM7 24h1v1h-1zM9 24h2v1h-2zM12 24h1v1h-1zM14 24h1v1h-1zM16 24h1v1h-1zM18 24h7v1h-7zM1 25h7v1h-7zM9 25h1v1h-1zM13 25h2v1h-2zM16 25h1v1h-1zM18 25h2v1h-2zM23 25h3v1h-3z"/></svg>
+              <div>Add this Mac to your&nbsp;iPhone<small>In Plain on your iPhone, open Settings, then Add a Mac, and scan this code.</small><span class="two"><span class="push">Show as Text…</span><span class="push">New Code…</span></span></div>
+            </div>
+            <div class="folders"><b>Folders your iPhone can open</b><div class="card line-card">~/projects<span class="push">Remove</span></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="words run">
+      <h3>Same files as your Mac</h3>
+      <p>Scan the code once to open your Mac’s own files over Tailscale. <br>Tap Save to write your changes back.</p>
+    </div>
+  </section>
+</div>
+
+<div class="rule inner"><i></i><i class="one"></i><i class="mid"></i><i class="right"></i></div>
+
+<div class="cells two-one">
+  <section class="cell">
+    <div class="pic mention">
+      <div class="text">
+        <p>Full plan in <span class="link">Webhook v2 rollout</span>.</p>
+        <p>Check the backoff rules in <span class="typed">@<span class="w">re</span></span><span class="link made" role="button" tabindex="0" hidden></span></p>
+      </div>
+      <div class="list" role="listbox" aria-label="Markdown files in the repo">
+        <div class="row on" role="option" aria-selected="true">retries.md<small>webhooks</small></div>
+        <div class="row" role="option" aria-selected="false">replay-cli.md<small>webhooks/ops</small></div>
+        <div class="row" role="option" aria-selected="false">release-notes.md<small>webhooks/v2</small></div>
+      </div>
+      <i class="caret off" aria-hidden="true"></i>
+    </div>
+    <div class="words">
+      <h3>Link repo files with @</h3>
+      <p>Pick a Markdown file from your repo. <br>Plain inserts a normal relative link.</p>
+    </div>
+  </section>
+  <section class="cell">
+    <div class="pic palette">
+      <div class="list panel">
+        <div class="ask"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.8" cy="6.8" r="5.2"/><path d="M10.8 10.8 14.5 14.5"/></svg><span class="w">go</span><i class="caret off" aria-hidden="true"></i></div>
+        <div class="rows" role="listbox" aria-label="Commands">
+          <div class="group" role="presentation">Navigate</div>
+          <div class="row on" role="option" aria-selected="true">Go to Section…<span class="caps"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="words">
+      <h3>Command menu on ⌘K</h3>
+      <p>Format text, add a table or go to <br>a section without the mouse.</p>
+    </div>
+  </section>
+</div>
+
+<div class="rule inner"><i></i><i class="one"></i><i class="mid"></i><i class="right"></i></div>
+
+<div class="cells one-two">
+  <section class="cell">
+    <div class="pic outline">
+      <div class="list" role="listbox" tabindex="0" aria-label="Contents">
+        <div class="group" role="presentation">Contents<span>⌃⌘S</span></div>
+        <div class="row" role="option" aria-selected="false">Goal</div>
+        <div class="row" role="option" aria-selected="false">Rollout</div>
+        <div class="row in" role="option" aria-selected="false">Monday</div>
+        <div class="row in on" role="option" aria-selected="true">Tuesday</div>
+        <div class="row" role="option" aria-selected="false">Retries</div>
+        <div class="row in" role="option" aria-selected="false">Dead letters</div>
+        <div class="row" role="option" aria-selected="false">Rollback</div>
+      </div>
+    </div>
+    <div class="words run">
+      <h3>Outline on ⌃⌘S</h3>
+      <p>It marks the section you’re in. <br>Click a heading to jump there.</p>
+    </div>
+  </section>
+  <section class="cell">
+    <div class="pic themes">
+      <div class="paint">
+        <div class="coat">
+          <div class="coat-bar"><svg viewBox="0 0 58 12" aria-hidden="true"><circle cx="6" cy="6" r="6" fill="#ff5f57"/><circle cx="28" cy="6" r="6" fill="#febc2e"/><circle cx="50" cy="6" r="6" fill="#28c840"/></svg>retries.md</div>
+          <div class="roomy">
+            <p class="large">Retry five times, then park it</p>
+            <p class="body">Failed deliveries wait in the <u>dead-letter queue</u>. Replay them<br>oldest first, from the <u>command line</u> or the admin page.</p>
+            <p class="job ticked"><i><svg viewBox="0 0 11 9" aria-hidden="true"><path d="M1.3 4.7 4 7.3 9.7 1.4"/></svg></i>Page on-call when the queue passes <mark>1,000 events</mark></p>
+            <p class="job"><i></i>Replay <ins>Tuesday’s failures</ins> before the 10:00 review</p>
+            <p class="job"><i></i>Tell billing which invoices were late</p>
+          </div>
+          <div class="small">
+            <p class="large">Five tries, then park it</p>
+            <p class="body">Failed deliveries wait in the<br><u>dead-letter queue</u>. Replay them from<br>the CLI, oldest first.</p>
+            <p class="job ticked"><i><svg viewBox="0 0 11 9" aria-hidden="true"><path d="M1.3 4.7 4 7.3 9.7 1.4"/></svg></i>Page on-call at <mark>1,000 events</mark></p>
+            <p class="job"><i></i>Replay <ins>Tuesday’s failures</ins> at 10</p>
+            <p class="job"><i></i>Tell billing what arrived late</p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="words run">
+      <h3>7 themes, each in light and dark</h3>
+      <p><span class="theme">Plain</span>, <span class="theme">Rosé Pine</span>, <span class="theme">Gruvbox</span>, <span class="theme">Catppuccin</span>, <span class="theme">Mineral</span>, <span class="theme">Tokyo Night</span> and <span class="theme">Graphite</span>. <br>Follow the system, or pick light or dark yourself.</p>
+    </div>
+  </section>
+</div>
+
+<div class="rule inner"><i></i><i class="one"></i><i class="mid"></i><i class="right"></i></div>
+
+<div class="cells extras">
+  <ul class="cell">
+    <li>Find and replace <kbd>⌘F</kbd></li>
+    <li>Table of contents <kbd>/toc</kbd></li>
+    <li>Paste images <kbd>⌘V</kbd></li>
+    <li>Tick a task <kbd>⇧⌘U</kbd></li>
+    <li>Text size <kbd>⌘+</kbd></li>
+    <li>Mono or sans font</li>
+  </ul>
+  <ul class="cell">
+    <li>New tab <kbd>⌘N</kbd></li>
+    <li>Rename the file <kbd>⌃⌘R</kbd></li>
+    <li>Saves when you leave</li>
+    <li>Reloads when the file changes</li>
+    <li>No reformatting on save</li>
+    <li>YAML files</li>
+  </ul>
+  <ul class="cell">
+    <li>Open from a terminal <kbd>plain</kbd></li>
+    <li>Git commit messages <kbd>$EDITOR</kbd></li>
+    <li>Claude Code and Codex prompts <kbd>⌃G</kbd></li>
+    <li>Embed it in your Mac app <kbd>PlainKit</kbd></li>
+    <li>Edit inside VS Code</li>
+    <li>Copy button on code blocks</li>
+  </ul>
+</div>
+
+<div class="rule"><i></i><i class="one"></i><i class="mid"></i><i class="right"></i></div>
+
+<div class="open">
+  <h2>MIT licensed on GitHub, <br class="narrow">so you can <br class="wide">build what’s <br class="narrow">missing and open a PR</h2>
+  <div class="see"><a class="outlined" href="https://github.com/clementrog/plain"><svg width="19" height="19" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>See on GitHub</a></div>
+</div>
+
+<div class="rule"><i></i><i class="mid"></i><i class="right"></i></div>
+
+<div class="terminal">
+  <pre><i></i>gh repo fork clementrog/plain --clone
+<i></i>cd plain
+<i></i>./build.sh</pre>
+  <p>Needs Xcode 26 and the GitHub CLI, signed in.</p>
+  <button type="button" class="copy" aria-label="Copy the 3 commands" hidden><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 5.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2M8.500 5.500h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z"/></svg><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path pathLength="1" d="M4 10.800 8.200 15 16 5.500"/></svg></button>
+  <p class="aloud" role="status"></p>
+</div>
+
+<div class="rule"><i></i><i class="right"></i></div>
+
+<section class="last">
+  <h2>Open your <br class="narrow">next&nbsp;.md <br class="narrow">in Plain</h2>
+  <a class="button for-mac" href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip">Download for Mac</a>
+  <a class="button for-touch" href="mailto:?subject=Plain&amp;body=https%3A%2F%2Fplainmac.com%2F">Send Plain to my Mac</a>
+  <a class="button for-other" href="https://github.com/clementrog/plain">Get it on GitHub</a>
+  <p class="say"><span class="first-line">macOS 26 on Apple silicon</span><span class="for-other">The app needs a Mac with macOS 26.</span><span class="then"></span></p>
+</section>
+
+<div class="rule"><i></i><i class="right"></i></div>
+
+<footer>
+  <a href="https://github.com/clementrog/plain/blob/main/docs/manual.md">Manual</a>
+  <a href="https://github.com/clementrog/plain/releases">Release<span class="narrow">s</span><span class="wide">&nbsp;notes</span></a>
+  <a href="https://github.com/clementrog/plain/issues/new">Report a problem</a>
+  <a class="logo" href="https://github.com/clementrog/plain" aria-label="Plain on GitHub"><svg width="20" height="20" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+  <a class="logo" href="https://x.com/clementrog" aria-label="@clementrog on X"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.990 21.75H1.680l7.730-8.835L1.254 2.25H8.080l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a>
+</footer>
 
 </div>
 </div>

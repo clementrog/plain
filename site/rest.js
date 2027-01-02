@@ -2,20 +2,21 @@
    until it is near. What you write in them stays in them. */
 import { calm, createEditor } from './editor.js';
 
-const OUT = 'cubic-bezier(.23,1,.32,1)', $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const sleep = ms => new Promise(r => setTimeout(r, ms)), touch = document.documentElement.dataset.on === 'touch';
-const mac = /Mac/.test(navigator.platform);
-let finger = touch;
-document.addEventListener('pointerdown', e => { finger = e.pointerType !== 'mouse'; }, true);
+export const OUT = 'cubic-bezier(.23,1,.32,1)', $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+export const sleep = ms => new Promise(r => setTimeout(r, ms)), touch = document.documentElement.dataset.on === 'touch';
+export const mac = /Mac/.test(navigator.platform);
+export let finger = touch;
+let pressed = -1e9;
+for (const t of ['pointerdown', 'pointerup']) document.addEventListener(t, e => { finger = e.pointerType !== 'mouse'; pressed = e.timeStamp; }, true);
 
 /* ---------- when ---------- */
 // fn, once, before the picture is on the screen. Tab may get there first.
 const waiting = new Map(), soon = new IntersectionObserver(all => all.forEach(e => e.isIntersecting && wake(e.target)), { rootMargin: '100% 0px' });
 function wake(el) { const fn = waiting.get(el); soon.unobserve(el); waiting.delete(el); fn?.(el); }
-function near(selector, fn) { const el = $(selector); waiting.set(el, fn); soon.observe(el); }
+export function near(selector, fn) { const el = $(selector); waiting.set(el, fn); soon.observe(el); }
 addEventListener('keydown', e => { if (e.key === 'Tab') [...waiting.keys()].forEach(wake); }, true);
 // fn, once, when nearly all of it has been on the screen for a moment.
-function seen(el, fn) {
+export function seen(el, fn) {
   let timer;
   const io = new IntersectionObserver(([e]) => { clearTimeout(timer); if (e.intersectionRatio > .8) timer = setTimeout(() => { io.disconnect(); fn(); }, 350); }, { threshold: [0, .8, 1] });
   io.observe(el);
@@ -24,8 +25,8 @@ function seen(el, fn) {
 /* ---------- the caret ----------
    The same as in the window above: drawn, and the phone's own by finger. */
 // Puts it after `el`'s words, or where you are in them. All of them blink in step.
-function draw(caret, el, typed) {
-  const s = getSelection(), on = document.activeElement === el && s.rangeCount, r = document.createRange(), sheet = caret.offsetParent.getBoundingClientRect();
+export function draw(caret, el, typed) {
+  const s = getSelection(), on = el.isContentEditable && document.activeElement === el && s.rangeCount, r = document.createRange(), sheet = caret.offsetParent.getBoundingClientRect();
   let node = el.lastChild, off = node?.length ?? 0;
   if (on) [node, off] = [s.focusNode, s.focusOffset];
   if (node?.nodeType === 1) { const before = node.childNodes[off - 1]; [node, off] = before ? [before, before.length] : [node.firstChild, 0]; }   // Safari counts in the element, not in its words
@@ -37,17 +38,18 @@ function draw(caret, el, typed) {
   }
   const box = el.getBoundingClientRect(), dot = devicePixelRatio, h = Math.round(parseFloat(getComputedStyle(el).fontSize) * 1.35);
   q ??= { x: box.left, y: (box.top + box.bottom) / 2 };
+  q.x = Math.min(q.x, box.right);   // a space at the end of a full line hangs out of it
   caret.classList.toggle('off', !!on && (finger || !s.isCollapsed));
   caret.style.cssText = `left: ${Math.round((q.x - sheet.left) * dot) / dot}px; top: ${Math.round(q.y - sheet.top - h / 2)}px; height: ${h}px;`;
   for (const a of caret.getAnimations()) if (typed) a.currentTime = 0; else a.startTime = 0;
 }
 // Words you can write in, on one line. `may`: whether what you typed has room. What has none is not taken.
 let here = null;
-function field(el, caret, { label, changed = () => {}, key = () => {}, may = () => true } = {}) {
+export function field(el, caret, { label, changed = () => {}, key = () => {}, may = () => true } = {}) {
   try { el.contentEditable = 'plaintext-only'; } catch { el.contentEditable = 'true'; }
   for (const [k, v] of Object.entries({ role: 'textbox', 'aria-label': label, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' })) if (v) el.setAttribute(k, v);
   let good = el.textContent, composing = false;
-  const me = { el, place: typed => draw(caret, el, typed) };
+  const me = { el, place: typed => draw(caret, el, typed), put(words) { el.textContent = good = words; me.place(true); } };
   function check() {
     if (el.textContent === good) return;
     if (may()) good = el.textContent;
@@ -59,7 +61,11 @@ function field(el, caret, { label, changed = () => {}, key = () => {}, may = () 
   el.addEventListener('compositionstart', () => { composing = true; });
   el.addEventListener('compositionend', () => { composing = false; check(); });
   el.addEventListener('input', () => { if (composing) me.place(true); else check(); });
-  el.addEventListener('focus', () => { here = me; el.closest('.pic').classList.toggle('native', finger); me.place(); });
+  el.addEventListener('focus', e => {
+    here = me; el.closest('.pic').classList.toggle('native', finger);
+    if (e.timeStamp - pressed > 700) { const s = getSelection(); s.selectAllChildren(el); s.collapseToEnd(); }   // you came with the keyboard: after its words
+    me.place();
+  });
   el.addEventListener('blur', () => { if (here === me) here = null; });
   el.addEventListener('keydown', e => { if (!e.isComposing) key(e); });
   el.addEventListener('dragstart', e => e.preventDefault());
@@ -69,7 +75,7 @@ function field(el, caret, { label, changed = () => {}, key = () => {}, may = () 
 document.addEventListener('selectionchange', () => here?.place());
 // Beside the words of a picture there is nothing to select. A press there leaves them.
 $$('.pic').forEach(pic => pic.addEventListener('mousedown', e => { if (e.defaultPrevented || e.target.closest('[contenteditable], button, [tabindex], a, input')) return; e.preventDefault(); if (pic.contains(document.activeElement)) document.activeElement.blur(); }));
-function caretTo(el, end = true) { el.focus({ preventScroll: true }); const s = getSelection(); s.selectAllChildren(el); if (end) s.collapseToEnd(); }
+export function caretTo(el, end = true) { el.focus({ preventScroll: true }); const s = getSelection(); s.selectAllChildren(el); if (end) s.collapseToEnd(); }
 
 /* ---------- 4. the giant line ---------- */
 near('.big', box => {
@@ -166,7 +172,7 @@ near('.big', box => {
   box.addEventListener('paste', e => { const t = e.clipboardData.getData('text/plain'); if (/\n/.test(t)) { e.preventDefault(); document.execCommand('insertText', false, t.trim().replace(/\s+/g, ' ')); } });
   ed.addEventListener('keydown', e => {
     if (e.isComposing || !line.writing) return;
-    if (e.key === 'Escape') { ed.blur(); return; }
+    if (e.key === 'Escape') { line.close(); return; }
     if (!(mac ? e.metaKey : e.ctrlKey) || e.altKey) return;
     const key = e.key.toLowerCase(), act = key === 'z' ? (e.shiftKey ? line.redo : line.undo) : { b: line.bold, i: line.italic }[key];
     if (act) { e.preventDefault(); act(); }
@@ -223,7 +229,7 @@ near('.draw', el => {
 
 /* ---------- lists you choose from ---------- */
 // The arrows and the pointer choose a row. Only a pointer that moves does: one that rests never takes a row by itself.
-function list(el, pick) {
+export function list(el, pick, hover = true) {
   const rows = () => $$('.row', el), me = {
     get at() { return rows().findIndex(r => r.matches('.on')); },
     choose(i) { rows().forEach((r, k) => { r.classList.toggle('on', k === i); r.setAttribute('aria-selected', k === i); }); const on = rows()[i]; if (on) { on.id ||= 'row-' + ++ids; el.dispatchEvent(new CustomEvent('choose', { detail: on.id })); } },
@@ -232,7 +238,7 @@ function list(el, pick) {
       if (to != null && n) { e.preventDefault(); me.choose((to + n) % n); } else if (e.key === 'Enter' && n) { e.preventDefault(); pick(me.at, true); }
     },
   };
-  el.addEventListener('pointermove', e => { const r = e.target.closest('.row'); if (r && e.pointerType === 'mouse' && (e.movementX || e.movementY)) me.choose(rows().indexOf(r)); });
+  if (hover) el.addEventListener('pointermove', e => { const r = e.target.closest('.row'); if (r && e.pointerType === 'mouse' && (e.movementX || e.movementY)) me.choose(rows().indexOf(r)); });
   el.addEventListener('mousedown', e => e.preventDefault());
   el.addEventListener('click', e => { const r = e.target.closest('.row'); if (!r) return; e.stopPropagation(); me.choose(rows().indexOf(r)); pick(me.at, false); });
   return me;
@@ -274,4 +280,84 @@ near('.pic.slash', pic => {
     const box = e.target.closest('.cb');
     if (box) box.setAttribute('aria-checked', box.parentNode.classList.toggle('done')); else if (!e.target.closest('[contenteditable], td, th') || finger) back(!finger);
   });
+});
+
+/* ---------- 5. a note ---------- */
+// Its caret is there before you are: it is drawn again when the lines may have moved.
+export function waits(me) { me.place(); addEventListener('resize', () => me.place()); }
+export function button(el, fn) {
+  el.setAttribute('role', 'button'); el.tabIndex = 0; el.addEventListener('click', e => fn(e.detail === 0));
+  el.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); el.click(); } });
+}
+near('.pic.comment', pic => {
+  const amber = $('.amber', pic), bubble = $('.bubble', pic), words = $('.w', bubble), up = () => !bubble.classList.contains('gone');
+  let keys = false, wrote = false;
+  const note = field(words, $('.caret', bubble), { label: 'Your note', may: () => bubble.getBoundingClientRect().bottom < pic.getBoundingClientRect().bottom - 12, key(e) { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); show(false); } } });
+  function show(on) {
+    const back = keys; keys = wrote = false; if (!on) words.blur();
+    bubble.classList.toggle('gone', !on); bubble.inert = !on; amber.setAttribute('aria-expanded', on); note.place();
+    if (!on && back) amber.focus({ preventScroll: true });
+  }
+  button(amber, byKey => { const on = !up(); show(on); if (on && !finger) { keys = byKey; caretTo(words); } });
+  amber.setAttribute('aria-expanded', 'true'); amber.setAttribute('aria-controls', bubble.id);
+  words.addEventListener('focus', () => { wrote = true; });
+  bubble.addEventListener('mousedown', e => { if (!words.contains(e.target)) { e.preventDefault(); caretTo(words); } });
+  bubble.addEventListener('transitionend', () => note.place());
+  document.addEventListener('click', e => { if (up() && !bubble.contains(e.target) && !amber.contains(e.target) && (wrote || pic.contains(e.target))) show(false); });
+  waits(note);
+});
+
+/* ---------- shift, command, D ---------- */
+near('.pic.send', pic => {
+  const keys = $('.keys', pic), caps = $$('span', keys), toast = $('.toast', pic);
+  let turn = 0, off;
+  const lift = () => caps.forEach(c => c.classList.remove('down'));
+  function sent() {
+    clearTimeout(off); toast.textContent = 'Sent to Claude'; toast.classList.add('on');
+    off = setTimeout(() => { toast.classList.remove('on'); off = setTimeout(() => { toast.textContent = ''; }, 200); }, 2400);
+  }
+  keys.addEventListener('click', async () => {
+    const mine = ++turn; keys.focus({ preventScroll: true }); lift();
+    for (const [i, c] of caps.entries()) { c.classList.add('down'); await sleep(i < 2 ? 120 : 170); if (mine !== turn) return; }
+    lift(); sent();
+  });
+  // The real ones, while it has the focus. macOS does not tell when D comes up under ⌘.
+  const which = e => ({ shift: 0, [mac ? 'meta' : 'control']: 1, d: 2 })[e.key.toLowerCase()];
+  keys.addEventListener('keydown', e => {
+    const i = which(e); if (i == null) return;
+    if (i === 2) { if (!e.shiftKey || !(mac ? e.metaKey : e.ctrlKey)) return; e.preventDefault(); if (e.repeat) return; sent(); setTimeout(() => caps[2].classList.remove('down'), 170); }
+    turn++; caps[i].classList.add('down');
+  });
+  keys.addEventListener('keyup', e => { const i = which(e); if (i === 1) lift(); else if (i != null) caps[i].classList.remove('down'); });
+  keys.addEventListener('blur', lift);
+});
+
+/* ---------- two writers ---------- */
+near('.pic.merge', pic => {
+  const changes = $$('ins', pic), words = $('.w', pic), caret = $('.caret', pic), LINE = words.textContent, START = 'If latency';
+  const line = touch ? { place: typed => draw(caret, words, typed), put(t) { words.textContent = t; draw(caret, words, true); } }
+    : field(words, caret, { label: 'Your line', may: () => words.getBoundingClientRect().bottom < pic.getBoundingClientRect().bottom - 12, key(e) { if (e.key === 'Escape') words.blur(); else if (e.key === 'Enter') e.preventDefault(); } });
+  for (const c of changes) c.dataset.now = c.textContent;
+  let typing = 0, agent = 0, began = calm();
+
+  function change(c, on) {
+    const dot = c.nextElementSibling, was = dot.getBoundingClientRect().left;
+    c.textContent = on ? c.dataset.now : c.dataset.was; c.classList.toggle('was', !on); if (!on || calm()) return;
+    dot.animate({ transform: [`translateX(${was - dot.getBoundingClientRect().left}px)`, 'none'] }, { duration: 240, easing: OUT });
+    c.animate({ opacity: [.25, 1] }, { duration: 160, easing: 'ease' }); c.animate({ backgroundSize: ['0 2px', '100% 2px'] }, { duration: 480, delay: 60, easing: OUT, fill: 'backwards' });
+  }
+  // The agent changes its words again, whatever you are doing in your line.
+  async function edits() {
+    const mine = ++agent; began = true; changes.forEach(c => change(c, false));
+    for (const c of changes) { await sleep(720); if (mine !== agent) return; change(c, true); }
+  }
+  async function types() {
+    const mine = ++typing; line.put(START); await sleep(260);
+    for (let i = START.length + 1; i <= LINE.length; i++) { if (mine !== typing) return; line.put(LINE.slice(0, i)); await sleep(LINE[i] === ' ' ? 130 : 45 + Math.random() * 50); }
+  }
+  if (!began) { changes.forEach(c => change(c, false)); line.put(START); seen(pic, () => { if (!began) { types(); edits(); } }); }
+  words.addEventListener('focus', () => { typing++; if (!began) edits(); });
+  pic.addEventListener('mousedown', e => { if (finger || words.contains(e.target)) return; e.preventDefault(); caretTo(words); edits(); }, true);
+  pic.addEventListener('click', () => { if (!finger) return; if (touch) types(); edits(); });
+  waits(line);
 });
