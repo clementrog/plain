@@ -41,7 +41,7 @@
 .line .ln { font-size: inherit; line-height: inherit; letter-spacing: inherit; }
 .big .mk.seen { padding-inline: .03em; color: var(--stars); }
 .big .mk.seen ~ .mk.seen { padding-left: .13em; }
-.big .caret { width: var(--pen-w); height: var(--big) !important; margin: calc(var(--big) * .1) 0 0 calc(var(--big) * .045); border-radius: 3px; }
+.big .caret { width: var(--pen-w); height: var(--big) !important; margin: calc(var(--big) * .1) 0 0 var(--nudge, calc(var(--big) * .045)); border-radius: 3px; }
 /* From the letters themselves, so they fit any font: their foot, a small one, a capital. */
 .guides { position: absolute; left: 0; right: 0; pointer-events: none; }
 .guides i { display: inline-block; }

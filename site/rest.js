@@ -83,7 +83,7 @@ near('.big', box => {
   // The caret after these words. Marks open or close around it, and the words beside them slide: copies, over a line already in its last state.
   function put(words) {
     const was = flying?.where() ?? spots(); flying?.land();
-    line.start(text.split('\n'), null, words);
+    line.start(text.split('\n'), null, words); at = words.length;
     const is = spots(), to = caret.getBoundingClientRect();
     for (const a of caret.getAnimations()) if (a.animationName) a.currentTime = 0;
     if (calm() || [...was.keys()].join() === [...is.keys()].join()) return;
@@ -113,9 +113,30 @@ near('.big', box => {
     }
     return out;
   }
+  // This caret is thick: it stands in the gap between two letters, measured from their ink, not on the next one.
+  let at = 0;
+  const pen = document.createElement('canvas').getContext('2d');
+  function ink(node, i) {
+    const r = document.createRange(), style = getComputedStyle(node.parentElement); r.setStart(node, i); r.setEnd(node, i + 1);
+    const q = r.getBoundingClientRect(); pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`; const m = pen.measureText(node.data[i]);
+    return { left: q.left - m.actualBoundingBoxLeft, right: q.left + m.actualBoundingBoxRight };
+  }
+  function between() {
+    const s = getSelection(), live = line.writing && ed.contains(s.focusNode), shown = []; let n = 0, here = at;
+    for (const row of ed.children) {
+      const texts = document.createTreeWalker(row, NodeFilter.SHOW_TEXT), mine = [];
+      for (let t; (t = texts.nextNode()); n += t.length) { if (live && t === s.focusNode) here = n + s.focusOffset; if (t.parentElement.getClientRects().length && !(t.parentElement.matches('.mk') && !t.parentElement.matches('.seen'))) for (let i = 0; i < t.length; i++) mine.push([n + i, t, i]); }
+      shown.push([mine, n]); n++;
+    }
+    const [row] = shown.find(([, end]) => here <= end) ?? shown.at(-1), a = row.findLast(c => c[0] < here), b = row.find(c => c[0] >= here), solid = c => c && /\S/.test(c[1].data[c[2]]) && ink(c[1], c[2]);
+    const l = solid(a)?.right, r = solid(b)?.left, wide = caret.offsetWidth, gap = parseFloat(getComputedStyle(ed).fontSize) * .035, sheet = over.getBoundingClientRect().left;
+    const x = l && r ? (l + r - wide) / 2 : r ? r - wide - gap : l ? l + gap : null;
+    if (x != null) over.style.setProperty('--nudge', `${Math.round((x - sheet - parseFloat(caret.style.left)) * devicePixelRatio) / devicePixelRatio}px`);
+  }
+  new MutationObserver(between).observe(caret, { attributeFilter: ['style'] });
   const set = () => { text = wide.matches ? 'Ship v2 **Tuesday** at 10.' : 'Ship v2\n**Tuesday**\nat 10.'; };
-  set(); flying?.land(); line.start(text.split('\n'), null, calm() ? text.slice(0, BOLD.length) : text);
-  wide.addEventListener('change', () => { if (yours) return; walk++; flying?.land(); set(); line.start(text.split('\n'), null, text.slice(0, BOLD.length)); });
+  set(); at = calm() ? BOLD.length : text.length; line.start(text.split('\n'), null, text.slice(0, at));
+  wide.addEventListener('change', () => { if (yours) return; walk++; flying?.land(); set(); at = BOLD.length; line.start(text.split('\n'), null, text.slice(0, at)); });
 
   // Seen, the caret walks back into the bold word.
   if (!calm()) seen(box, async () => {
