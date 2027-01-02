@@ -42,16 +42,17 @@ svg { display: block; flex: none; }
    --t goes from 0 to 1 px as the screen gets higher, 663 to 900: what has to fit in the first screen grows with it.
    All of them whole pixels, so every line is sharp at every width. */
 .grid {
-  position: relative; padding-bottom: 96px;
+  position: relative;
   --l: 8px; --p: 11px; --t: clamp(0px, (100svh - 663px) / 237, 1px);
-  --all: round(down, 100cqw + .02px, 1px); --w: calc(var(--all) - 2 * var(--l)); --in: calc(var(--l) + 1px + var(--p));
+  --all: round(down, 100cqw + .02px, 1px); --w: calc(var(--all) - 2 * var(--l)); --in: calc(var(--l) + 1px + var(--p)); --c: round(var(--w) / 3, 1px);
 }
 .v { position: absolute; top: 0; bottom: 0; left: var(--l); width: 1px; background: var(--line); }
 .v.right { left: calc(var(--l) + var(--w) - 1px); }
 .rule { position: relative; z-index: 1; flex: none; height: 1px; background: var(--line); }
 .rule i { position: absolute; top: -2px; left: calc(var(--l) - 2px); width: 5px; height: 5px; background: var(--page); border: 1px solid var(--square); }
 .rule .right { left: calc(var(--l) + var(--w) - 3px); }
-.rule .mid { display: none; }
+.rule .one { left: calc(var(--l) + var(--c) - 2px); }
+.rule .one, .rule .mid { display: none; }
 
 /* The first screen: the closing line is at the foot of it, and the devices take the room that is left.
    svh: the height with Safari's bars out, so nothing moves when they go. */
@@ -178,12 +179,22 @@ span.for-other { display: none; }
 .gliding .tx, .gliding .tx *, .gliding .pre { -webkit-text-fill-color: transparent; text-decoration-color: transparent; }
 .gliding code { background: none; }
 
+/* The foot of the page */
+footer { --gap: clamp(12px, 16.7cqw - 48px, 18px); display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--gap); padding: 17px var(--in) 33px; font-size: clamp(14px, 3.9cqw, 15px); line-height: 22px; white-space: nowrap; color: var(--quiet); }
+footer a { position: relative; display: flex; align-items: center; height: 44px; transition: color .12s; }
+footer .logo { flex: none; width: 19px; }
+footer svg { width: 100%; fill: currentColor; }
+footer a + .logo { margin-left: auto; }
+footer .logo + .logo { margin-left: calc(26px - var(--gap)); }   /* 2 thumbs side by side */
+@media (max-width: 359.98px) { footer::after { content: ""; width: 100%; } footer .logo { order: 1; } footer a + .logo { margin-left: 0; } footer .logo + .logo { margin-left: calc(26px - var(--gap)); } }   /* the 2 logos go under the words */
+footer .logo::after { content: ""; position: absolute; inset: 0 -13px; }
+
 /* The iPhone: only where it can be 300 px wide. --u: 1 px of it at its full size. */
 .phone { display: none; }
 @media (prefers-color-scheme: dark) { .phone { --paper: #151d2d; --round: #222b3d; --done: #9ba3b4; --text: #f2f4f8; --box: #78829a; } }   /* in the dark the app is navy there, grey on the Mac */
 
 @media (hover: hover) and (pointer: fine) {
-  nav a:hover { color: var(--ink); }
+  nav a:hover, footer a:hover { color: var(--ink); }
   .button:hover { background: var(--hover); border-color: var(--hover); }
   .button.second:hover { background: var(--wash); border-color: var(--line); }
   .cb:hover rect { stroke: var(--box-on); }
@@ -191,7 +202,7 @@ span.for-other { display: none; }
 }
 
 @media (min-width: 700px) {
-  .grid { --l: 24px; --p: 28px; padding-bottom: 160px; }
+  .grid { --l: 24px; --p: 28px; }
   header { height: round(calc(64px + 8 * var(--t)), 1px); }
   nav { font-size: 15px; }
   .headline { padding-block: round(calc(36px + 28 * var(--t)), 1px) round(calc(28px + 16 * var(--t)), 1px); }
@@ -209,6 +220,10 @@ span.for-other { display: none; }
     --row: round(34px + 6 * var(--t), 2px); --item: calc(var(--row) - 8px); --tick: round(18px + 2 * var(--t), 2px); --gap: 15px; --bar-x: -24px; --bar-w: 4px; --bar-h: calc(var(--row) - 10px);
     --left: max(56px, round(down, (100% - 600px) / 2, 1px)); padding: round(calc(28px + 16 * var(--t)), 1px) max(40px, 100% - var(--left) - 28.7 * var(--size)) 24px var(--left);
   }
+  footer { gap: 28px; height: 88px; padding-block: 0; }
+  footer .logo { width: 20px; }
+  footer .logo + .logo { width: 19px; margin-left: -6px; }
+
   /* The # of a title shows in the margin, so the title does not move. */
   .h1 .pre.seen, .h2 .pre.seen, .h3 .pre.seen { position: absolute; right: 100%; }
 }
@@ -219,9 +234,10 @@ span.for-other { display: none; }
 @media (min-width: 1120px) {
   .grid {
     --l: round(down, max(min(80px, 24px + (var(--all) - 1120px) * .175), (var(--all) - 1280px) / 2), 1px); --p: round(down, clamp(27px, 27px + (var(--all) - 1120px) * .0376, 39px), 1px);
-    --c: round(var(--w) / 3, 1px); --phone: calc(var(--w) - 2 * var(--c) - 2px - 2 * var(--p));
+    --phone: calc(var(--w) - 2 * var(--c) - 2px - 2 * var(--p));
   }
-  .rule .mid { display: block; left: calc(var(--l) + 2 * var(--c) - 2px); }
+  .rule .one, .rule .mid { display: block; }
+  .rule .mid { left: calc(var(--l) + 2 * var(--c) - 2px); }
 
   .headline { position: relative; display: flex; align-items: flex-end; height: round(calc(184px + 112 * var(--t)), 1px); padding: 0 0 0 var(--in); }
   h1 { flex: none; width: calc(2 * var(--c) - 1px - var(--p)); padding-bottom: round(calc(26px + 26 * var(--t)), 1px); font-size: round(down, min(56px + 8 * var(--t), 5.3cqw), 1px); }

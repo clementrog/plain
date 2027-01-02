@@ -15,7 +15,6 @@
   }
 }
 
-.grid { padding-bottom: 0; }
 .rest [hidden] { display: none; }
 .rest h2 { margin: 0; padding: 72px var(--in) 32px; font-weight: 600; font-size: 30px; line-height: 36px; letter-spacing: -.024em; }
 .rest h3, .rest p { margin: 0; font-size: 17px; line-height: 25px; letter-spacing: -.008em; }
@@ -26,7 +25,6 @@
 .cells, .big { margin-inline: calc(var(--l) + 1px); }
 .cell + .cell { border-top: 1px solid var(--line); }
 @media (max-width: 699.98px) { .rule.inner { margin-inline: var(--l); } .rule.inner i { display: none; } }
-@media (max-width: 1119.98px) { .rule .one { display: none; } }
 @media (max-width: 699.98px) { .run br { display: none; } }
 .words { padding: 22px var(--p) 32px; }
 .pic {
@@ -301,7 +299,7 @@
 .rest .open h2 { padding: 72px var(--p) 28px; }
 .see { padding: 0 var(--p) 32px; }
 .outlined { display: flex; align-items: center; justify-content: center; gap: 9px; height: 48px; border: 1px solid var(--line); border-radius: 24px; font-size: 17px; font-weight: 500; letter-spacing: -.008em; transition: scale .16s var(--out), background-color .12s; }
-.outlined svg, footer svg { fill: currentColor; }
+.outlined svg { fill: currentColor; }
 .outlined:active { scale: .97; }
 .terminal { position: relative; margin-inline: calc(var(--l) + 1px); padding: 30px var(--p) 36px; background: var(--cell); }
 .terminal pre { margin: 0; overflow: hidden; font: min(14px, 3.6cqw)/30px ui-monospace, Menlo, monospace; letter-spacing: -.01em; }
@@ -322,23 +320,12 @@
 .rest .last .say { margin: 16px 0 0; font-size: 15px; line-height: 22px; letter-spacing: 0; justify-items: center; color: var(--quiet); }
 .last .say span { padding-inline: 8px; background: var(--page); }
 
-/* ---------- 10. ---------- */
-footer { --gap: clamp(12px, 16.7cqw - 48px, 18px); display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--gap); padding: 17px var(--in) 33px; font-size: clamp(14px, 3.9cqw, 15px); line-height: 22px; white-space: nowrap; color: var(--quiet); }
-footer a { position: relative; display: flex; align-items: center; height: 44px; transition: color .12s; }
-footer .logo { flex: none; width: 19px; }
-footer .logo svg { width: 100%; }
-footer a + .logo { margin-left: auto; }
-footer .logo + .logo { margin-left: calc(26px - var(--gap)); }   /* 2 thumbs side by side */
-@media (max-width: 359.98px) { footer::after { content: ""; width: 100%; } footer .logo { order: 1; } footer a + .logo { margin-left: 0; } footer .logo + .logo { margin-left: calc(26px - var(--gap)); } }   /* the 2 logos go under the words */
-footer .logo::after { content: ""; position: absolute; inset: 0 -13px; }
-
 @media (hover: hover) and (pointer: fine) {
   .outlined:hover { background: var(--wash); }
-  footer a:hover, .copy:hover, .theme[role=button]:hover { color: var(--ink); }
+  .copy:hover, .theme[role=button]:hover { color: var(--ink); }
 }
 
 @media (min-width: 700px) {
-  .rest { --c: round(var(--w) / 3, 1px); }
   .rest h2 { padding-block: 112px 48px; font-size: 40px; line-height: 48px; letter-spacing: -.026em; }
   .big { --big: round(down, min(108px, var(--w) * .0844), 1px); --lead: calc(2 * round(var(--big) * .61, 1px)); --pen-w: round(var(--big) * .055, 1px); height: round(calc(var(--big) * 3.15), 2px); letter-spacing: -.031em; }
   .big .ln { white-space: pre; }
@@ -402,9 +389,6 @@ footer .logo::after { content: ""; position: absolute; inset: 0 -13px; }
   .rest .last h2 { text-align: center; text-wrap: balance; font-size: round(down, min(76px, 8.5cqw), 1px); line-height: round(1.105em, 1px); letter-spacing: -.04em; }
   .last .button { flex: none; height: 52px; margin-top: 40px; padding-inline: 26px; border-radius: 26px; font-size: 18px; letter-spacing: -.008em; }
   .rest .last .say { margin-top: 18px; }
-  footer { gap: 28px; height: 88px; padding-block: 0; }
-  footer .logo { width: 20px; }
-  footer .logo + .logo { width: 19px; margin-left: -6px; }
 }
 /* Where the words are beside the picture, the dashed line between them is the third one. */
 @media (min-width: 700px) and (max-width: 1119.98px) {
@@ -414,7 +398,6 @@ footer .logo::after { content: ""; position: absolute; inset: 0 -13px; }
 
 @media (min-width: 1120px) {
   .draw { flex: none; width: min(356px, 100% + 10px); }
-  .rule .one { left: calc(var(--l) + var(--c) - 2px); }
   .cells { display: grid; grid-template-columns: calc(var(--c) - 1px) var(--c) 1fr; }
   .cell { display: block; }
   .cell + .cell { border: 0; border-left: 1px solid var(--line); }

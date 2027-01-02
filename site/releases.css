@@ -1,0 +1,26 @@
+/* The release notes, on the grid of the home page: a version in the first column, its notes in the two others. */
+.version { padding: 40px var(--in) 48px; scroll-margin-top: 3px; font-size: 17px; line-height: 25px; letter-spacing: -.008em; color: var(--quiet); }   /* 3 px: an anchor keeps the line over it in sight */
+.version h2 { margin: 0 0 2px; font-weight: 600; font-size: 30px; line-height: 36px; letter-spacing: -.034em; color: var(--ink); }
+.version h3 { margin: 24px 0 0; font-weight: 600; font-size: inherit; color: var(--ink); }
+.version ul { margin: 0; padding: 0; list-style: none; }
+.version li { margin-top: 8px; }
+/* Keys and code are words of the sentence. They stay in one piece, and a code longer than the column breaks in it. */
+kbd, code { font: inherit; }
+kbd { white-space: nowrap; }
+code { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+
+.older { padding-block: 22px; }
+.older a { display: inline-block; padding-block: 10px; font-weight: 600; color: var(--ink); text-decoration: underline 1px var(--square); text-underline-offset: 5px; transition: text-decoration-color .12s; }
+@media (hover: hover) and (pointer: fine) { .older a:hover { text-decoration-color: currentColor; } }
+
+@media (min-width: 700px) {
+  .rule .one { display: block; }
+  .version { display: grid; grid-template-columns: calc(var(--c) - 1px) 1fr; margin-inline: calc(var(--l) + 1px); padding: 0; line-height: 26px; }
+  .version > div { padding: 48px 0 0 var(--p); }
+  .version h2 { margin-bottom: 4px; font-size: 40px; line-height: 48px; }
+  .version .notes { grid-column: 2; padding: 59px var(--p) 64px; border-left: 1px solid var(--line); }
+  .notes > * { max-width: 592px; }   /* the drawing's line breaks, with the system font */
+  .version h3 { margin-top: 28px; }
+  .version h3:first-child { margin-top: 0; }
+  .older .notes { padding-block: 38px; }
+}
