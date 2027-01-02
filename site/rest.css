@@ -65,6 +65,7 @@
 .pic tr:last-child td { height: 45px; border-bottom: 0; }
 .pic :is(td, th):first-child { padding-left: 16px; }
 .pic table [contenteditable] { display: block; min-width: 1ch; line-height: 45px; overflow: hidden; }
+.pic table [contenteditable]:not(:focus) { text-overflow: ellipsis; }
 
 /* The drawing */
 .drawing { --high: 200px; }

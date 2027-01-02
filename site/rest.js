@@ -180,14 +180,18 @@ near('.big', box => {
 
 /* ---------- a table ---------- */
 function table(el, caret, room) {
-  const cells = () => $$('th span, td span', el), fits = box => {   // a cell whose words have no more room scrolls them
-    box.style.maxWidth = ''; const over = el.offsetWidth - el.parentElement.clientWidth; if (over > 0) box.style.maxWidth = box.offsetWidth - over - 1 + 'px';
+  const cells = () => $$('th span, td span', el), fits = () => {   // no more room: the widest column gives way, and its words scroll
+    const over = () => el.offsetWidth - el.parentElement.clientWidth, heads = [...el.tHead.rows[0].cells]; for (const box of cells()) box.style.maxWidth = '';
+    for (let n = heads.length, by; n && (by = over()) > 0; n--) {
+      const wide = heads.map(h => h.firstElementChild.offsetWidth), most = Math.max(...wide), at = wide.indexOf(most);
+      for (const row of el.rows) row.cells[at].firstElementChild.style.maxWidth = Math.max(48, most - by - 1) + 'px';
+    }
   };
   let more = 2;
   function write(cell) {
     const box = document.createElement('span'); box.append(...cell.childNodes); cell.append(box);
     const head = el.tHead.rows[0].cells[cell.cellIndex].textContent;
-    field(box, caret, { label: cell.tagName === 'TH' ? 'Column title' : head, changed: () => fits(box), key(e) {
+    field(box, caret, { label: cell.tagName === 'TH' ? 'Column title' : head, changed: fits, key(e) {
       const all = cells(), i = all.indexOf(box), wide = el.tHead.rows[0].cells.length, to = { Tab: e.shiftKey ? i - 1 : i + 1, Enter: i + wide, ArrowDown: i + wide, ArrowUp: i - wide }[e.key];
       if (to == null || e.metaKey || e.ctrlKey || e.altKey) { if (e.key === 'Escape') box.blur(); return; }
       if (all[to]) { e.preventDefault(); caretTo(all[to]); }
@@ -206,8 +210,8 @@ function table(el, caret, room) {
     return true;
   }
   $$('th, td', el).forEach(write);
-  el.addEventListener('focusout', () => caret.classList.add('off'));
-  addEventListener('resize', () => cells().filter(box => box.style.maxWidth).forEach(fits));
+  el.addEventListener('focusout', () => { caret.classList.add('off'); caret.style.left = 0; });
+  addEventListener('resize', () => { fits(); here?.place(); });
 }
 near('.pic.table', pic => table($('table', pic), $('.caret', pic), pic.clientHeight));
 
@@ -258,10 +262,10 @@ const BLOCKS = [
   '<div><table><thead><tr><th>Step</th><th>Owner</th></tr></thead><tbody><tr><td>Drain queue</td><td>Maya</td></tr></tbody></table></div>',
 ];
 near('.pic.slash', pic => {
-  const menu = $('.list', pic), block = $('.block', pic), caret = $('.caret', pic);
+  const menu = $('.list', pic), block = $('.block', pic), caret = $('.caret', pic); let me, first;
   const rows = list(menu, (i, keys) => {
-    menu.classList.add('gone'); menu.tabIndex = -1; block.innerHTML = BLOCKS[i]; block.hidden = false; caret.hidden = false;
-    const words = $('.w', block), cell = $('table', block);
+    menu.classList.add('gone'); menu.tabIndex = -1; block.innerHTML = BLOCKS[i]; first = block.textContent; block.hidden = false; caret.hidden = false;
+    const words = $('.w', block), cell = $('table', block), still = finger && cell ? $('td', cell) : words; me = still && { place: () => draw(caret, still) };
     if (cell && !finger) { table(cell, caret, 0); caretTo($('tbody span', cell)); }
     else if (words && !finger) { field(words, caret, { label: $$('.row', menu)[i].textContent }); caretTo(words); }
     draw(caret, finger && cell ? $('td', cell) : $('tbody span, .w', block)); caret.classList.toggle('off', false);
@@ -272,12 +276,13 @@ near('.pic.slash', pic => {
     if (block.hidden) return;
     block.hidden = caret.hidden = true; menu.classList.remove('gone'); menu.tabIndex = 0; if (focus) menu.focus({ preventScroll: true });
   }
+  addEventListener('resize', () => { if (!block.hidden) me?.place(); });
   menu.tabIndex = 0; caret.hidden = true; caret.classList.remove('off');
   menu.addEventListener('choose', e => menu.setAttribute('aria-activedescendant', e.detail)); rows.choose(0);
   menu.addEventListener('keydown', rows.key);
   pic.addEventListener('keydown', e => {
     if (e.target.matches('.cb') && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); e.target.click(); }
-    else if (!block.hidden && (e.key === '/' || e.key === 'Escape') && !e.isComposing) { e.preventDefault(); back(true); }
+    else if (!block.hidden && (e.key === 'Escape' || e.key === '/' && ['', first].includes(block.textContent)) && !e.isComposing) { e.preventDefault(); back(true); }   // in words of yours, / is a letter
   });
   block.addEventListener('click', e => {
     const box = e.target.closest('.cb');
