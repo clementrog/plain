@@ -126,7 +126,7 @@ span.for-other { display: none; }
 }
 .ed.native { caret-color: var(--blue); }
 .ed, .note { font-size: var(--size); line-height: var(--lead); }
-.ln { position: relative; white-space: pre-wrap; }   /* not on the box: the line ends between the rows of index.html would show until the script starts */
+.ln { position: relative; white-space: pre-wrap; tab-size: 2.4em; }   /* not on the box: the line ends between the rows of index.html would show until the script starts */
 .tx { display: block; min-height: 1lh; transition: color .16s; }
 .h1 { font-size: var(--h1); line-height: var(--h1-lead); font-weight: 700; letter-spacing: -.008em; }
 .h2, .h3 { font-size: var(--h2); line-height: var(--h2-lead); font-weight: 700; letter-spacing: -.006em; }
@@ -138,9 +138,9 @@ span.for-other { display: none; }
 .h2 + .blank { line-height: var(--after-h2); }
 .h1 + .blank, .h2 + .blank { font-size: .7em; }   /* a selection of it stays off the title */
 .ln:not(.blank) + .h1, .ln:not(.blank) + .h2, .ln:not(.blank) + .h3 { margin-top: calc(var(--before-h2) / 2); }
-.task, .li, .ol { display: flex; gap: var(--gap); padding-block: calc((var(--row) - var(--item)) / 2); line-height: var(--item); }
+.task, .li, .ol { display: flex; gap: var(--gap); padding-block: calc((var(--row) - var(--item)) / 2); padding-left: calc(var(--in, 0) * (var(--tick) + var(--gap))); line-height: var(--item); }
 .task .tx, .li .tx, .ol .tx { flex: 1; min-width: 0; }
-.li::after { content: "•"; order: -1; width: var(--tick); text-align: center; }
+.li::after { content: attr(data-n); order: -1; width: var(--tick); text-align: center; }
 .ol::after { content: attr(data-n); order: -1; min-width: var(--tick); text-align: right; font-variant-numeric: tabular-nums; }
 .done .tx { color: var(--done); }
 .room { margin-bottom: var(--row); }

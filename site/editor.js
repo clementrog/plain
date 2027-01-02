@@ -13,19 +13,78 @@ const TAG = { '**': 'b', '*': 'em', '~~': 's', '`': 'code' };
 const OUT = 'cubic-bezier(.23,1,.32,1)';
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// What the marks at the start of a line say.
+// What the start of a line says. in: its blanks, in columns. step: from there to the words of an item, its box not counted.
+const columns = blanks => [...blanks].reduce((n, c) => n + (c === '\t' ? 4 - n % 4 : 1), 0);
 export function about(s) {
-  const m = s.match(/^(?:(#{1,3}) |(- \[([ xX])\] )|([-*] )|(\d+)\. )?/);
-  return { pre: m[0].length, kind: !s ? 'blank' : m[1] ? 'h' + m[1].length : m[2] ? 'task' : m[4] ? 'li' : m[5] ? 'ol' : 'p', done: !!m[3] && m[3] !== ' ' };
+  const m = s.match(/^(?:(#{1,3}) |[ \t]*(?:(- \[([ xX])\] )|([-*] )|(\d+)\. ))?/), blanks = s.match(/^[ \t]*/)[0];
+  const kind = !s ? 'blank' : m[1] ? 'h' + m[1].length : m[2] ? 'task' : m[4] ? 'li' : m[5] ? 'ol' : 'p';
+  return { pre: m[0].length, kind, done: !!m[3] && m[3] !== ' ', item: /task|li|ol/.test(kind), blanks, in: columns(blanks), step: (m[5]?.length ?? 0) + 2 };
 }
-export const ticked = (line, on) => ({ ...line, s: line.s.slice(0, 3) + (on ? 'x' : ' ') + line.s.slice(4) });
+export const ticked = (line, on) => ({ ...line, s: line.s.replace(/\[.\]/, on ? '[x]' : '[ ]') });
 // Where a line from Claude goes: under the list that holds this line.
 export function endOfList(lines, id) {
   let i = lines.findIndex(l => l.id === id);
   if (i < 0) i = lines.findLastIndex(l => about(l.s).kind === 'task');
   if (i < 0) return lines.length - 1;
-  while (i + 1 < lines.length && /task|li|ol/.test(about(lines[i + 1].s).kind)) i++;
+  while (i + 1 < lines.length && about(lines[i + 1].s).item) i++;
   return i;
+}
+
+/* ---------- lists in lists ----------
+   As in the app: an item goes in to where the words of the one over it start, and takes the lines under it along. */
+// Where each line stands: how many items it is under, how far in it shows, and the numbered list it counts in.
+function outline(all) {
+  const open = [];
+  return all.map(s => {
+    const l = about(s); if (!s.trim()) return {};
+    while (open.length && (open.at(-1).in > l.in || !l.item && open.at(-1).in === l.in)) open.pop();
+    if (!l.item) return {};
+    if (open.at(-1)?.in !== l.in) open.push({ in: l.in });
+    const top = open.at(-1), deep = open.length - 1;
+    top.list = l.kind === 'ol' ? top.list || {} : null;
+    return { deep, inset: deep + (open[0].in > 0), list: top.list };
+  });
+}
+// The item over line k that says where it may go: in, the one on its own level. Out, the one it is under.
+function decider(all, k, out) {
+  const at = about(all[k]).in;
+  while (k-- > 0) {
+    const l = about(all[k]); if (!all[k].trim()) continue;
+    if (l.item ? l.in < at || !out && l.in === at : !l.in || !out && l.in < at) return l.item && (out || l.in === at) ? all[k] : null;
+  }
+  return null;
+}
+// The start of the item after this one.
+const nextOf = s => { const l = about(s); return l.blanks + { task: '- [ ] ', li: s.slice(l.blanks.length, l.pre), ol: parseInt(s) + 1 + '. ' }[l.kind]; };
+const moved = (s, by) => ' '.repeat(Math.max(0, about(s).in + by)) + s.slice(about(s).blanks.length);
+
+// The items in lines i to j, one level in or out. Null: these are not all items. The same lines: they cannot go.
+function nest(lines, i, j, out) {
+  const all = lines.map(l => l.s), was = outline(all), tops = [];
+  for (let k = i; k <= j; k++) {
+    if (tops.length && (!all[k].trim() || about(all[k]).in > about(all[tops.at(-1)]).in)) continue;   // it goes with the one it is under
+    if (!about(all[k]).item) return null;
+    tops.push(k);
+  }
+  for (const k of tops) {
+    const l = about(all[k]), up = decider(all, k, out), o = up && about(up);
+    if (out ? !l.in : !up) { if (k === tops[0]) return lines; continue; }
+    const to = out ? o?.blanks ?? '' : ' '.repeat(o.in + o.step);
+    all[k] = to + all[k].slice(l.blanks.length);
+    for (let n = k + 1; all[n]?.trim() && about(all[n]).in > l.in; n++) all[n] = moved(all[n], columns(to) - l.in);
+  }
+  // The numbers of this list count by one again. One that starts anew starts at 1, or where the one that left it did.
+  const is = outline(all), count = new Map(), first = list => was.findIndex(w => w.list === list), within = s => !s.trim() || about(s).item || about(s).in > 0;
+  let k = tops[0]; while (k && within(all[k - 1])) k--;
+  for (; k < all.length && within(all[k]); k++) {
+    const { list } = is[k], old = was[k].list, n = parseInt(all[k]); if (!list) continue;
+    const left = old && first(old) < k && tops.some(t => was[t].list === old);
+    count.set(list, count.has(list) ? count.get(list) + 1 : tops.includes(k) ? 1 : left ? (out ? 1 : parseInt(lines[first(old)].s)) : n);
+    const to = count.get(list), l = about(all[k]), by = about(to + '. ').step - l.step; if (to === n) continue;
+    all[k] = l.blanks + to + all[k].slice(l.blanks.length + l.step - 2);
+    if (by) for (let u = k + 1; u < all.length && (!all[u].trim() || about(all[u]).in > l.in); u++) if (all[u].trim()) all[u] = moved(all[u], by);
+  }
+  return lines.map((l, k) => l.s === all[k] ? l : { ...l, s: all[k] });
 }
 
 // The line in pieces: [from, to, tag or 'mk', token].
@@ -44,7 +103,7 @@ function pieces(s, pre) {
 /* ---------- lines on the page ---------- */
 export function createRows(box) {
   const rows = new Map();
-  function paint(row, s) {
+  function paint(row, s, deep, inset) {
     const { el } = row, { pre, kind, done } = about(s), shape = (pre ? 'pre ' : '') + (kind === 'task');
     if (row.shape !== shape) {
       el.innerHTML = (pre ? '<span class="mk pre"></span>' : '') + (kind === 'task' ? BOX : '') + '<span class="tx"></span>';
@@ -52,11 +111,13 @@ export function createRows(box) {
     }
     el.classList.remove(row.kind); el.classList.add('ln', row.kind = kind); el.classList.toggle('done', done);
     if (pre) el.firstChild.textContent = s.slice(0, pre);
-    if (kind === 'ol') el.dataset.n = parseInt(s) + '.';
+    if (kind === 'ol' || kind === 'li') el.dataset.n = kind === 'ol' ? parseInt(s) + '.' : '•◦▪'[deep % 3];
+    if (row.inset !== inset) el.style.setProperty('--in', inset);
     const tx = el.lastChild, fresh = pieces(s, pre).map(([a, b, tag, n]) => {
       const words = esc(s.slice(a, b));
       return tag === 'mk' ? `<span class="mk" data-t="${n}">${words}</span>` : tag ? `<${tag}>${words}</${tag}>` : words;
-    }).join('') || '<br>', other = row.html !== fresh;
+    }).join('') || '<br>', other = row.html !== fresh, shifted = row.inset !== undefined && row.inset !== inset;
+    row.inset = inset;
     if (other) {   // marks that show go on showing, until the caret says otherwise
       const seen = [...tx.querySelectorAll('.seen')].map(e => e.dataset.t);
       tx.innerHTML = row.html = fresh;
@@ -64,24 +125,25 @@ export function createRows(box) {
     }
     const check = kind === 'task' && el.querySelector('.cb');
     if (check) { check.setAttribute('aria-checked', done); check.setAttribute('aria-label', tx.textContent.trim() || 'Empty line'); }
-    row.s = s;
-    return other;
+    row.s = s; row.deep = deep;
+    return other || shifted;
   }
   return {
     of: id => rows.get(id)?.el,
     idOf: el => [...rows].find(([, r]) => r.el === el)?.[0],
     forget() { rows.forEach(r => { r.s = r.shape = null; }); },
-    // A line that did not change keeps its element, so what moves in it goes on. Gives the lines with new words.
+    // A line that did not change keeps its element, so what moves in it goes on. Gives the lines with new words, or in a new place.
     render(lines) {
       const ids = new Set(lines.map(l => l.id)), fresh = [];
       for (const [id, r] of rows) if (!ids.has(id)) { r.el.remove(); rows.delete(id); }
       const mine = new Set([...rows.values()].map(r => r.el));
       for (const n of [...box.childNodes]) if (!mine.has(n)) n.remove();
-      let next = box.firstChild;
-      for (const { id, s } of lines) {
+      const stands = outline(lines.map(l => l.s)); let next = box.firstChild;
+      for (const [i, { id, s }] of lines.entries()) {
         let row = rows.get(id);
         if (!row) rows.set(id, row = { el: document.createElement('div'), kind: 'ln' });
-        if (row.s !== s && paint(row, s)) fresh.push(row.el);
+        const { deep = 0, inset = 0 } = stands[i];
+        if ((row.s !== s || row.deep !== deep || row.inset !== inset) && paint(row, s, deep, inset)) fresh.push(row.el);
         if (row.el === next) next = next.nextSibling; else box.insertBefore(row.el, next);
       }
       return fresh;
@@ -107,6 +169,7 @@ export function createEditor(ed, { caret, over, changed }) {
   let ids = 0, composing = false, down = false, rest = 0, native = false;
   let past = [], undone = [], lastKind = '', lastTime = 0;
   let marked = true;      // the marks at the caret show
+  let arrived = false;    // with the keyboard, and nothing typed or moved yet
   // lines: [{ id, s }]. sel: the caret, as 2 places in the text. claude: where it is writing. bar: the line that is Claude's.
   let now = { lines: [], sel: [0, 0], claude: null, bar: null };
 
@@ -119,11 +182,10 @@ export function createEditor(ed, { caret, over, changed }) {
   function put(t, a, b, str) {
     const [i, o] = at(t, a), [j, p] = at(t, b), first = t.lines[i], last = t.lines[j];
     const words = (first.s.slice(0, o) + str + last.s.slice(p)).split('\n'), end = words.length - 1;
-    const headless = o <= about(first.s).pre, next = words.map(s => ({ id: 0, s }));
-    // The id goes with the words.
-    if (!end) next[0].id = i < j && headless && p < last.s.length ? last.id : first.id;
-    else if (i === j) next[headless ? end : 0].id = first.id;
-    else { next[0].id = first.id; next[end].id = last.id; }
+    const head = o > about(first.s).pre, tail = p < last.s.length, next = words.map(s => ({ id: 0, s }));
+    // The id goes with the words. A line with none of its words left is gone, and what is there now is another one.
+    if (i < j && tail) next[end].id = last.id;
+    if (head || i === j && !end) next[0].id = first.id; else if (i === j && tail) next[end].id = first.id;
     next.forEach(l => { l.id ||= ++ids; });
     const to = { ...t, lines: [...t.lines.slice(0, i), ...next, ...t.lines.slice(j + 1)] };
     if (t.claude) {
@@ -135,6 +197,13 @@ export function createEditor(ed, { caret, over, changed }) {
     if (t.bar && to.lines.find(l => l.id === t.bar)?.s !== t.lines.find(l => l.id === t.bar)?.s) to.bar = null;
     return to;
   }
+  // The same lines with another start. Your caret and Claude's stay on their letter.
+  function restart(t, lines) {
+    const to = { ...t, lines }, by = i => lines[i].s.length - t.lines[i].s.length;
+    const sel = t.sel.map(x => { const [i, o] = at(t, x); return startOf(to, i) + Math.max(0, o + by(i)); });
+    const claude = t.claude && { ...t.claude, o: t.claude.o + by(lineOf(t, t.claude.id)) };
+    return { ...to, sel, claude, bar: t.bar && lines[lineOf(t, t.bar)]?.s === t.lines[lineOf(t, t.bar)]?.s ? t.bar : null };
+  }
   // What the others write is no step of yours. It goes into the text as it is and as it was, so undo never takes it out.
   function everywhere(fn) { now = fn(now); past = past.map(fn); undone = undone.map(fn); }
 
@@ -142,6 +211,9 @@ export function createEditor(ed, { caret, over, changed }) {
     rows.render(now.lines);
     for (const { id } of now.lines) rows.of(id).classList.toggle('bar', id === now.bar);
   }
+
+  // You compose over several lines: the browser took them out of the page, and they are read back when you are done.
+  const torn = () => composing && at(now, now.sel[0])[0] !== at(now, now.sel[1])[0];
 
   /* ---------- places ---------- */
   const writing = () => ed.isContentEditable && document.activeElement === ed;
@@ -165,6 +237,11 @@ export function createEditor(ed, { caret, over, changed }) {
     if (!writing() || !s.rangeCount) return now.sel;
     const a = placeOf(s.anchorNode, s.anchorOffset), b = placeOf(s.focusNode, s.focusOffset);
     return a == null || b == null ? now.sel : [Math.min(a, b), Math.max(a, b)];
+  }
+  // The page tells of a new selection a little late. So this is asked too before anybody else writes.
+  function follow() {
+    const sel = composing ? now.sel : selection(); if (sel.join() === now.sel.join()) return;
+    now = { ...now, sel }; lastKind = ''; arrived = false;
   }
   function textsIn(row) {
     const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT), out = []; let n = 0;
@@ -301,7 +378,7 @@ export function createEditor(ed, { caret, over, changed }) {
   function remember(kind) {
     const time = Date.now();
     if (!(kind === 'type' && lastKind === 'type' && time - lastTime < 1200)) past.push({ ...now, sel: selection() });
-    undone = []; lastKind = kind; lastTime = time;
+    undone = []; lastKind = kind; lastTime = time; arrived = false;
   }
   function write(a, b, str, kind = 'edit', to = [a + str.length]) {
     remember(kind); now = put(now, a, b, str);
@@ -313,12 +390,28 @@ export function createEditor(ed, { caret, over, changed }) {
     gliding.forEach(f => f.land()); show(...now.sel);
   }
   const undo = () => back(past, undone), redo = () => back(undone, past);
+  function relist(lines) {
+    if (lines === now.lines) return;
+    const sel = selection(); remember('edit'); now = restart({ ...now, sel }, lines);
+    gliding.forEach(f => f.land()); show(...now.sel);
+  }
+  // Tab, or ⇧Tab. False: you came with the keyboard and did nothing here yet, so the key goes on to the next control.
+  function tab(out) {
+    if (arrived) return false;
+    const [a, b] = selection(), [i] = at(now, a), [j, p] = at(now, b);
+    const to = nest(now.lines, i, j > i && p <= about(now.lines[j].s).pre ? j - 1 : j, out);
+    if (to) relist(to); else if (!out) write(...whole(a, b), '\t', 'type');
+    return true;
+  }
 
   function newLine(a, b) {
-    const [i, o] = at(now, a), { s } = now.lines[i], { pre, kind } = about(s), start = startOf(now, i);
-    const list = { task: '- [ ] ', li: s.slice(0, 2), ol: parseInt(s) + 1 + '. ' }[kind];
-    if (list && a === b && s.length === pre) return write(start, start + pre, '');   // Return on an empty item ends the list
-    write(a, b, '\n' + (list && o >= pre ? list : ''));
+    const [i, o] = at(now, a), { s } = now.lines[i], { pre, item, blanks } = about(s), start = startOf(now, i);
+    if (item && a === b && s.length === pre) {   // Return on an empty item: it is the next one of the list around it. With none around, the list ends
+      if (!blanks) return write(start, start + pre, '');
+      const up = decider(now.lines.map(l => l.s), i, true);
+      return relist(nest(up ? now.lines.with(i, { ...now.lines[i], s: blanks + nextOf(up).trimStart() }) : now.lines, i, i, true));
+    }
+    write(a, b, '\n' + (item && o >= pre ? nextOf(s) : ''));
   }
   function around(a, b, q) {
     if (at(now, a)[0] !== at(now, b)[0]) return;
@@ -342,8 +435,8 @@ export function createEditor(ed, { caret, over, changed }) {
     let [a, b] = selection();
     if (a !== b) [a, b] = whole(a, b);
     else if (t === 'deleteContentBackward') {
-      const [i, o] = at(now, a), { pre } = about(now.lines[i].s);
-      if (o <= pre) { if (pre) write(a - o, a - o + pre, ''); else if (a) write(a - 1, a, ''); return; }   // the box goes first, then the line joins the one above
+      const [i, o] = at(now, a), { pre, item, blanks } = about(now.lines[i].s);
+      if (o <= pre) { if (item && blanks) relist(nest(now.lines, i, i, true)); else if (pre) write(a - o, a - o + pre, ''); else if (a) write(a - 1, a, ''); return; }   // a level out, then the box goes, then the line joins the one above
     }
     if (a === b && (t.startsWith('delete') || t === 'insertReplacementText')) {
       const r = e.getTargetRanges?.()[0], x = r && placeOf(r.startContainer, r.startOffset), y = r && placeOf(r.endContainer, r.endOffset);
@@ -370,7 +463,7 @@ export function createEditor(ed, { caret, over, changed }) {
     }
     rows.forget(); show(Math.min(caretNow ?? now.sel[1], join(now).length));
   }
-  ed.addEventListener('compositionstart', () => { composing = true; clearTimeout(rest); gliding.forEach(f => f.land()); });
+  ed.addEventListener('compositionstart', () => { follow(); composing = true; clearTimeout(rest); gliding.forEach(f => f.land()); });
   ed.addEventListener('compositionend', () => { composing = false; readBack(); });
   ed.addEventListener('input', () => { if (!composing) readBack(); });
   function copy(e, cut) {
@@ -383,15 +476,14 @@ export function createEditor(ed, { caret, over, changed }) {
   ed.addEventListener('drop', e => e.preventDefault());
   document.addEventListener('selectionchange', () => {
     if (!writing()) return;
-    if (!composing) { const sel = selection(); if (sel.join() !== now.sel.join()) { now = { ...now, sel }; lastKind = ''; } }
-    place(); settle();
+    follow(); place(); settle();
   });
 
   /* ---------- writing starts when you ask for it ----------
      Until then the text is a page like any other, and its caret a picture: a finger on a box never opens a keyboard. */
   function open() {
     if (ed.isContentEditable) return;
-    ed.contentEditable = 'true'; ed.setAttribute('role', 'textbox'); ed.setAttribute('aria-multiline', 'true');
+    marked = true; ed.contentEditable = 'true'; ed.setAttribute('role', 'textbox'); ed.setAttribute('aria-multiline', 'true');
   }
   // By finger: the caret goes to the nearest edge of the word.
   function writeAt(x, y) {
@@ -403,11 +495,15 @@ export function createEditor(ed, { caret, over, changed }) {
     while (b < t.length && /[\p{L}\p{N}]/u.test(t[b])) b++;
     ed.focus(); select(to == null ? t.length : to - a < b - to ? a : b); settle();
   }
-  ed.addEventListener('pointerdown', e => { down = true; native = e.pointerType !== 'mouse'; ed.classList.toggle('native', native); });
+  ed.addEventListener('pointerdown', e => { down = true; arrived = false; native = e.pointerType !== 'mouse'; ed.classList.toggle('native', native); });
   for (const end of ['pointerup', 'pointercancel']) addEventListener(end, () => { if (down) { down = false; settle(); } });
+  // Escape. The keyboard stays on the text, closed again, so Tab goes on from here.
+  let closing = false;
+  function close() { closing = true; ed.blur(); ed.focus({ preventScroll: true }); closing = false; }
   ed.addEventListener('focus', () => {
+    if (closing) return;
     marked = true;
-    if (!ed.isContentEditable && ed.matches(':focus-visible')) { open(); select(...now.sel); }
+    if (!ed.isContentEditable && ed.matches(':focus-visible')) { open(); select(...now.sel); arrived = true; }
     place(); settle();
   });
   ed.addEventListener('blur', () => {
@@ -420,7 +516,7 @@ export function createEditor(ed, { caret, over, changed }) {
   ed.spellcheck = false; ed.setAttribute('autocorrect', 'off'); ed.tabIndex = 0; ed.setAttribute('role', 'group');
 
   return {
-    open, writeAt, undo, redo,
+    open, close, writeAt, undo, redo, tab,
     bold: () => around(...selection(), '**'), italic: () => around(...selection(), '*'),
     get lines() { return now.lines; },
     get bar() { return now.bar; },
@@ -435,16 +531,17 @@ export function createEditor(ed, { caret, over, changed }) {
     },
     tick(id) {
       const i = lineOf(now, id), sel = selection();
-      remember('edit'); now = { ...now, lines: now.lines.with(i, ticked(now.lines[i], !about(now.lines[i].s).done)) };
+      remember('edit'); now = restart({ ...now, sel }, now.lines.with(i, ticked(now.lines[i], !about(now.lines[i].s).done)));
       render(); select(...sel); changed();
     },
     // The same, from the iPhone.
     set(id, on) {
-      everywhere(t => { const i = lineOf(t, id); return i < 0 || about(t.lines[i].s).kind !== 'task' ? t : { ...t, lines: t.lines.with(i, ticked(t.lines[i], on)) }; });
+      everywhere(t => { const i = lineOf(t, id); return i < 0 || about(t.lines[i].s).kind !== 'task' ? t : restart(t, t.lines.with(i, ticked(t.lines[i], on))); });
       render();
     },
     // Claude's own line, after the list this one is in: empty at first, then a letter at a time.
     add(after) {
+      follow(); if (torn()) return null;
       const id = ++ids, s = '- [ ] ';
       everywhere(t => {
         const i = endOfList(t.lines, after), x = startOf(t, i) + t.lines[i].s.length;
@@ -453,10 +550,11 @@ export function createEditor(ed, { caret, over, changed }) {
       render(); place();
       return id;
     },
-    // Not while you compose a letter in the very same line.
+    // Not while you compose a letter in the very same line, or over several.
     letter(c) {
-      const mine = now.claude && lineOf(now, now.claude.id), [i, o] = at(now, now.sel[0]), [j] = at(now, now.sel[1]);
-      if (composing && (mine === i || mine === j)) return false;
+      follow();
+      const mine = now.claude && lineOf(now, now.claude.id), [i] = at(now, now.sel[0]), [j] = at(now, now.sel[1]);
+      if (torn() || composing && mine === i) return false;
       everywhere(t => {
         if (!t.claude) return t;
         const i = lineOf(t, t.claude.id), { o } = t.claude, l = t.lines[i], x = startOf(t, i) + o;

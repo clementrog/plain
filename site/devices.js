@@ -52,6 +52,7 @@ function leave() {
   clearTimeout(soon); soon = setTimeout(show, 250);
 }
 function tap(box) {
+  leave();
   const id = rows.idOf(box.closest('.ln')), on = box.getAttribute('aria-checked') !== 'true';
   wants.set(id, on); show();
 }
@@ -68,14 +69,13 @@ function inSight() {
   const at = mac.rowOf(mac.lines[endOfList(mac.lines, list)].id).getBoundingClientRect(), foot = Math.min(at.bottom + at.height, sheet.getBoundingClientRect().bottom);
   return !document.hidden && foot > 0 && foot <= innerHeight + 1;
 }
-const moved = () => new Promise(r => { for (const [on, what] of [[window, 'scroll'], [window, 'resize'], [document, 'visibilitychange']]) on.addEventListener(what, r, { once: true, passive: true }); });
 async function play() {
   await sleep(1000);
-  while (!inSight()) { await moved(); await sleep(350); }
+  while (!inSight()) await sleep(350);
   const words = LINE.slice(6);
-  busy = true; win.classList.add('busy');
   const grown = n => ed.style.setProperty('--grown', n);   // how much of the green bar
-  grown(0); claude = mac.add(list); update();
+  grown(0); while (!(claude = mac.add(list))) await sleep(120);
+  busy = true; win.classList.add('busy'); update();
   mac.rowOf(claude).querySelector('.cb').animate({ opacity: [0, 1] }, { duration: 240, easing: 'ease' });
   await sleep(260);
   for (let i = 0; i < words.length; i++) {
@@ -98,7 +98,7 @@ document.addEventListener('touchstart', () => {}, { passive: true });   // Safar
 let finger = false, outside = false;
 document.addEventListener('pointerdown', e => { finger = e.pointerType !== 'mouse'; outside = !win.contains(e.target); }, true);
 document.addEventListener('pointerup', () => { if (!outside) return; if (win.contains(document.activeElement)) document.activeElement.blur(); leave(); }, true);
-win.addEventListener('focusout', e => { if (!win.contains(e.relatedTarget)) setTimeout(leave); });   // after the last letter you were composing
+win.addEventListener('focusout', () => setTimeout(() => { if (!document.hasFocus() || !win.contains(document.activeElement)) leave(); }));   // after the last letter you were composing
 
 win.addEventListener('mousedown', e => {
   if (e.target.closest('.cb') || !e.target.closest('.ed')) e.preventDefault();   // the caret stays where it is
@@ -114,7 +114,8 @@ for (const text of [ed, note]) text.addEventListener('keydown', e => {
 });
 ed.addEventListener('keydown', e => {
   if (e.isComposing || mac.writing === false) return;
-  if (e.key === 'Escape') { ed.blur(); return; }
+  if (e.key === 'Escape') { mac.close(); leave(); return; }
+  if (e.key === 'Tab' && !e.altKey && !e.metaKey && !e.ctrlKey) { if (mac.tab(e.shiftKey)) e.preventDefault(); return; }
   if (!(/Mac/.test(navigator.platform) ? e.metaKey : e.ctrlKey) || e.altKey) return;
   const key = e.key.toLowerCase(), act = key === 'z' ? (e.shiftKey ? mac.redo : mac.undo) : { b: mac.bold, i: mac.italic }[key];
   if (act) { e.preventDefault(); act(); }
