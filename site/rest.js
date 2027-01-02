@@ -243,7 +243,7 @@ export function list(el, pick, hover = true) {
   };
   if (hover) el.addEventListener('pointermove', e => { const r = e.target.closest('.row'); if (r && e.pointerType === 'mouse' && (e.movementX || e.movementY)) me.choose(rows().indexOf(r)); });
   el.addEventListener('mousedown', e => e.preventDefault());
-  el.addEventListener('click', e => { const r = e.target.closest('.row'); if (!r) return; e.stopPropagation(); me.choose(rows().indexOf(r)); pick(me.at, false); });
+  el.addEventListener('click', e => { const r = e.target.closest('.row'); if (!r) return; e.stopPropagation(); me.choose(rows().indexOf(r)); pick(me.at, false, e.detail > 1); });
   return me;
 }
 let ids = 0;
@@ -310,17 +310,54 @@ near('.pic.comment', pic => {
   waits(note);
 });
 
+/* ---------- the wave ----------
+   What the app's page does once your edits went: each thing on the screen lifts and settles, from the top
+   down, and Claude's orange runs down with it. The grid and its squares stay where they are. */
+const LIFTS = '.first :is(.name, nav, h1, .say, .buttons, .stage > section), .rest :is(h2, h3, p, li, dt, dd, .buttons):not(.pic *), .pic > :not(.aloud), .big .sheet';
+let still = () => {};
+function wave() {
+  still(); if (calm()) return;
+  const high = innerHeight, band = document.createElement('i'), over = new AbortController(), moves = [];
+  band.className = 'wave'; band.style.top = scrollY - 160 + 'px'; document.body.append(band);
+  moves.push(band.animate({ transform: ['none', `translateY(${high + 160}px)`] }, { duration: 620, easing: 'cubic-bezier(.4, 0, .6, 1)', fill: 'forwards' }));
+  for (const [el, r] of $$(LIFTS).map(el => [el, el.getBoundingClientRect()])) if (r.height && r.bottom > 0 && r.top < high + 60)
+    moves.push(el.animate({ transform: ['none', 'translateY(-4px)', 'none'], offset: [0, .35, 1], easing: 'cubic-bezier(.3, 0, .2, 1)' }, { duration: 480, delay: Math.max(0, r.top) / high * 340 }));
+  const end = still = () => { over.abort(); moves.forEach(m => m.cancel()); band.remove(); };
+  for (const what of ['scroll', 'wheel', 'touchmove', 'pointerdown', 'keydown', 'resize']) addEventListener(what, e => { if (!e.repeat) end(); }, { signal: over.signal, passive: true, capture: what !== 'scroll' });   // capture: not the key that started it
+  Promise.allSettled(moves.map(m => m.finished)).then(end);
+}
+
 /* ---------- shift, command, D ---------- */
 near('.pic.send', pic => {
-  const keys = $('.keys', pic), caps = $$('span', keys), toast = $('.toast', pic);
-  let turn = 0, off;
+  const keys = $('.keys', pic), caps = $$('span', keys), said = $('.aloud', pic), clawd = $('.walk', keys), legs = $$('.leg', clawd), body = $('g', clawd), eyes = $('.eyes', clawd);
+  let turn = 0, moves = [];
   const lift = () => caps.forEach(c => c.classList.remove('down'));
+  // Up from behind the first key, along their tops, over the two gaps, and down behind the last.
+  function walk() {
+    moves.forEach(m => m.cancel());
+    const [a, b, c] = caps.map(k => k.offsetLeft), wide = caps[0].offsetWidth, x = k => `translateX(${k + (wide - 44) / 2}px)`, UP = 340, ON = 1440, all = UP + ON + 220, at = ms => ms / all, step = 180;
+    if (calm()) { moves = [clawd.animate({ transform: [x(b), x(b)], translate: ['0 0', '0 0'], opacity: [0, 1, 1, 0], offset: [0, .08, .92, 1] }, 2000)]; return; }
+    const hop = gap => { const t = UP + (gap - 5 - wide / 2) / c * ON; return [[-115, 0, 'cubic-bezier(.2, .6, .5, 1)'], [0, -7, 'cubic-bezier(.5, 0, .8, .4)'], [115, 0, 'linear']].map(([d, y, easing]) => ({ translate: `0 ${y}px`, offset: at(t + d), easing })); };
+    const trot = (el, by, delay) => el.animate([{ transform: 'none', easing: 'step-end' }, { transform: `translateY(${by}px)`, offset: .5, easing: 'step-end' }, { transform: 'none' }], { duration: step, delay, iterations: ON / step });
+    moves = [
+      clawd.animate([{ transform: x(a) }, { transform: x(a), offset: at(UP) }, { transform: x(c), offset: at(UP + ON) }, { transform: x(c) }], all),
+      clawd.animate([{ translate: '0 36px', easing: 'cubic-bezier(.3, 0, .2, 1)' }, { translate: '0 0', offset: at(UP - 40) }, { translate: '0 0', offset: at(UP) }, ...hop(b), ...hop(c), { translate: '0 0', offset: at(UP + ON), easing: 'cubic-bezier(.5, 0, .8, .4)' }, { translate: '0 36px', offset: at(all - 30) }, { translate: '0 36px' }], all),
+      trot(legs[0], -1.4, UP), trot(legs[1], -1.4, UP + step / 2), trot(body, -.5, UP),
+      eyes.animate([{ transform: 'translateX(.9px)' }, { transform: 'translateX(.9px)', offset: .48, easing: 'step-end' }, { transform: 'translateX(.9px) scaleY(.15)', offset: .5, easing: 'step-end' }, { transform: 'translateX(.9px)', offset: .56 }, { transform: 'translateX(.9px)' }], all),
+    ];
+  }
+  // Pressed again while it walks: it ducks behind the keys.
+  function duck() {
+    if (!moves.some(m => m.playState === 'running')) return;
+    const { transform, translate } = getComputedStyle(clawd); moves.forEach(m => m.cancel());
+    moves = [clawd.animate({ transform: [transform, transform], translate: [translate, '0 36px'] }, { duration: 120, easing: 'ease' })];
+  }
+  let soon;
   function sent() {
-    clearTimeout(off); toast.textContent = 'Sent to Claude'; toast.classList.add('on');
-    off = setTimeout(() => { toast.classList.remove('on'); off = setTimeout(() => { toast.textContent = ''; }, 200); }, 2400);
+    clearTimeout(soon); said.textContent = ''; wave(); soon = setTimeout(() => { said.textContent = 'Sent to Claude'; walk(); }, calm() ? 0 : 420);
   }
   keys.addEventListener('click', async () => {
-    const mine = ++turn; keys.focus({ preventScroll: true }); lift();
+    const mine = ++turn; keys.focus({ preventScroll: true }); lift(); clearTimeout(soon); duck();
     for (const [i, c] of caps.entries()) { c.classList.add('down'); await sleep(i < 2 ? 120 : 170); if (mine !== turn) return; }
     lift(); sent();
   });
@@ -329,7 +366,7 @@ near('.pic.send', pic => {
   keys.addEventListener('keydown', e => {
     const i = which(e); if (i == null) return;
     if (i === 2) { if (!e.shiftKey || !(mac ? e.metaKey : e.ctrlKey)) return; e.preventDefault(); if (e.repeat) return; sent(); setTimeout(() => caps[2].classList.remove('down'), 170); }
-    turn++; caps[i].classList.add('down');
+    turn++; duck(); caps[i].classList.add('down');
   });
   keys.addEventListener('keyup', e => { const i = which(e); if (i === 1) lift(); else if (i != null) caps[i].classList.remove('down'); });
   keys.addEventListener('blur', lift);

@@ -93,9 +93,10 @@ near('.pic.palette', pic => {
     if (found.length) rows.choose(0); else box.append(Object.assign(document.createElement('p'), { className: 'empty', textContent: inTitles() ? 'No section matches.' : 'No command matches.' }));
   }
   function turn(on, text = '') { panel.classList.toggle('titles', on); box.setAttribute('aria-label', on ? 'Sections of this page' : 'Commands'); ask.put(text); show(); }
-  async function pick(i, keys) {
+  async function pick(i, keys, twice) {
     const c = found[i]; if (!c) return;
     if (c.at) {
+      if (twice) return;   // a double-click on Go to Section… is one press
       words.blur(); const to = c.at.closest('.fast, .open, .last') ?? c.at;
       if (keys) { c.at.tabIndex = -1; c.at.focus({ preventScroll: true }); }
       scrollTo({ top: c.at.tagName === 'H1' ? 0 : to.getBoundingClientRect().top + scrollY, behavior: calm() ? 'instant' : 'smooth' });

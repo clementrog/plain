@@ -74,8 +74,8 @@
 .draw .sun, .draw .white, .draw .clawd, .draw .eyes { stroke: none; }
 .draw .white { fill: var(--paper); }
 .draw .sun { fill: var(--sun); }
-.draw .clawd { fill: #d97757; }
-.draw .eyes { fill: #3a1f15; transform-box: fill-box; transform-origin: center; }
+.clawd { fill: #d97757; }
+.eyes { fill: #3a1f15; transform-box: fill-box; transform-origin: center; }
 .draw mask path { stroke: #fff; }
 .draw.waits svg { opacity: 0; }
 
@@ -122,9 +122,9 @@
 .yours .w { display: block; min-height: var(--row); max-height: 2lh; overflow: hidden; }
 .bubble.gone { opacity: 0; scale: .97; pointer-events: none; transition: opacity .1s, scale .12s var(--out); }   /* never `visibility`: a caret put in what was just hidden sends Safari to the top of the page */
 
-/* Three keys, and what the app says then */
+/* Three keys, and who walks on them then */
 .send { --high: 220px; }
-.keys { display: flex; gap: 10px; width: 100%; max-width: 332px; border-radius: 20px; cursor: pointer; }
+.keys { position: relative; isolation: isolate; display: flex; gap: 10px; width: 100%; max-width: 332px; border-radius: 20px; cursor: pointer; }
 .keys span {
   flex: 1; display: flex; align-items: flex-end; aspect-ratio: 1; padding: 12px; border: 1px solid var(--rim); border-radius: 20px; background: var(--paper); background-clip: padding-box; box-shadow: var(--cap);
   font-size: 34px; line-height: 34px; transition: translate .2s var(--out), scale .2s var(--out), box-shadow .2s var(--out);
@@ -132,12 +132,10 @@
 .keys span:last-child { padding-left: 15px; }
 .keys svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; }
 .keys .down, .keys:active span:first-child { translate: 0 2px; scale: .97; box-shadow: var(--capped); transition-duration: .07s; }
-.rest .toast {
-  position: absolute; left: 50%; bottom: calc((var(--high) - 104px) / 4 - 18px); display: flex; align-items: center; gap: 8px; height: 36px; padding-inline: 14px 16px; border: 1px solid var(--rim); border-radius: 18px; background: var(--paper); background-clip: padding-box; box-shadow: var(--menu);
-  font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; translate: -50% 8px; scale: .97; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .14s, translate .16s var(--out), scale .16s var(--out), visibility 0s .16s;
-}
-.toast::before { content: ""; width: 8px; height: 8px; border-radius: 4px; background: var(--square); }
-.rest .toast.on { translate: -50% 0; scale: 1; opacity: 1; visibility: visible; transition: opacity .18s, translate .28s var(--out), scale .28s var(--out), visibility 0s; }
+/* Behind the first key until you press, then along their tops */
+.keys .walk { position: absolute; z-index: -1; left: 0; bottom: 100%; overflow: visible; stroke: none; transform: translateX(30px); translate: 0 36px; }
+/* Claude's orange, which runs down the page with the wave */
+.wave { position: absolute; z-index: 9; left: 0; right: 0; height: 160px; pointer-events: none; background: linear-gradient(rgb(217 119 87 / 0), rgb(217 119 87 / .14), rgb(217 119 87 / 0)); }
 
 /* Your line, and the words your agent changes over it */
 .merge { --high: 220px; }
@@ -180,10 +178,11 @@
 .rest ul { margin: 0; padding: 0; list-style: none; }
 .device li { display: flex; align-items: center; height: 56px; padding-left: 18px; }
 .pic .device li > svg { stroke: var(--sign); stroke-width: 1.3; }
-.device li div { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; height: 100%; padding-right: 18px; border-bottom: 1px solid var(--hair); }
+.device li div { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; height: 100%; margin-right: 18px; border-bottom: 1px solid var(--hair); }
 .device li span { flex: 1; min-width: 0; }
-.device li b { display: block; }
-.device small { font-size: 12.5px; line-height: 17px; letter-spacing: 0; color: var(--done); }
+.device li b { display: block; line-height: 18px; }
+.device li span small { display: block; }
+.device small { font-size: 12.5px; line-height: 17px; letter-spacing: -.01em; color: var(--done); }
 .pic .device div > svg { stroke: var(--faint); }
 .pic .device .clock svg { stroke: none; fill: var(--faint); }
 .rest .none { padding: 36px 18px; font-size: 15px; line-height: 20px; font-weight: 600; text-align: center; overflow-wrap: anywhere; }
@@ -200,7 +199,7 @@
 .form { display: flex; flex-direction: column; padding: 16px 12px; }
 .card { border-radius: 12px; background: var(--soft); }
 .line-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 46px; padding-inline: 12px; }
-.rest .hint { padding: 8px 12px 0; font-size: 13px; line-height: 18px; letter-spacing: 0; color: var(--done); }
+.rest .hint { padding: 8px 12px 0; font-size: 13px; line-height: 18px; letter-spacing: -.008em; color: var(--done); }
 .switch { position: relative; flex: none; width: 42px; height: 22px; border-radius: 11px; background: var(--blue); cursor: pointer; transition: background-color .2s; }
 .switch::before { content: ""; position: absolute; left: 2px; top: 2px; width: 24px; height: 18px; border-radius: 9px; background: #fff; translate: 14px 0; transition: translate .2s var(--out); }
 .switch::after { content: ""; position: absolute; inset: -12px; }
@@ -211,7 +210,7 @@
 .code-card { display: flex; align-items: center; gap: 14px; margin-top: 16px; padding: 12px; }
 .pic .code-card > svg { flex: none; width: 132px; height: 132px; fill: #000; stroke: none; }
 .code-card rect { fill: #fff; }
-.window small { display: block; margin-top: 4px; font-size: 13px; line-height: 18px; letter-spacing: 0; color: var(--done); }
+.window small { display: block; margin-top: 2px; font-size: 13px; line-height: 18px; color: var(--done); }
 .two { display: none; gap: 8px; margin-top: 12px; }
 .push { display: flex; align-items: center; height: 28px; padding-inline: 12px; border: 1px solid var(--rim); border-radius: 14px; background: var(--push); background-clip: padding-box; font-size: 13px; line-height: 18px; letter-spacing: 0; white-space: nowrap; }
 .folders { display: none; }
@@ -457,7 +456,6 @@ footer .logo::after { content: ""; position: absolute; inset: 0 -13px; }
 
 @media (prefers-reduced-motion: reduce) {
   .slash .list, .slash .list.gone, .bubble, .bubble.gone { scale: 1; }
-  .rest .toast, .rest .toast.on { translate: -50% 0; scale: 1; }
   .switch::before, .skin, .skin .night { transition: none; }
   .copy svg + svg { stroke-dashoffset: 0; }
 }
