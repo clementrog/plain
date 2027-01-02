@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Plain release notes</title>
+<meta name="description" content="What’s new and what’s fixed in each version of Plain, the free, open-source Markdown editor for Mac.">
+<link rel="icon" href="/site/favicon.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/site/favicon.svg" sizes="any" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/site/touch-icon.png">
+<link rel="canonical" href="https://plainmac.com/releases/">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://plainmac.com/releases/">
+<meta property="og:title" content="Plain release notes">
+<meta property="og:description" content="What’s new and what’s fixed in each version of Plain, the free, open-source Markdown editor for Mac.">
+<meta property="og:image" content="https://plainmac.com/plain-share.png">
+<meta property="og:image:width" content="2400">
+<meta property="og:image:height" content="1260">
+<meta property="og:image:alt" content="A Plain window with one note in it, drawn in 7 colour themes side by side, light above and dark below.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://plainmac.com/plain-share.png">
+<link rel="stylesheet" href="/site/site.css">
+<link rel="stylesheet" href="/site/releases.css">
+<script>
+// Which button, known before the first paint, as on the home page. An iPad says it is a Mac.
+{
+  const mac = /Mac/.test(navigator.platform);
+  document.documentElement.dataset.on = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || mac && navigator.maxTouchPoints > 1 ? 'touch' : mac ? 'mac' : 'other';
+}
+</script>
+<script type="module" src="/site/get.js"></script>
+
+<div class="grid">
+<i class="v"></i><i class="v right"></i>
+
+<header>
+  <a class="name" href="/"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><defs><linearGradient id="tile" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#ededed"/></linearGradient></defs><rect x=".5" y=".5" width="27" height="27" rx="6.5" fill="url(#tile)" stroke="#dedede"/><path transform="translate(1 1) scale(.065)" d="M267 62 297 311 263 316 237 100 219 102 245 319 211 323 198 218 180 220C140 223 102 192 98 150 95 110 124 79 163 74Z" fill="#141414"/></svg>Plain</a>
+  <nav>
+    <a href="/themes/">Themes</a>
+    <a class="wide" href="https://github.com/clementrog/plain/blob/main/docs/manual.md">Manual</a>
+    <a href="https://github.com/clementrog/plain">GitHub</a>
+  </nav>
+</header>
+
+<div class="rule"><i></i><i class="mid"></i><i class="right"></i></div>
+
+<main>
+<section class="headline">
+  <h1>Release notes</h1>
+  <div class="get">
+    <p class="say" role="status"><span class="first-line">The latest version is 0.16.</span><span class="for-other">The app needs a Mac with macOS 26.</span><span class="then"></span></p>
+    <div class="buttons">
+      <a class="button for-mac" href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip">Download for Mac</a>
+      <a class="button for-mac second" aria-label="Star on GitHub" href="https://github.com/clementrog/plain"><svg width="19" height="19" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>Star</a>
+      <a class="button for-touch" href="mailto:?subject=Plain&amp;body=https%3A%2F%2Fplainmac.com%2F">Send Plain to my Mac</a>
+      <a class="button for-other" href="https://github.com/clementrog/plain">Get it on GitHub</a>
+    </div>
+  </div>
+</section>
+
+<div class="rule"><i></i><i class="one"></i><i class="mid"></i><i class="right"></i></div>
+
+<!-- A new version: copy the newest article with the rule under it, and paste both right here, above it.
+     Change its number (id and h2), its date, written twice, and its words: an h3 and a p for what is new, a ul for what is fixed.
+     Then change the number in "The latest version is", above. -->
+<article class="version" id="0.16">
+  <div>
+    <h2>0.16</h2>
+    <time datetime="2027-01-02">January 2, 2027</time>
+  </div>
+  <div class="notes">
+    <h3>Themes</h3>
+    <p>Plain comes with seven, each in light and dark. Pick one in Settings or in View &gt; Theme. You can also make your own, share the file, and send it in for <a href="/themes/">plainmac.com/themes</a>.</p>
+    <h3>The fonts of your Mac</h3>
+    <p>Settings &gt; General &gt; Font lists them, each name in its own font.</p>
+    <h3>Click a task’s box to tick it</h3>
+    <p>Your caret stays where it was, and one <kbd>⌘Z</kbd> takes it back.</p>
+    <h3>Plain in VS Code and your terminal</h3>
+    <p>In Settings &gt; Apps, click Add. In VS Code, press <kbd>⇧⌘P</kbd> and choose Open in Plain. In Ghostty, cmux, iTerm2 or WezTerm, type <code>plain notes.md</code> and the file opens right there.</p>
+    <h3>A Settings window</h3>
+    <p>Press <kbd>⌘,</kbd> to open it. It also finds your Claude Code and Codex accounts: click Set Up beside one, and Plain adds its hooks for Send to Agent. In Codex, then type <code>/hooks</code> and trust them. Sending to Claude Code still needs Rex.</p>
+    <h3>Your Mac’s files on your iPhone, over Tailscale</h3>
+    <p>Turn it on in Settings &gt; iPhone and add a folder. The iPhone app is not in the App Store: <a href="https://github.com/clementrog/plain/blob/main/docs/iphone.md">build it in Xcode</a>.</p>
+    <h3>Fixed</h3>
+    <ul>
+      <li>With Plain closed and a file open in a Rex pane, Plain could not be opened until you closed the pane.</li>
+      <li>A table row whose text just filled its last column could get an empty line under it.</li>
+    </ul>
+  </div>
+</article>
+<div class="rule"><i></i><i class="one"></i><i class="right"></i></div>
+
+<article class="version" id="0.15.2">
+  <div>
+    <h2>0.15.2</h2>
+    <time datetime="2027-01-01">January 1, 2027</time>
+  </div>
+  <div class="notes">
+    <h3>The bar with Keep and Put back is lighter</h3>
+    <p>It is only as wide as what it holds, and its buttons match the Review Edits panel.</p>
+    <h3>In a table, the old words show in the bar</h3>
+    <p>They are struck through, so the row keeps its columns while you decide.</p>
+    <h3>Fixed</h3>
+    <ul>
+      <li>In a narrow window, a table row that wraps could lose its columns after Keep.</li>
+      <li>The note icon had a thin gap between the bubble and its tail.</li>
+    </ul>
+  </div>
+</article>
+<div class="rule"><i></i><i class="one"></i><i class="right"></i></div>
+
+<article class="version" id="0.15.1">
+  <div>
+    <h2>0.15.1</h2>
+    <time datetime="2026-12-31">December 31, 2026</time>
+  </div>
+  <div class="notes">
+    <h3><kbd>⌘⌫</kbd> at the end of a list item or a task takes the whole row</h3>
+    <p>It works in the app and in the Rex pane. One <kbd>⌘Z</kbd> gives it back, and a numbered list counts again.</p>
+    <h3>Fixed</h3>
+    <ul>
+      <li><kbd>⌘⌫</kbd> did nothing in the Rex pane.</li>
+    </ul>
+  </div>
+</article>
+<div class="rule"><i></i><i class="one"></i><i class="right"></i></div>
+
+<article class="version" id="0.15">
+  <div>
+    <h2>0.15</h2>
+    <time datetime="2026-12-31">December 31, 2026</time>
+  </div>
+  <div class="notes">
+    <h3>Plain in Rex</h3>
+    <p>Open a Markdown file in a pane beside Claude or Codex, edit it, leave notes and send it all back without leaving the terminal. Choose Plain &gt; Add Plain to Rex once, then press <kbd>⇧⌘M</kbd> beside your agent.</p>
+    <h3>Plain saves when you leave the file</h3>
+    <p>That is when you go to another tab or app, close the tab, or quit. It never writes while you type, and <kbd>⌘S</kbd> still saves at once.</p>
+    <h3>Notes name their words</h3>
+    <p>Select some text and press <kbd>⌥⌘M</kbd>. The words get a soft highlight, and your agent knows exactly which words you mean.</p>
+    <h3>Files Claude writes through its shell count as Claude’s</h3>
+    <p>Send to Agent now finds the session. If you added the hook before, change its matcher to <code>Edit|Write|MultiEdit|Bash</code>.</p>
+    <h3>Fixed</h3>
+    <ul>
+      <li>With the same file open in two Plains, your edits are no longer mistaken for someone else’s when you send them.</li>
+    </ul>
+  </div>
+</article>
+<div class="rule"><i></i><i class="one"></i><i class="right"></i></div>
+
+<article class="version" id="0.14.1">
+  <div>
+    <h2>0.14.1</h2>
+    <time datetime="2026-12-22">December 22, 2026</time>
+  </div>
+  <div class="notes">
+    <h3>Fixed</h3>
+    <ul>
+      <li>Typing in a table no longer makes it shake. Its columns stay in place.</li>
+      <li>The hidden Markdown of links, bold text and notes no longer flashes as you type on their line.</li>
+      <li>In very long files, typing in a table no longer makes the page jump.</li>
+      <li>Resizing the window no longer draws tables at the old width first.</li>
+      <li><kbd>↑</kbd> and <kbd>↓</kbd> step over a table’s <code>---</code> line. Click it to edit it.</li>
+      <li>A table column that grew while you typed keeps its width when you leave the table.</li>
+      <li>In a wide window, files with tables open at the top of the page, where some opened slightly scrolled down.</li>
+    </ul>
+  </div>
+</article>
+<div class="rule"><i></i><i class="one"></i><i class="right"></i></div>
+
+<article class="version" id="0.14">
+  <div>
+    <h2>0.14</h2>
+    <time datetime="2026-12-21">December 21, 2026</time>
+  </div>
+  <div class="notes">
+    <h3>Copy Without Notes</h3>
+    <p>Edit &gt; Copy Without Notes copies the selection, or the whole file if nothing is selected. Your notes stay in the file.</p>
+    <h3><code>Plain --notes file.md</code></h3>
+    <p>It lists the saved notes in a file by line number, skipping code, front matter and YAML. The Plain skill uses it to find your notes.</p>
+    <h3>Fixed</h3>
+    <ul>
+      <li>In YAML, moving a key in or out changes where it belongs. Review Edits now shows that change.</li>
+    </ul>
+  </div>
+</article>
+<div class="rule"><i></i><i class="one"></i><i class="right"></i></div>
+
+<div class="version older">
+  <div class="notes"><a href="https://github.com/clementrog/plain/releases">Older versions on GitHub</a></div>
+</div>
+</main>
+
+<div class="rule"><i></i><i class="one"></i><i class="right"></i></div>
+
+<footer>
+  <a href="https://github.com/clementrog/plain/blob/main/docs/manual.md">Manual</a>
+  <a href="/releases/" aria-current="page">Release<span class="narrow">s</span><span class="wide">&nbsp;notes</span></a>
+  <a href="https://github.com/clementrog/plain/issues/new">Report a problem</a>
+  <a class="logo" href="https://github.com/clementrog/plain" aria-label="Plain on GitHub"><svg width="20" height="20" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+  <a class="logo" href="https://x.com/clementrog" aria-label="@clementrog on X"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.990 21.75H1.680l7.730-8.835L1.254 2.25H8.080l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a>
+</footer>
+
+</div>
+
+<!-- Cloudflare Web Analytics, on plainmac.com only -->
+<script>
+if (/(^|\.)plainmac\.com$/.test(location.hostname)) {
+  const s = document.createElement('script');
+  s.type = 'module'; s.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+  s.setAttribute('data-cf-beacon', '{"token": "381fc0818ffc48ccb177eba26c96ea0e"}');
+  document.body.append(s);
+}
+</script>
+<!-- End Cloudflare Web Analytics -->

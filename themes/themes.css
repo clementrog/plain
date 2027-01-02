@@ -1,0 +1,115 @@
+/* plainmac.com/themes: what the page adds to the frame, the menu and the buttons of site/site.css. */
+
+/* The switch turns color-scheme, and every color here has its 2 sides. These are the colors of site.css, which follow the system only. */
+:root {
+  --page: light-dark(#fff, #000); --ink: light-dark(#000, #fff); --quiet: light-dark(#6e6e6e, #9a9aa0); --line: light-dark(#dadada, #2e2e31);
+  --square: light-dark(#bdbdbd, #57575b); --hover: light-dark(#2b2b2b, #d6d6d8);
+}
+:root:has([value=light]:checked) { color-scheme: light; }
+:root:has([value=dark]:checked) { color-scheme: dark; }
+
+h2, h3 { margin: 0; }
+nav [aria-current] { color: var(--ink); }
+
+/* The title and the switch */
+.t-top { padding: 40px var(--in) 24px; }
+.t-switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; height: 44px; margin-top: 24px; padding: 4px; border-radius: 22px; background: light-dark(#f0f0f0, #2a2a2c); font-weight: 500; }
+.t-switch::before {
+  content: ""; position: absolute; inset: 4px 50% 4px 4px; border-radius: 18px;
+  background: light-dark(#fff, #5a5a5e); box-shadow: 0 1px 4px light-dark(rgb(0 0 0 / .12), transparent); transition: translate .2s var(--out);
+}
+.t-switch:has([value=dark]:checked)::before { translate: 100%; }
+@media (prefers-color-scheme: dark) { .t-switch:not(:has(:checked))::before { translate: 100%; } }
+.t-switch label { position: relative; display: grid; place-items: center; border-radius: 18px; color: light-dark(var(--ink), var(--quiet)); -webkit-user-select: none; user-select: none; }
+.t-switch label + label { color: light-dark(var(--quiet), var(--ink)); }
+.t-switch input { position: absolute; top: -4px; left: 0; width: 100%; height: 44px; margin: 0; opacity: 0; cursor: pointer; }
+.t-switch label:has(:focus-visible) { outline: 2px solid var(--blue); }
+
+/* The cells. Each draws the line over it, and the first line under a .rule is the .rule's own. */
+.themes, .t-own, .t-make { width: var(--w); margin-left: var(--l); }
+main > .rule + * { margin-top: -1px; }
+.theme, .t-own, .t-make { border-top: 1px solid var(--line); padding-inline: calc(1px + var(--p)); }
+.theme { position: relative; display: flex; flex-direction: column; gap: 12px; min-width: 0; padding-block: 12px 14px; container-type: inline-size; }
+.t-own { padding-block: 36px 18px; font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -.02em; }
+
+/* A window of Plain, in the colors of its theme. It is a picture: its words and buttons are not for selecting. */
+.t-win { cursor: default; -webkit-user-select: none; user-select: none; --size: 17px; --row: 26px; --gap: 11px; --small: 14px; flex: 1; display: flex; flex-direction: column; min-height: 302px; overflow: hidden; border-radius: 14px; background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / .12), #3a3a3c); }
+.t-win b { font-weight: 600; }
+.t-win i { font-style: normal; }
+.t-bar { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding-inline: 14px; border-bottom: 1px solid var(--line); font-size: var(--small); }
+.t-bar i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+.t-bar i + i { background: #febc2e; }
+.t-bar i + i + i { margin-right: 10px; background: #28c840; }
+.t-in { flex: 1; display: flex; }
+.t-text { flex: 1; min-width: 0; padding: 22px 24px 24px; font-family: var(--font, inherit); font-size: var(--size); line-height: var(--row); overflow-wrap: anywhere; }
+.t-text :is(h2, h3) { margin-bottom: var(--gap); font-size: 41px; line-height: 49px; font-weight: 700; letter-spacing: -.02em; }
+.t-text p { margin-bottom: 20px; }
+.t-text u { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: .15em; }
+.t-tasks { display: grid; gap: var(--gap); }
+.t-tasks div { display: flex; align-items: center; gap: var(--gap); }
+.t-tasks svg { flex: none; width: var(--size); height: var(--size); }
+.t-done { color: var(--muted); }
+.t-new, .t-noted { display: inline-block; padding-inline: 5px; border-radius: 5px; background: var(--noted); }
+.t-new { margin-left: -2px; background: var(--new); }
+.t-card, .t-side { display: none; font: var(--small)/18px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+
+.t-by { display: flex; align-items: center; gap: 16px; min-height: 44px; line-height: 22px; color: var(--quiet); }
+.t-by p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.t-by p a { display: inline-block; padding-block: 11px; margin-block: -11px; transition: color .12s; }
+.t-by [role=status] a[href$="Plain.zip"] { color: var(--ink); text-decoration: underline 1px; text-underline-offset: .15em; }
+.t-add { position: relative; display: flex; flex: none; height: 44px; padding-inline: 18px; border: 0; border-radius: 22px; font-size: 16px; letter-spacing: 0; }
+
+/* Make yours */
+.t-make { display: flex; flex-direction: column-reverse; gap: 32px; padding-block: 40px 48px; }
+.t-make h2 { font-size: 28px; line-height: 34px; font-weight: 600; letter-spacing: -.02em; }
+.t-make p { margin-block: 12px; font-size: 17px; line-height: 24px; color: var(--quiet); }
+.t-make a { display: inline-block; margin-block: -10px; padding-block: 10px; font-size: 17px; line-height: 24px; text-decoration: underline 1px; text-underline-offset: .15em; }
+.t-make > svg { flex: none; fill: none; }
+.t-make .edge, .t-make circle { stroke: light-dark(#b4b4b4, #56565a); }
+.t-make .join { stroke: light-dark(#9a9a9a, #77777c); }
+.t-make .edge, .t-make .join { stroke-dasharray: 5 5; }
+.t-make .text { fill: light-dark(#e6e6e6, #2a2a2c); }
+.t-make .full { fill: light-dark(#8a8a8a, #9a9aa0); stroke: none; }
+.t-make .end { fill: var(--page); stroke: light-dark(#8a8a8a, #9a9aa0); }
+.t-small { width: 100%; max-width: 350px; }
+.t-large { display: none; }
+
+@media (hover: hover) and (pointer: fine) { .t-by p a:hover { color: var(--ink); } }
+
+@media (min-width: 700px) {
+  .t-top { display: flex; align-items: center; justify-content: space-between; gap: 32px; padding-block: 72px 64px; }
+  .t-switch { flex: none; width: 200px; margin: 0; }
+  .themes { --half: round(var(--w) / 2, 1px); display: grid; grid-template-columns: var(--half) minmax(0, 1fr); background: linear-gradient(var(--line) 0 0) no-repeat var(--half) 0 / 1px 100%; }
+  .theme { gap: 16px; padding-block: 27px 22px; }
+  .theme:last-child:nth-child(odd)::after { content: ""; position: absolute; top: -1px; left: 100%; width: 100%; height: 1px; background: var(--line); }   /* the line goes on over the empty place */
+  .t-own { padding-block: 48px 24px; font-size: 28px; line-height: 34px; }
+  .t-win { --size: 16px; --row: 25px; --gap: 10px; --small: 13px; min-height: 322px; box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / .12), #3a3a3c), 0 8px 24px light-dark(rgb(0 0 0 / .08), transparent); }
+  .t-text :is(h2, h3) { font-size: 38px; line-height: 46px; }
+  .t-text p { margin-bottom: 18px; }
+  .t-new, .t-noted { padding-inline: 4px; }
+  .t-make { flex-direction: row; align-items: center; justify-content: space-between; gap: 40px; padding-block: 64px; }
+  .t-make div { max-width: 440px; }
+  .t-make h2 { font-size: 36px; line-height: 42px; letter-spacing: -.025em; }
+  .t-make p { margin-block: 14px; font-size: 19px; line-height: 28px; }
+  .t-make a { font-size: 19px; line-height: 28px; }
+  .t-small { flex: 0 1 350px; min-width: 290px; width: auto; }
+}
+@media (min-width: 700px) and (pointer: fine) { .t-add { height: 40px; border-radius: 20px; } .t-by { min-height: 40px; } }
+@media (min-width: 1000px) { .t-small { display: none; } .t-large { display: block; } }
+@media (min-width: 1120px) { .t-top h1 { width: auto; padding: 0; } }
+
+/* Where the window is wide enough: the note's card and Review Edits */
+@container (min-width: 510px) {
+  .t-text { padding: 29px 32px 32px; }
+  .t-card { display: block; padding: 4px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); box-shadow: 0 3px 10px rgb(0 0 0 / .1); white-space: nowrap; }
+  .t-side { display: block; flex: none; width: 38%; padding: 18px 14px; border-left: 1px solid var(--line); }
+  .t-change { margin-block: 12px; overflow: hidden; border-radius: 7px; }
+  .t-change p { display: flex; gap: 8px; padding: 5px 9px; background: var(--old-row); }
+  .t-change i { flex: none; width: 8px; color: var(--minus); }
+  .t-change p + p { background: var(--new-row); }
+  .t-change p + p i { color: var(--plus); }
+  .t-ask { display: flex; align-items: center; justify-content: flex-end; gap: 12px; color: var(--muted); }
+  .t-ask b { padding: 4px 11px; border: 1px solid var(--line); border-radius: 7px; color: var(--text); }
+}
+
+@media (prefers-reduced-motion: reduce) { .t-switch::before { transition: none; } }

@@ -1,0 +1,20 @@
+name: Theme
+description: Send in a theme for plainmac.com/themes
+title: "Theme: "
+body:
+  - type: textarea
+    id: theme
+    attributes:
+      label: Theme
+      description: The text of the .plaintheme file.
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: about
+    attributes:
+      label: One line about it
+      description: At most 80 characters. Words in [brackets] show in your link color.
+      placeholder: Cool and blue, like [deep water].
+    validations:
+      required: true

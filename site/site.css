@@ -1,0 +1,298 @@
+:root {
+  color-scheme: light dark;
+  --page: #fff; --ink: #000; --quiet: #6e6e6e; --line: #dadada; --square: #bdbdbd; --cell: #fcfcfc; --dot: #dcdcdc; --hover: #2b2b2b; --wash: #f5f5f5;
+  /* The devices, in the app's own colours */
+  --paper: #fff; --rim: rgb(0 0 0 / .12); --text: #000; --name: #333; --done: #737373; --faint: #b0b0b0; --code: #f0f0f0;
+  --pill: #f0f0f0; --plus: #1f7f38; --minus: #c93c37; --bar: #96d1a6; --box: #8a8a8a; --box-on: #5e5e5e; --blue: #0a7aff;
+  --band: #f5f5f6; --ring: #d9d9db; --round: #fff;
+  --lift: 0 1px 2px rgb(0 0 0 / .04), 0 16px 40px rgb(0 0 0 / .08); --float: 0 4px 16px rgb(0 0 0 / .08);
+  --out: cubic-bezier(.23, 1, .32, 1);
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #000; --ink: #fff; --quiet: #9a9aa0; --line: #2e2e31; --square: #57575b; --cell: #060607; --dot: #29292c; --hover: #d6d6d8; --wash: #161617;
+    --paper: #151516; --rim: #3a3a3c; --text: #f2f2f2; --name: #e6e6e7; --done: #98989d; --faint: #6c6c71; --code: #2a2a2c;
+    --pill: #2a2a2c; --plus: #4cc46a; --minus: #f0676f; --bar: #2f7a44; --box: #77777c; --box-on: #a4a6ab;
+    --band: #1f1f21; --ring: #3a3a3c; --round: #242426;
+    --lift: none; --float: inset 0 0 0 1px rgb(255 255 255 / .07);
+  }
+}
+
+*, ::before, ::after { box-sizing: border-box; }
+body, h1, p { margin: 0; }
+body {
+  container-type: inline-size; background: var(--page); color: var(--ink);
+  font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+}
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; }
+button, a { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+svg { display: block; flex: none; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.ed:focus-visible { outline: none; }
+.aloud { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; -webkit-user-select: none; user-select: none; }
+@media (max-width: 699.98px) { .wide { display: none !important; } }
+@media (min-width: 700px) { .narrow { display: none !important; } }
+
+/* The grid. --l: the left line. --w: the frame, both lines included. --c: one column. --p: from a line to what it holds.
+   --t goes from 0 to 1 px as the screen gets higher, 663 to 900: what has to fit in the first screen grows with it.
+   All of them whole pixels, so every line is sharp at every width. */
+.grid {
+  position: relative;
+  --l: 8px; --p: 11px; --t: clamp(0px, (100svh - 663px) / 237, 1px);
+  --all: round(down, 100cqw + .02px, 1px); --w: calc(var(--all) - 2 * var(--l)); --in: calc(var(--l) + 1px + var(--p)); --c: round(var(--w) / 3, 1px);
+}
+.v { position: absolute; top: 0; bottom: 0; left: var(--l); width: 1px; background: var(--line); }
+.v.right { left: calc(var(--l) + var(--w) - 1px); }
+.rule { position: relative; z-index: 1; flex: none; height: 1px; background: var(--line); }
+.rule i { position: absolute; top: -2px; left: calc(var(--l) - 2px); width: 5px; height: 5px; background: var(--page); border: 1px solid var(--square); }
+.rule .right { left: calc(var(--l) + var(--w) - 3px); }
+.rule .one { left: calc(var(--l) + var(--c) - 2px); }
+.rule .one, .rule .mid { display: none; }
+
+/* The first screen: the closing line is at the foot of it, and the devices take the room that is left.
+   svh: the height with Safari's bars out, so nothing moves when they go. */
+.first { display: flex; flex-direction: column; min-height: calc(100vh + 1px); min-height: calc(100svh + 1px); }
+
+/* 1. Menu */
+header { flex: none; display: flex; align-items: center; justify-content: space-between; height: 64px; padding-inline: var(--in); }
+header a { display: flex; align-items: center; height: 44px; }
+.name { gap: 8px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+nav { display: flex; align-items: center; margin-right: -14px; color: var(--quiet); }
+nav a { padding-inline: 14px; transition: color .12s; }
+
+/* 2. Headline */
+.headline { flex: none; padding: 40px var(--in) 28px; }
+h1 { font-weight: 600; font-size: round(down, min(42px, 10.77cqw), 1px); line-height: round(1.0715em, 1px); letter-spacing: -.032em; }
+.say { display: grid; margin-top: 16px; font-size: 17px; line-height: 24px; letter-spacing: -.005em; color: var(--quiet); }
+.say span { grid-area: 1 / 1; transition: opacity .2s .1s, translate .3s .1s var(--out), visibility 0s; }
+.say .then { opacity: 0; translate: 0 6px; visibility: hidden; transition: opacity .12s, translate .12s, visibility 0s .12s; }
+.said .first-line { opacity: 0; translate: 0 -6px; visibility: hidden; transition: opacity .12s, translate .2s var(--out), visibility 0s .12s; }
+.said .then { opacity: 1; translate: none; visibility: visible; transition: opacity .2s .08s, translate .3s .08s var(--out), visibility 0s; }
+.buttons { display: flex; gap: 10px; margin-top: 24px; }
+.button {
+  display: none; flex: 1; align-items: center; justify-content: center; gap: 9px; height: 52px; border: 1px solid var(--ink); border-radius: 26px;
+  background: var(--ink); color: var(--page); font-weight: 500; font-size: 17px; letter-spacing: -.01em; white-space: nowrap;
+  transition: scale .16s var(--out), background-color .12s, border-color .12s;
+}
+.button.second { flex: none; width: 116px; border-color: var(--line); background: var(--page); color: var(--ink); }
+.button svg { fill: currentColor; }
+.button:active { scale: .97; }
+/* Which button: known before the first paint. Without JavaScript, a pointer that is a mouse gets the download. */
+[data-on=mac] .for-mac, [data-on=touch] .for-touch, [data-on=other] .for-other, :root:not([data-on]) .for-mac { display: flex; }
+@media (pointer: coarse) { :root:not([data-on]) .for-mac { display: none; } :root:not([data-on]) .for-touch { display: flex; } }
+span.for-other { display: none; }
+[data-on=other] .first-line { display: none; }
+[data-on=other] span.for-other { display: inline; }
+
+/* 3. The devices. The line under them cuts both. --need: the least that shows Claude's line. */
+.stage {
+  --need: 480px;
+  position: relative; display: flex; flex: 1 0 var(--need); min-height: 0; max-height: max(800px, var(--need)); overflow: hidden; overflow: clip;
+  margin-inline: calc(var(--l) + 1px); padding: 20px var(--p) 0;
+  background: radial-gradient(circle at 1px 1px, var(--dot) 1px, transparent 0) 5px 9px / 20px 20px var(--cell);
+}
+.win {
+  display: flex; flex-direction: column; flex: 1; min-width: 0; overflow: hidden; touch-action: manipulation;
+  background: var(--paper); color: var(--text); border: 1px solid var(--rim); border-bottom: 0; border-radius: 18px 18px 0 0; background-clip: padding-box; box-shadow: var(--lift);
+  -webkit-user-select: none; user-select: none; cursor: default;   /* only the text in it selects */
+}
+.title { flex: none; display: flex; align-items: center; gap: 10px; height: 50px; padding-inline: 20px; border-bottom: 1px solid var(--line); font-size: 15px; font-weight: 600; color: var(--name); }
+.lights { display: none; }
+.pill {
+  display: flex; align-items: center; height: 26px; padding-inline: 9px 10px; border-radius: 8px; background: var(--pill); font-size: 14px; font-variant-numeric: tabular-nums;
+  opacity: 0; scale: .96; visibility: hidden; transform-origin: left; transition: opacity .16s, scale .16s var(--out), visibility 0s .16s;
+}
+.pill.on { opacity: 1; scale: 1; visibility: visible; transition: opacity .2s, scale .24s var(--out); }
+.pill svg { margin-right: 7px; fill: #d97757; }
+.pill .eyes { fill: #3a1f15; }
+.pill b { font-weight: 600; color: var(--plus); }
+.pill .less { margin-left: 4px; color: var(--minus); }
+/* While Claude writes, it walks, as in the app. */
+.busy .legs { animation: walk .32s steps(1) infinite; }
+.busy .legs + .legs { animation-delay: -.16s; }
+@keyframes walk { 50% { transform: translateY(-1px); } }
+
+/* The text. It moves in the window only to keep the caret in sight. */
+.sheet { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.over { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; z-index: 1; pointer-events: none; }
+.ed {
+  --size: 17px; --lead: 27px; --h1: 26px; --h1-lead: 32px; --h2: 21px; --h2-lead: 28px; --after-h1: 12px; --before-h2: 26px; --after-h2: 6px;
+  --row: 44px; --item: 27px; --tick: 20px; --gap: 12px; --bar-x: -12px; --bar-w: 3px; --bar-h: 26px;
+  min-height: 100%; padding: 26px 16px 20px 22px; -webkit-user-select: text; user-select: text; cursor: text; caret-color: transparent; overflow-wrap: break-word; outline: none; -webkit-touch-callout: none;
+}
+.ed.native { caret-color: var(--blue); }
+.ed, .note { font-size: var(--size); line-height: var(--lead); }
+.ln { position: relative; white-space: pre-wrap; tab-size: 2.4em; }   /* not on the box: the line ends between the rows of index.html would show until the script starts */
+.tx { display: block; min-height: 1lh; transition: color .16s; }
+.h1 { font-size: var(--h1); line-height: var(--h1-lead); font-weight: 700; letter-spacing: -.008em; }
+.h2, .h3 { font-size: var(--h2); line-height: var(--h2-lead); font-weight: 700; letter-spacing: -.006em; }
+.h3 { font-size: calc(var(--size) * 1.1); }
+.h1, .h2, .h3 { display: flex; }
+.h1 .tx, .h2 .tx, .h3 .tx { flex: 1; min-width: 0; }
+.h1 + .blank { line-height: var(--after-h1); }
+.blank:has(+ .h2) { line-height: var(--before-h2); }
+.h2 + .blank { line-height: var(--after-h2); }
+.h1 + .blank, .h2 + .blank { font-size: .7em; }   /* a selection of it stays off the title */
+.ln:not(.blank) + .h1, .ln:not(.blank) + .h2, .ln:not(.blank) + .h3 { margin-top: calc(var(--before-h2) / 2); }
+.task, .li, .ol { display: flex; gap: var(--gap); padding-block: calc((var(--row) - var(--item)) / 2); padding-left: calc(var(--in, 0) * (var(--tick) + var(--gap))); line-height: var(--item); }
+.task .tx, .li .tx, .ol .tx { flex: 1; min-width: 0; }
+.li::after { content: attr(data-n); order: -1; width: var(--tick); text-align: center; }
+.ol::after { content: attr(data-n); order: -1; min-width: var(--tick); text-align: right; font-variant-numeric: tabular-nums; }
+.done .tx { color: var(--done); }
+.room { margin-bottom: var(--row); }
+.mk { display: none; }
+.mk.seen { display: inline; padding-inline: 1px; color: var(--faint); font-weight: 400; white-space: pre; }
+.ln b { font-weight: 700; }
+.ln code { font: .88em ui-monospace, Menlo, monospace; background: var(--code); border-radius: 4px; }
+
+.cb { position: relative; flex: none; width: var(--tick); height: var(--tick); margin-top: calc((1lh - var(--tick)) / 2); border-radius: 5px; cursor: pointer; -webkit-user-select: none; user-select: none; }
+.cb svg { width: 100%; height: 100%; fill: none; overflow: visible; stroke-linecap: round; stroke-linejoin: round; }
+.cb rect { stroke: var(--box); stroke-width: 1.5; transition: fill .12s, stroke .12s; }
+.cb path { stroke: #fff; stroke-width: 1.9; stroke-dasharray: 13; stroke-dashoffset: 13; transition: stroke-dashoffset .12s var(--out); }
+.done .cb rect { fill: var(--blue); stroke: var(--blue); }
+.done .cb path { stroke-dashoffset: 0; transition: stroke-dashoffset .28s .04s var(--out); }
+.cb::after { content: ""; position: absolute; inset: calc((var(--tick) - var(--row)) / 2) calc(1px - var(--gap)) calc((var(--tick) - var(--row)) / 2) min(-13px, (var(--tick) - 33px)); }
+
+/* The bar beside Claude's line. It grows as the line is written. */
+.ed .ln::before {
+  content: ""; position: absolute; left: var(--bar-x); top: calc((var(--row) - var(--bar-h)) / 2); bottom: calc((var(--row) - var(--bar-h)) / 2); width: var(--bar-w); border-radius: 2px; background: var(--bar); pointer-events: none;
+  opacity: 0; transition: opacity .16s;
+}
+.ed .bar::before { opacity: 1; transform: scaleY(var(--grown, 1)); transform-origin: top; transition: opacity .16s, transform .24s var(--out); }
+[data-play] .claude { visibility: hidden; }
+[data-play] .pill { opacity: 0; visibility: hidden; transition: none; }
+
+/* Where it waits before the script starts: in the text. */
+.here { position: relative; }
+.here .caret { top: 50%; height: round(1.35em, 1px); margin-top: calc(round(1.35em, 1px) / -2); }
+.caret { position: absolute; width: 2px; border-radius: 1px; background: var(--blue); scroll-margin: 16px 24px 20px; animation: blink 1.1s infinite; }
+.caret.off { visibility: hidden; }
+@keyframes blink { 0%, 50% { opacity: 1; } 58%, 92% { opacity: 0; } }
+
+/* Words that slide are copies. The text under them is already in its last state. */
+.over span { position: absolute; white-space: pre; }
+.gliding .tx, .gliding .tx *, .gliding .pre { -webkit-text-fill-color: transparent; text-decoration-color: transparent; }
+.gliding code { background: none; }
+
+/* A link in a sentence */
+.words p a, .notes p a { position: relative; display: inline-block; text-decoration: underline 1px var(--square); text-underline-offset: 5px; transition: text-decoration-color .12s; }
+@media (pointer: coarse) { .words p a::after, .notes p a::after { content: ""; position: absolute; inset: -10px 0; } }
+
+/* The foot of the page */
+footer { --gap: clamp(12px, 16.7cqw - 48px, 18px); display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--gap); padding: 17px var(--in) 33px; font-size: clamp(14px, 3.9cqw, 15px); line-height: 22px; white-space: nowrap; color: var(--quiet); }
+footer a { position: relative; display: flex; align-items: center; height: 44px; transition: color .12s; }
+footer .logo { flex: none; width: 19px; }
+footer svg { width: 100%; fill: currentColor; }
+footer a + .logo { margin-left: auto; }
+footer .logo + .logo { margin-left: calc(26px - var(--gap)); }   /* 2 thumbs side by side */
+@media (max-width: 359.98px) { footer::after { content: ""; width: 100%; } footer .logo { order: 1; } footer a + .logo { margin-left: 0; } footer .logo + .logo { margin-left: calc(26px - var(--gap)); } }   /* the 2 logos go under the words */
+footer .logo::after { content: ""; position: absolute; inset: 0 -13px; }
+
+/* The iPhone: only where it can be 300 px wide. --u: 1 px of it at its full size. */
+.phone { display: none; }
+@media (prefers-color-scheme: dark) { .phone { --paper: #151d2d; --round: #222b3d; --done: #9ba3b4; --text: #f2f4f8; --box: #78829a; } }   /* in the dark the app is navy there, grey on the Mac */
+
+@media (hover: hover) and (pointer: fine) {
+  nav a:hover, footer a:hover { color: var(--ink); }
+  .words p a:hover, .notes p a:hover { text-decoration-color: currentColor; }
+  .button:hover { background: var(--hover); border-color: var(--hover); }
+  .button.second:hover { background: var(--wash); border-color: var(--line); }
+  .cb:hover rect { stroke: var(--box-on); }
+  .done .cb:hover rect { stroke: var(--blue); }
+}
+
+@media (min-width: 700px) {
+  .grid { --l: 24px; --p: 28px; }
+  header { height: round(calc(64px + 8 * var(--t)), 1px); }
+  nav { font-size: 15px; }
+  .headline { padding-block: round(calc(36px + 28 * var(--t)), 1px) round(calc(28px + 16 * var(--t)), 1px); }
+  h1 { font-size: round(down, min(56px + 8 * var(--t), 5.3cqw + 8px), 1px); line-height: round(1.0625em, 1px); }
+  .say { margin-top: 20px; font-size: 18px; line-height: 26px; }
+  .buttons { max-width: 346px; margin-top: 20px; }
+  .button { height: 44px; border-radius: 22px; font-size: 16px; letter-spacing: 0; }
+
+  .stage { --need: round(calc(412px + 118 * var(--t)), 1px); padding-top: round(calc(28px + 12 * var(--t)), 1px); background-position: 9px 10px; }
+  .title { height: round(calc(50px + 6 * var(--t)), 1px); gap: 14px; }
+  .lights { display: block; margin-right: 6px; }
+  .ed {
+    --size: round(down, 17px + 3 * var(--t), .5px); --lead: round(28px + 5 * var(--t), 1px); --h1: round(29px + 5 * var(--t), 1px); --h1-lead: round(36px + 6 * var(--t), 1px); --h2: round(22px + 4 * var(--t), 1px); --h2-lead: round(28px + 6 * var(--t), 1px);
+    --after-h1: round(10px + 6 * var(--t), 1px); --before-h2: round(22px + 10 * var(--t), 1px); --after-h2: round(6px + 6 * var(--t), 1px);
+    --row: round(34px + 6 * var(--t), 2px); --item: calc(var(--row) - 8px); --tick: round(18px + 2 * var(--t), 2px); --gap: 15px; --bar-x: -24px; --bar-w: 4px; --bar-h: calc(var(--row) - 10px);
+    --left: max(56px, round(down, (100% - 600px) / 2, 1px)); padding: round(calc(28px + 16 * var(--t)), 1px) max(40px, 100% - var(--left) - 28.7 * var(--size)) 24px var(--left);
+  }
+  footer { gap: 28px; height: 88px; padding-block: 0; }
+  footer .logo { width: 20px; }
+  footer .logo + .logo { width: 19px; margin-left: -6px; }
+
+  /* The # of a title shows in the margin, so the title does not move. */
+  .h1 .pre.seen, .h2 .pre.seen, .h3 .pre.seen { position: absolute; right: 100%; }
+}
+
+/* A finger needs 44 px. */
+@media (min-width: 700px) and (pointer: coarse) { .ed { --row: 44px; } .stage { --need: round(calc(453px + 93 * var(--t)), 1px); } }
+
+@media (min-width: 1120px) {
+  .grid {
+    --l: round(down, max(min(80px, 24px + (var(--all) - 1120px) * .175), (var(--all) - 1280px) / 2), 1px); --p: round(down, clamp(27px, 27px + (var(--all) - 1120px) * .0376, 39px), 1px);
+    --phone: calc(var(--w) - 2 * var(--c) - 2px - 2 * var(--p));
+  }
+  .rule .one, .rule .mid { display: block; }
+  .rule .mid { left: calc(var(--l) + 2 * var(--c) - 2px); }
+
+  .headline { position: relative; display: flex; align-items: flex-end; height: round(calc(184px + 112 * var(--t)), 1px); padding: 0 0 0 var(--in); }
+  h1 { flex: none; width: calc(2 * var(--c) - 1px - var(--p)); padding-bottom: round(calc(26px + 26 * var(--t)), 1px); font-size: round(down, min(56px + 8 * var(--t), 5.3cqw), 1px); }
+  .get { align-self: stretch; display: flex; flex-direction: column; justify-content: flex-end; width: calc(var(--w) - 2 * var(--c) - 1px); padding: 0 var(--p) round(calc(34px + 26 * var(--t)), 1px); border-left: 1px solid var(--line); }
+  .say { margin-top: 0; }
+
+  .stage { gap: var(--p); }
+  .win { flex: none; width: calc(2 * var(--c) - var(--p)); }
+
+  .phone {
+    --u: calc(var(--phone) / 346); --size: calc(14 * var(--u)); --lead: calc(22 * var(--u));
+    display: block; flex: none; width: var(--phone); height: calc(100% + 90px); padding: 6px; border: 1px solid var(--ring); border-radius: calc(56 * var(--u)) calc(56 * var(--u)) 0 0; background: var(--band); color: var(--text); box-shadow: var(--lift);
+    -webkit-user-select: none; user-select: none; cursor: default; touch-action: manipulation;
+  }
+  .screen { height: 100%; border-radius: calc(56 * var(--u) - 7px) calc(56 * var(--u) - 7px) 0 0; background: var(--paper); overflow: hidden; }
+  .status { position: relative; display: flex; align-items: center; justify-content: space-between; height: calc(50 * var(--u)); padding: calc(6 * var(--u)) calc(33 * var(--u)) 0 calc(40 * var(--u)); font-size: var(--size); font-weight: 600; }
+  .status i { position: absolute; left: calc(50% - 46 * var(--u)); top: calc(12 * var(--u)); width: calc(92 * var(--u)); height: calc(27 * var(--u)); border-radius: 99px; background: #000; }
+  .status svg { width: calc(24 * var(--u)); fill: var(--box); }
+  .status rect { fill: none; stroke: var(--box); }
+  .status rect + rect { fill: var(--text); stroke: none; }
+  .top { position: relative; display: flex; align-items: center; justify-content: space-between; height: calc(52 * var(--u)); padding-inline: calc(16 * var(--u)); }
+  .top p { font-size: var(--size); line-height: calc(18 * var(--u)); font-weight: 600; text-align: center; transition: translate .24s var(--out); }
+  .top small { display: block; font-size: calc(11 * var(--u)); line-height: calc(14 * var(--u)); font-weight: 400; color: var(--done); }
+  .round, .save { display: grid; place-items: center; height: calc(36 * var(--u)); border-radius: 99px; background: var(--round); box-shadow: var(--float); }
+  .round { width: calc(36 * var(--u)); }
+  .round svg { zoom: 1; fill: var(--text); width: calc(10 * var(--u)); }
+  .more svg { width: calc(18 * var(--u)); }
+  .round path { fill: none; stroke: var(--text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .save {
+    position: absolute; right: calc(60 * var(--u)); padding-inline: calc(11 * var(--u)); font-size: var(--size); font-weight: 600; cursor: pointer;
+    opacity: 0; scale: .9; visibility: hidden; transform-origin: right; transition: opacity .12s, scale .16s var(--out), visibility 0s .16s;
+  }
+  .save::after { content: ""; position: absolute; inset: -6px -5px; }
+  .save.on { opacity: 1; scale: 1; visibility: visible; transition: opacity .16s, scale .24s var(--out); }
+  .save.on:active { scale: .97; }
+  .top:has(.save.on) p { translate: calc(-30 * var(--u)); }   /* in the middle of what Save leaves */
+  .top:has(.save.on) p::before { content: "• "; }
+  .note {
+    --h1: calc(22 * var(--u)); --h1-lead: calc(28 * var(--u)); --h2: calc(17 * var(--u)); --h2-lead: calc(23 * var(--u)); --after-h1: calc(8 * var(--u)); --before-h2: calc(20 * var(--u)); --after-h2: calc(6 * var(--u));
+    --row: calc(34 * var(--u)); --item: calc(22 * var(--u)); --tick: calc(17 * var(--u)); --gap: calc(10 * var(--u));
+    padding: calc(14 * var(--u)) calc(48 * var(--u)) 0 calc(20 * var(--u)); overflow-wrap: break-word;
+  }
+  .note .cb path { scale: 1.16; transform-origin: 10px 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .say span { translate: none !important; }
+  .top p, .save, .pill { transition: opacity .16s; }
+  .save, .pill { scale: 1; }
+  .caret, .busy .legs { animation: none; }
+  .cb path, .done .cb path { transition: none; }
+  .ed .bar::before { transition: opacity .16s; }
+}
