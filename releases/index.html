@@ -37,6 +37,7 @@
 <header>
   <a class="name" href="/"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><defs><linearGradient id="tile" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#ededed"/></linearGradient></defs><rect x=".5" y=".5" width="27" height="27" rx="6.5" fill="url(#tile)" stroke="#dedede"/><path transform="translate(1 1) scale(.065)" d="M267 62 297 311 263 316 237 100 219 102 245 319 211 323 198 218 180 220C140 223 102 192 98 150 95 110 124 79 163 74Z" fill="#141414"/></svg>Plain</a>
   <nav>
+    <a href="/themes/">Themes</a>
     <a class="wide" href="https://github.com/clementrog/plain/blob/main/docs/manual.md">Manual</a>
     <a href="https://github.com/clementrog/plain">GitHub</a>
   </nav>
@@ -48,7 +49,7 @@
 <section class="headline">
   <h1>Release notes</h1>
   <div class="get">
-    <p class="say" role="status"><span class="first-line">The latest version is 0.15.2.</span><span class="for-other">The app needs a Mac with macOS 26.</span><span class="then"></span></p>
+    <p class="say" role="status"><span class="first-line">The latest version is 0.16.</span><span class="for-other">The app needs a Mac with macOS 26.</span><span class="then"></span></p>
     <div class="buttons">
       <a class="button for-mac" href="https://github.com/clementrog/plain/releases/latest/download/Plain.zip">Download for Mac</a>
       <a class="button for-mac second" aria-label="Star on GitHub" href="https://github.com/clementrog/plain"><svg width="19" height="19" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>Star</a>
@@ -63,6 +64,33 @@
 <!-- A new version: copy the newest article with the rule under it, and paste both right here, above it.
      Change its number (id and h2), its date, written twice, and its words: an h3 and a p for what is new, a ul for what is fixed.
      Then change the number in "The latest version is", above. -->
+<article class="version" id="0.16">
+  <div>
+    <h2>0.16</h2>
+    <time datetime="2027-01-03">January 3, 2027</time>
+  </div>
+  <div class="notes">
+    <h3>Themes</h3>
+    <p>Plain comes with seven, each in light and dark. Pick one in Settings or in View &gt; Theme. You can also make your own, share the file, and send it in for <a href="/themes/">plainmac.com/themes</a>.</p>
+    <h3>The fonts of your Mac</h3>
+    <p>Settings &gt; General &gt; Font lists them, each name in its own font.</p>
+    <h3>Click a task’s box to tick it</h3>
+    <p>Your caret stays where it was, and one <kbd>⌘Z</kbd> takes it back.</p>
+    <h3>Plain in VS Code and your terminal</h3>
+    <p>In Settings &gt; Apps, click Add. In VS Code, press <kbd>⇧⌘P</kbd> and choose Open in Plain. In a terminal, type <code>plain notes.md</code>: in Ghostty, cmux, iTerm2 and WezTerm the file opens right there.</p>
+    <h3>A Settings window</h3>
+    <p><kbd>⌘,</kbd> opens it. It also finds your Claude Code and Codex accounts: click Set Up beside one, and Plain adds its hooks for Send to Agent. In Codex, then type <code>/hooks</code> and trust them. Sending to Claude Code still needs Rex.</p>
+    <h3>Your Mac’s files on your iPhone, over Tailscale</h3>
+    <p>Turn it on in Settings &gt; iPhone. The iPhone app is not in the App Store: <a href="https://github.com/clementrog/plain/blob/main/docs/iphone.md">build it in Xcode</a>.</p>
+    <h3>Fixed</h3>
+    <ul>
+      <li>With Plain closed and a file open in a Rex pane, Plain could not be opened until you closed the pane.</li>
+      <li>A table row whose text just filled its last column could get an empty line under it.</li>
+    </ul>
+  </div>
+</article>
+<div class="rule"><i></i><i class="one"></i><i class="right"></i></div>
+
 <article class="version" id="0.15.2">
   <div>
     <h2>0.15.2</h2>

@@ -154,7 +154,7 @@ near('.pic.themes', pic => {
   names.forEach((n, i) => { button(n, () => show(open === i ? -1 : i)); n.setAttribute('aria-pressed', 'false'); });
   // A thumb is larger than a name: the nearest one is meant.
   words.addEventListener('click', e => {
-    if (!finger || e.target.closest('.theme')) return;
+    if (!finger || e.target.closest('.theme, a')) return;
     const far = n => Math.min(...[...n.getClientRects()].map(q => Math.hypot(Math.max(q.left - e.clientX, 0, e.clientX - q.right), Math.max(q.top - e.clientY, 0, e.clientY - q.bottom)))), near = names.reduce((a, b) => far(b) < far(a) ? b : a);
     if (far(near) < 22) near.click();
   });

@@ -179,6 +179,10 @@ span.for-other { display: none; }
 .gliding .tx, .gliding .tx *, .gliding .pre { -webkit-text-fill-color: transparent; text-decoration-color: transparent; }
 .gliding code { background: none; }
 
+/* A link in a sentence */
+.words p a, .notes p a { position: relative; display: inline-block; text-decoration: underline 1px var(--square); text-underline-offset: 5px; transition: text-decoration-color .12s; }
+@media (pointer: coarse) { .words p a::after, .notes p a::after { content: ""; position: absolute; inset: -10px 0; } }
+
 /* The foot of the page */
 footer { --gap: clamp(12px, 16.7cqw - 48px, 18px); display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--gap); padding: 17px var(--in) 33px; font-size: clamp(14px, 3.9cqw, 15px); line-height: 22px; white-space: nowrap; color: var(--quiet); }
 footer a { position: relative; display: flex; align-items: center; height: 44px; transition: color .12s; }
@@ -195,6 +199,7 @@ footer .logo::after { content: ""; position: absolute; inset: 0 -13px; }
 
 @media (hover: hover) and (pointer: fine) {
   nav a:hover, footer a:hover { color: var(--ink); }
+  .words p a:hover, .notes p a:hover { text-decoration-color: currentColor; }
   .button:hover { background: var(--hover); border-color: var(--hover); }
   .button.second:hover { background: var(--wash); border-color: var(--line); }
   .cb:hover rect { stroke: var(--box-on); }

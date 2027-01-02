@@ -285,7 +285,7 @@
 .skin .night { clip-path: inset(var(--at) 0 0 0); transition: clip-path .5s var(--out); }
 .skin.whole { --at: calc(210 * var(--u)); clip-path: inset(0 0 0 0); }
 .still, .still .night { transition: none !important; }
-.theme[role=button] { cursor: pointer; border-radius: 3px; transition: color .12s; -webkit-user-select: none; user-select: none; }
+.theme[role=button] { position: relative; z-index: 1; cursor: pointer; border-radius: 3px; transition: color .12s; -webkit-user-select: none; user-select: none; }
 .theme[aria-pressed=true] { color: var(--ink); }
 
 /* 18 lines */
