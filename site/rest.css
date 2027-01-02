@@ -64,7 +64,7 @@
 .pic th { font-weight: 600; background: var(--head); }
 .pic tr:last-child td { height: 45px; border-bottom: 0; }
 .pic :is(td, th):first-child { padding-left: 16px; }
-.pic table [contenteditable] { display: block; min-width: 1ch; line-height: 45px; }
+.pic table [contenteditable] { display: block; min-width: 1ch; line-height: 45px; overflow: hidden; }
 
 /* The drawing */
 .drawing { --high: 200px; }
@@ -94,7 +94,9 @@
 }
 .block > div { min-width: 0; max-width: 100%; }
 .block .mk { padding: 0; }
-.block [contenteditable] { overflow-wrap: anywhere; }
+.block .h1 { display: flex; }
+.block .mk { flex: none; white-space: pre; }
+.block .w { display: block; min-width: 2px; max-height: 6lh; overflow: hidden; }
 .block .quote { padding: 3px 0 3px 18px; background: linear-gradient(var(--quote) 0 0) 0 / 3px 100% no-repeat; }
 .block table { min-width: 240px; }
 .block .code { padding: 12px 20px; border-radius: 8px; background: var(--head); font: 17px/26px ui-monospace, Menlo, monospace; }
@@ -116,7 +118,8 @@
   position: absolute; top: calc(100% + 12px); left: 0; z-index: 1; max-width: 100%; padding: 12px 20px 12px 18px; border: 1px solid var(--rim); border-radius: 14px; background: var(--paper); background-clip: padding-box; box-shadow: var(--menu);
   font-size: 17px; line-height: 24px; letter-spacing: -.008em; cursor: text; transform-origin: 40px 0; transition: opacity .14s, scale .18s var(--out);
 }
-.bubble .w { display: block; min-width: 2px; min-height: 24px; }
+.bubble .w { display: block; min-width: 2px; min-height: 24px; max-height: 2lh; overflow: hidden; }
+.yours .w { display: block; min-height: var(--row); max-height: 2lh; overflow: hidden; }
 .bubble.gone { opacity: 0; scale: .97; pointer-events: none; transition: opacity .1s, scale .12s var(--out); }   /* never `visibility`: a caret put in what was just hidden sends Safari to the top of the page */
 
 /* Three keys, and what the app says then */
@@ -218,7 +221,9 @@
 .mention .text { font-size: 20px; }
 .link { color: var(--link); text-decoration: underline 1.5px; text-underline-offset: 4px; }
 .made { padding-block: 10px; cursor: pointer; }
-.typed .w { display: inline-block; min-width: 1px; white-space: pre; vertical-align: top; }
+.typed .w { display: inline-block; min-width: 2px; white-space: pre; vertical-align: top; overflow: hidden; }
+.one-line { white-space: nowrap; }
+.one-line .made { white-space: normal; }
 .mention .list { position: absolute; top: 128px; left: calc(100% - var(--p) - var(--wide)); width: var(--wide); transform-origin: 0 0; transition: opacity .12s, visibility 0s; }
 .list.gone { opacity: 0; visibility: hidden; transition: opacity .1s, visibility 0s .1s; }
 .row small { margin-left: 10px; font-size: inherit; color: var(--sign); }
@@ -348,6 +353,8 @@ footer .logo::after { content: ""; position: absolute; inset: 0 -13px; }
   .text { --row: 40px; font-size: 22px; }
   .amber mark { line-height: 36px; }
   .comment, .send, .merge, .palette { --high: 340px; }
+  .bubble .w { max-height: 4lh; }
+  .yours .w { max-height: 3lh; }
   .comment .text { margin-bottom: 64px; }
 
   .fast { display: grid; grid-template-columns: calc(var(--c) - 1px) 1fr; }

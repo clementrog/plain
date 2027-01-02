@@ -36,28 +36,27 @@ export function draw(caret, el, typed) {
     const all = [...r.getClientRects()], b = off ? all.at(-1) : all[0];
     if (b) q = { x: off ? b.right : b.left, y: (b.top + b.bottom) / 2 };
   }
-  const box = el.getBoundingClientRect(), dot = devicePixelRatio, h = Math.round(parseFloat(getComputedStyle(el).fontSize) * 1.35);
+  const box = el.getBoundingClientRect(), dot = devicePixelRatio, look = getComputedStyle(el), h = Math.round(parseFloat(look.fontSize) * 1.35), half = parseFloat(look.lineHeight) / 2;
   q ??= { x: box.left, y: (box.top + box.bottom) / 2 };
+  // Where the words have more lines or letters than their box, the caret's are the ones you see.
+  const into = (a, b, from, to) => Math.min(0, a - from) || Math.max(0, b - to), left = el.scrollLeft, top = el.scrollTop;
+  if (el.scrollWidth > el.clientWidth) { el.scrollLeft += into(q.x - 2, q.x + 2, box.left, box.right); q.x -= el.scrollLeft - left; }
+  if (el.scrollHeight > el.clientHeight) { el.scrollTop += into(q.y - half, q.y + half, box.top, box.bottom); q.y -= el.scrollTop - top; }
   q.x = Math.min(q.x, box.right);   // a space at the end of a full line hangs out of it
   caret.classList.toggle('off', !!on && (finger || !s.isCollapsed));
   caret.style.cssText = `left: ${Math.round((q.x - sheet.left) * dot) / dot}px; top: ${Math.round(q.y - sheet.top - h / 2)}px; height: ${h}px;`;
   for (const a of caret.getAnimations()) if (typed) a.currentTime = 0; else a.startTime = 0;
 }
-// Words you can write in, on one line. `may`: whether what you typed has room. What has none is not taken.
+// Words you can write in, without line breaks. They take all you type or paste. Where the picture has no more room, their box scrolls (rest.css), and ⌘Z stays the browser's.
 let here = null;
-export function field(el, caret, { label, changed = () => {}, key = () => {}, may = () => true } = {}) {
+export function field(el, caret, { label, changed = () => {}, key = () => {} } = {}) {
   try { el.contentEditable = 'plaintext-only'; } catch { el.contentEditable = 'true'; }
   for (const [k, v] of Object.entries({ role: 'textbox', 'aria-label': label, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' })) if (v) el.setAttribute(k, v);
-  let good = el.textContent, composing = false;
-  const me = { el, place: typed => draw(caret, el, typed), put(words) { el.textContent = good = words; me.place(true); } };
-  function check() {
-    if (el.textContent === good) return;
-    if (may()) good = el.textContent;
-    else { const at = Math.max(0, getSelection().focusOffset - (el.textContent.length - good.length)); el.textContent = good; if (good) getSelection().collapse(el.firstChild, Math.min(at, good.length)); }
-    changed(); me.place(true);
-  }
+  let composing = false;
+  const me = { el, place: typed => draw(caret, el, typed), put(words) { el.textContent = words; me.place(true); } }, check = () => { changed(); me.place(true); };
   el.addEventListener('beforeinput', e => { if (/Paragraph|LineBreak/.test(e.inputType)) e.preventDefault(); });
-  el.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain').trim().replace(/\s+/g, ' ')); });
+  el.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain').replace(/[\r\n]+$/, '').replace(/\r\n?|\n/g, ' ')); });
+  el.addEventListener('scroll', () => { if (here === me) me.place(); });
   el.addEventListener('compositionstart', () => { composing = true; });
   el.addEventListener('compositionend', () => { composing = false; check(); });
   el.addEventListener('input', () => { if (composing) me.place(true); else check(); });
@@ -181,18 +180,21 @@ near('.big', box => {
 
 /* ---------- a table ---------- */
 function table(el, caret, room) {
-  const cells = () => $$('th span, td span', el), fits = () => el.offsetWidth <= el.parentElement.clientWidth;
+  const cells = () => $$('th span, td span', el), fits = box => {   // a cell whose words have no more room scrolls them
+    box.style.maxWidth = ''; const over = el.offsetWidth - el.parentElement.clientWidth; if (over > 0) box.style.maxWidth = box.offsetWidth - over - 1 + 'px';
+  };
   let more = 2;
   function write(cell) {
     const box = document.createElement('span'); box.append(...cell.childNodes); cell.append(box);
     const head = el.tHead.rows[0].cells[cell.cellIndex].textContent;
-    field(box, caret, { label: cell.tagName === 'TH' ? 'Column title' : head, may: fits, key(e) {
+    field(box, caret, { label: cell.tagName === 'TH' ? 'Column title' : head, changed: () => fits(box), key(e) {
       const all = cells(), i = all.indexOf(box), wide = el.tHead.rows[0].cells.length, to = { Tab: e.shiftKey ? i - 1 : i + 1, Enter: i + wide, ArrowDown: i + wide, ArrowUp: i - wide }[e.key];
       if (to == null || e.metaKey || e.ctrlKey || e.altKey) { if (e.key === 'Escape') box.blur(); return; }
       if (all[to]) { e.preventDefault(); caretTo(all[to]); }
       else if (e.key === 'Tab' && !e.shiftKey && grow()) { e.preventDefault(); caretTo(cells()[to]); }
       else if (e.key !== 'Tab') e.preventDefault();
     } });
+    box.addEventListener('blur', () => { box.scrollLeft = 0; });
     cell.addEventListener('mousedown', e => { if (e.target === cell) { e.preventDefault(); caretTo(box); } });   // the room around the words is the cell's too
   }
   // A row more, in the room that is left.
@@ -205,6 +207,7 @@ function table(el, caret, room) {
   }
   $$('th, td', el).forEach(write);
   el.addEventListener('focusout', () => caret.classList.add('off'));
+  addEventListener('resize', () => cells().filter(box => box.style.maxWidth).forEach(fits));
 }
 near('.pic.table', pic => table($('table', pic), $('.caret', pic), pic.clientHeight));
 
@@ -260,7 +263,7 @@ near('.pic.slash', pic => {
     menu.classList.add('gone'); menu.tabIndex = -1; block.innerHTML = BLOCKS[i]; block.hidden = false; caret.hidden = false;
     const words = $('.w', block), cell = $('table', block);
     if (cell && !finger) { table(cell, caret, 0); caretTo($('tbody span', cell)); }
-    else if (words && !finger) { field(words, caret, { label: $$('.row', menu)[i].textContent, may: () => block.scrollWidth <= block.clientWidth && block.scrollHeight <= block.clientHeight }); caretTo(words); }
+    else if (words && !finger) { field(words, caret, { label: $$('.row', menu)[i].textContent }); caretTo(words); }
     draw(caret, finger && cell ? $('td', cell) : $('tbody span, .w', block)); caret.classList.toggle('off', false);
     block.firstChild.animate({ opacity: [0, 1] }, { duration: 140, easing: 'ease' });
     if (keys) menu.blur();
@@ -292,7 +295,7 @@ export function button(el, fn) {
 near('.pic.comment', pic => {
   const amber = $('.amber', pic), bubble = $('.bubble', pic), words = $('.w', bubble), up = () => !bubble.classList.contains('gone');
   let keys = false, wrote = false;
-  const note = field(words, $('.caret', bubble), { label: 'Your note', may: () => bubble.getBoundingClientRect().bottom < pic.getBoundingClientRect().bottom - 12, key(e) { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); show(false); } } });
+  const note = field(words, $('.caret', bubble), { label: 'Your note', key(e) { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); show(false); } } });
   function show(on) {
     const back = keys; keys = wrote = false; if (!on) words.blur();
     bubble.classList.toggle('gone', !on); bubble.inert = !on; amber.setAttribute('aria-expanded', on); note.place();
@@ -336,7 +339,7 @@ near('.pic.send', pic => {
 near('.pic.merge', pic => {
   const changes = $$('ins', pic), words = $('.w', pic), caret = $('.caret', pic), LINE = words.textContent, START = 'If latency';
   const line = touch ? { place: typed => draw(caret, words, typed), put(t) { words.textContent = t; draw(caret, words, true); } }
-    : field(words, caret, { label: 'Your line', may: () => words.getBoundingClientRect().bottom < pic.getBoundingClientRect().bottom - 12, key(e) { if (e.key === 'Escape') words.blur(); else if (e.key === 'Enter') e.preventDefault(); } });
+    : field(words, caret, { label: 'Your line', key(e) { if (e.key === 'Escape') words.blur(); else if (e.key === 'Enter') e.preventDefault(); } });
   for (const c of changes) c.dataset.now = c.textContent;
   let typing = 0, agent = 0, began = calm();
 

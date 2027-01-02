@@ -50,16 +50,17 @@ near('.pic.mention', pic => {
     made.textContent = found[i][2]; typed.hidden = true; made.hidden = false; box.classList.add('gone'); draw(caret, made, true); caret.classList.remove('off'); if (keys) made.focus({ preventScroll: true });
   }
   const rows = list(box, pick), line = touch ? { place: () => draw(caret, typed.hidden ? made : words) } : field(words, caret, {
-    label: 'A file from the repo', may: () => typed.getBoundingClientRect().right < pic.getBoundingClientRect().right - 16,
+    label: 'A file from the repo',
     changed() {
       found = files(words.textContent);
       box.innerHTML = found.map(([name, folder]) => `<div class="row" role="option">${name}<small>${folder}</small></div>`).join('') || '<p class="empty">No Markdown file matches.</p>'; if (found.length) rows.choose(0);
     },
     key(e) { if (e.key === 'Escape') words.blur(); else rows.key(e); },
   });
-  if (!touch) narrows(words, box, rows);
-  button(made, () => { made.hidden = true; typed.hidden = false; box.classList.remove('gone'); if (!finger) caretTo(words); line.place(); });
-  waits({ place: () => typed.hidden ? draw(caret, made) : line.place() });
+  if (!touch) { narrows(words, box, rows); typed.parentNode.classList.add('one-line'); }
+  const place = () => { if (typed.hidden) return draw(caret, made); words.style.maxWidth = pic.getBoundingClientRect().right - 16 - words.getBoundingClientRect().left + 'px'; line.place(); };
+  button(made, () => { made.hidden = true; typed.hidden = false; box.classList.remove('gone'); if (!finger) caretTo(words); place(); });
+  waits({ place });
 });
 
 /* ---------- the command menu ---------- */
