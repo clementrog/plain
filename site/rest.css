@@ -1,0 +1,131 @@
+/* The page below the first screen, on the same grid. --c: one column, where there are 3.
+   A part is a title, then rows of cells. A cell is a picture and its words. */
+:root {
+  --dash: #d0d0d0; --guide: #efefef; --stars: #b9b9b9; --edge: #dcdcdc; --head: #f5f5f5; --sign: #8a8a8a; --pick: #2a6be0; --picked: rgb(255 255 255 / .75);
+  --menu: 0 12px 32px rgb(0 0 0 / .1); --pen: #000; --sun: #ffe7ac; --quote: #dadada;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --dash: #3d3d41; --guide: #19191b; --stars: #606066; --edge: #333336; --head: #1f1f21; --sign: #85858b;
+    --menu: none; --pen: #ededed; --sun: #4a3a12; --quote: #48484c;
+  }
+}
+
+.grid { padding-bottom: 0; }
+.rest [hidden] { display: none; }
+.rest h2 { margin: 0; padding: 72px var(--in) 32px; font-weight: 600; font-size: 30px; line-height: 36px; letter-spacing: -.024em; }
+.rest h3, .rest p { margin: 0; font-size: 17px; line-height: 25px; letter-spacing: -.008em; }
+.rest h3 { font-weight: 600; }
+.rest .words p { color: var(--quiet); }
+
+/* On a phone a line inside a part stays inside the frame. */
+.cells, .big { margin-inline: calc(var(--l) + 1px); }
+.cell + .cell { border-top: 1px solid var(--line); }
+@media (max-width: 699.98px) { .rule.inner { margin-inline: var(--l); } .rule.inner i { display: none; } }
+@media (max-width: 1119.98px) { .rule .one { display: none; } }
+.words { padding: 22px var(--p) 32px; }
+.pic {
+  position: relative; display: flex; align-items: center; height: var(--high); padding-inline: var(--p); background: var(--cell); border-bottom: 1px dashed var(--dash); color: var(--text);
+  -webkit-user-select: none; user-select: none; cursor: default; touch-action: manipulation;   /* only what you can write in selects */
+}
+.pic .caret { scroll-margin: 0; }
+.rest [contenteditable] { outline: none; -webkit-user-select: text; user-select: text; cursor: text; caret-color: transparent; }
+.rest .native [contenteditable] { caret-color: var(--blue); }
+
+/* ---------- 4. Marks only at your caret ---------- */
+/* One line, as large as the frame. --big: its size. On a phone each word has its own line. */
+.big { --big: 56px; --lead: 64px; --pen-w: 3px; position: relative; height: 288px; font-size: var(--big); line-height: var(--lead); letter-spacing: -.034em; color: var(--ink); -webkit-user-select: none; user-select: none; }
+.big .slot { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
+.big .sheet, .guides { flex: none; overflow: visible; padding-inline: var(--p); }
+.line { min-height: 1lh; outline: none; cursor: text; caret-color: transparent; }
+.line .ln { font-size: inherit; line-height: inherit; letter-spacing: inherit; }
+.big .mk.seen { padding-inline: .03em; color: var(--stars); }
+.big .mk.seen ~ .mk.seen { padding-left: .13em; }
+.big .caret { width: var(--pen-w); height: var(--big) !important; margin: calc(var(--big) * .1) 0 0 calc(var(--big) * .045); border-radius: 3px; }
+/* From the letters themselves, so they fit any font: their foot, a small one, a capital. */
+.guides { position: absolute; left: 0; right: 0; pointer-events: none; }
+.guides i { display: inline-block; }
+.guides b { position: absolute; left: 0; right: 0; height: 1px; background: var(--guide); }
+.guides b { margin-top: calc(-1 * var(--up)); --up: 0px; }
+.guides b:nth-of-type(2) { --up: round(1ex, 1px); }
+.guides b:nth-of-type(3) { --up: round(.705em, 1px); }
+
+/* A table, as Plain draws it */
+.table { --high: 264px; }
+.c1 { width: 45.5%; } .c2 { width: 26.5%; }
+.pic table { border-collapse: separate; border-spacing: 0; background: var(--paper); border: 1px solid var(--edge); border-radius: 8px; overflow: hidden; font-size: 16px; line-height: 24px; letter-spacing: -.008em; }
+.pic .full { width: 100%; }
+.pic td, .pic th { height: 46px; padding: 0 16px 0 0; text-align: left; font-weight: 400; white-space: pre; border-bottom: 1px solid var(--edge); cursor: text; }
+.pic th { font-weight: 600; background: var(--head); }
+.pic tr:last-child td { height: 45px; border-bottom: 0; }
+.pic :is(td, th):first-child { padding-left: 16px; }
+.pic table [contenteditable] { display: block; min-width: 1ch; line-height: 45px; }
+
+/* The drawing */
+.drawing { --high: 200px; }
+.draw { display: block; width: 100%; max-width: 356px; cursor: pointer; }
+.draw svg { width: 100%; height: auto; overflow: visible; fill: none; stroke: var(--pen); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.draw .letters { stroke-width: 2.15; }
+.draw .sun, .draw .white, .draw .clawd, .draw .eyes { stroke: none; }
+.draw .white { fill: var(--paper); }
+.draw .sun { fill: var(--sun); }
+.draw .clawd { fill: #d97757; }
+.draw .eyes { fill: #3a1f15; transform-box: fill-box; transform-origin: center; }
+.draw mask path { stroke: #fff; }
+.draw.waits svg { opacity: 0; }
+
+/* The / menu, and the block it puts there */
+.slash { --high: 300px; }
+.list { padding: 6px; background: var(--paper); border: 1px solid var(--rim); background-clip: padding-box; border-radius: 14px; box-shadow: var(--menu); }
+.row { display: flex; align-items: center; height: 44px; padding-inline: 12px; border-radius: 9px; font-size: 17px; line-height: 24px; letter-spacing: -.008em; cursor: pointer; }
+.row i { flex: none; width: 44px; font-style: normal; color: var(--sign); }
+.row.on { background: var(--pick); color: #fff; }
+.row.on i, .row.on small { color: var(--picked); }
+.slash .list { width: 268px; transform-origin: 0 0; transition: opacity .16s, scale .2s var(--out), visibility 0s; }
+.slash .list.gone { opacity: 0; scale: .98; visibility: hidden; transition: opacity .1s, scale .12s var(--out), visibility 0s .12s; }
+.block {
+  --size: 20px; --lead: 30px; --h1: 30px; --h1-lead: 38px; --row: 44px; --item: 28px; --tick: 20px; --gap: 12px;
+  position: absolute; inset: 0; display: flex; align-items: center; padding-inline: var(--p); font-size: 20px; line-height: 30px; cursor: pointer;
+}
+.block > div { min-width: 0; max-width: 100%; }
+.block .mk { padding: 0; }
+.block [contenteditable] { overflow-wrap: anywhere; }
+.block .quote { padding: 3px 0 3px 18px; background: linear-gradient(var(--quote) 0 0) 0 / 3px 100% no-repeat; }
+.block table { min-width: 240px; }
+.block .code { padding: 12px 20px; border-radius: 8px; background: var(--head); font: 17px/26px ui-monospace, Menlo, monospace; }
+
+@media (min-width: 700px) {
+  .rest { --c: round(var(--w) / 3, 1px); }
+  .rest h2 { padding-block: 112px 48px; font-size: 40px; line-height: 48px; letter-spacing: -.026em; }
+  .big { --big: round(down, min(108px, var(--w) * .0844), 1px); --lead: calc(2 * round(var(--big) * .61, 1px)); --pen-w: round(var(--big) * .055, 1px); height: round(calc(var(--big) * 3.15), 2px); letter-spacing: -.031em; }
+  .big .ln { white-space: pre; }
+  .line { width: max-content; min-width: 100%; padding-right: .25em; }   /* room for the caret after a line longer than the frame */
+  /* A picture, and its words beside it */
+  .cell { display: grid; grid-template-columns: calc(2 * var(--c) - 1px) 1fr; }
+  .pic { --high: 300px; border-bottom: 0; }
+  .words { align-self: center; padding-block: 24px; }
+  .rest .words { border: 0; }
+  .words br { display: none; }
+}
+/* Where the words are beside the picture, the dashed line between them is the third one. */
+@media (min-width: 700px) and (max-width: 1119.98px) {
+  .words { position: relative; align-self: stretch; display: flex; flex-direction: column; justify-content: center; margin-left: 0; }
+  .words::before { content: ""; position: absolute; inset: 0 auto 0 0; border-left: 1px dashed var(--dash); }
+}
+
+@media (min-width: 1120px) {
+  .draw { flex: none; width: min(356px, 100% + 10px); }
+  .rule .one { left: calc(var(--l) + var(--c) - 2px); }
+  .cells { display: grid; grid-template-columns: calc(var(--c) - 1px) var(--c) 1fr; }
+  .cell { display: block; }
+  .cell + .cell { border: 0; border-left: 1px solid var(--line); }
+  .pic { border-bottom: 1px dashed var(--dash); }
+  .words { padding-block: 28px 40px; }
+  .rest h3, .rest p { line-height: 26px; }
+  .words br { display: inline; }
+}
+@media (min-width: 700px) and (pointer: fine) { .row { height: 40px; font-size: 16px; line-height: 22px; letter-spacing: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .slash .list, .slash .list.gone { scale: 1; }
+}

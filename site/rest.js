@@ -1,0 +1,256 @@
+/* The pictures below the first screen. Each is a small piece of Plain that works, and does nothing
+   until it is near. What you write in them stays in them. */
+import { calm, createEditor } from './editor.js';
+
+const OUT = 'cubic-bezier(.23,1,.32,1)', $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const sleep = ms => new Promise(r => setTimeout(r, ms)), touch = document.documentElement.dataset.on === 'touch';
+const mac = /Mac/.test(navigator.platform);
+let finger = touch;
+document.addEventListener('pointerdown', e => { finger = e.pointerType !== 'mouse'; }, true);
+
+/* ---------- when ---------- */
+// fn, once, before the picture is on the screen. Tab may get there first.
+const waiting = new Map(), soon = new IntersectionObserver(all => all.forEach(e => e.isIntersecting && wake(e.target)), { rootMargin: '100% 0px' });
+function wake(el) { const fn = waiting.get(el); soon.unobserve(el); waiting.delete(el); fn?.(el); }
+function near(selector, fn) { const el = $(selector); waiting.set(el, fn); soon.observe(el); }
+addEventListener('keydown', e => { if (e.key === 'Tab') [...waiting.keys()].forEach(wake); }, true);
+// fn, once, when nearly all of it has been on the screen for a moment.
+function seen(el, fn) {
+  let timer;
+  const io = new IntersectionObserver(([e]) => { clearTimeout(timer); if (e.intersectionRatio > .8) timer = setTimeout(() => { io.disconnect(); fn(); }, 350); }, { threshold: [0, .8, 1] });
+  io.observe(el);
+}
+
+/* ---------- the caret ----------
+   The same as in the window above: drawn, and the phone's own by finger. */
+// Puts it after `el`'s words, or where you are in them. All of them blink in step.
+function draw(caret, el, typed) {
+  const s = getSelection(), on = document.activeElement === el && s.rangeCount, r = document.createRange(), sheet = caret.offsetParent.getBoundingClientRect();
+  let node = el.lastChild, off = node?.length ?? 0;
+  if (on) [node, off] = [s.focusNode, s.focusOffset];
+  if (node?.nodeType === 1) { const before = node.childNodes[off - 1]; [node, off] = before ? [before, before.length] : [node.firstChild, 0]; }   // Safari counts in the element, not in its words
+  let q = null;
+  if (node?.nodeType === 3 && node.length) {
+    r.setStart(node, Math.max(0, off - 1)); r.setEnd(node, Math.max(1, off));
+    const all = [...r.getClientRects()], b = off ? all.at(-1) : all[0];
+    if (b) q = { x: off ? b.right : b.left, y: (b.top + b.bottom) / 2 };
+  }
+  const box = el.getBoundingClientRect(), dot = devicePixelRatio, h = Math.round(parseFloat(getComputedStyle(el).fontSize) * 1.35);
+  q ??= { x: box.left, y: (box.top + box.bottom) / 2 };
+  caret.classList.toggle('off', !!on && (finger || !s.isCollapsed));
+  caret.style.cssText = `left: ${Math.round((q.x - sheet.left) * dot) / dot}px; top: ${Math.round(q.y - sheet.top - h / 2)}px; height: ${h}px;`;
+  for (const a of caret.getAnimations()) if (typed) a.currentTime = 0; else a.startTime = 0;
+}
+// Words you can write in, on one line. `may`: whether what you typed has room. What has none is not taken.
+let here = null;
+function field(el, caret, { label, changed = () => {}, key = () => {}, may = () => true } = {}) {
+  try { el.contentEditable = 'plaintext-only'; } catch { el.contentEditable = 'true'; }
+  for (const [k, v] of Object.entries({ role: 'textbox', 'aria-label': label, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' })) if (v) el.setAttribute(k, v);
+  let good = el.textContent, composing = false;
+  const me = { el, place: typed => draw(caret, el, typed) };
+  function check() {
+    if (el.textContent === good) return;
+    if (may()) good = el.textContent;
+    else { const at = Math.max(0, getSelection().focusOffset - (el.textContent.length - good.length)); el.textContent = good; if (good) getSelection().collapse(el.firstChild, Math.min(at, good.length)); }
+    changed(); me.place(true);
+  }
+  el.addEventListener('beforeinput', e => { if (/Paragraph|LineBreak/.test(e.inputType)) e.preventDefault(); });
+  el.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain').trim().replace(/\s+/g, ' ')); });
+  el.addEventListener('compositionstart', () => { composing = true; });
+  el.addEventListener('compositionend', () => { composing = false; check(); });
+  el.addEventListener('input', () => { if (composing) me.place(true); else check(); });
+  el.addEventListener('focus', () => { here = me; el.closest('.pic').classList.toggle('native', finger); me.place(); });
+  el.addEventListener('blur', () => { if (here === me) here = null; });
+  el.addEventListener('keydown', e => { if (!e.isComposing) key(e); });
+  el.addEventListener('dragstart', e => e.preventDefault());
+  el.addEventListener('drop', e => e.preventDefault());
+  return me;
+}
+document.addEventListener('selectionchange', () => here?.place());
+// Beside the words of a picture there is nothing to select. A press there leaves them.
+$$('.pic').forEach(pic => pic.addEventListener('mousedown', e => { if (e.defaultPrevented || e.target.closest('[contenteditable], button, [tabindex], a, input')) return; e.preventDefault(); if (pic.contains(document.activeElement)) document.activeElement.blur(); }));
+function caretTo(el, end = true) { el.focus({ preventScroll: true }); const s = getSelection(); s.selectAllChildren(el); if (end) s.collapseToEnd(); }
+
+/* ---------- 4. the giant line ---------- */
+near('.big', box => {
+  const ed = $('.line', box), slot = $('.slot', box), over = $('.over', box), caret = $('.caret', over), wide = matchMedia('(min-width: 700px)');
+  const BOLD = 'Ship v2 **Tuesday';
+  let text, flying = null, walk = 0, yours = false;
+  const line = createEditor(ed, { caret, over, changed() { yours = true; } });
+  ed.setAttribute('aria-label', 'One line of Markdown. Try it');
+  if (touch) ed.removeAttribute('tabindex');
+
+  // The caret after these words. Marks open or close around it, and the words beside them slide: copies, over a line already in its last state.
+  function put(words) {
+    const was = flying?.where() ?? spots(); flying?.land();
+    line.start(text.split('\n'), null, words);
+    const is = spots(), to = caret.getBoundingClientRect();
+    for (const a of caret.getAnimations()) if (a.animationName) a.currentTime = 0;
+    if (calm() || [...was.keys()].join() === [...is.keys()].join()) return;
+    const sheet = over.getBoundingClientRect(), ghosts = new Map(), moves = []; let by = 0, along = 0;   // by: how far the words before it go. along: the word the caret is in
+    for (const key of ['w0', 'm0', 'w1', 'm1', 'w2']) {
+      const a = was.get(key), b = is.get(key), at = b ?? a; if (!at) continue;
+      if (a && b) by = a.x - b.x;
+      if (b && Math.abs(b.y - to.top) < b.h / 2 && b.x < to.left) along = by;
+      const g = document.createElement('span'); g.textContent = at.text; g.style.cssText = `left: ${at.x - sheet.left}px; top: ${at.y - sheet.top}px; line-height: ${at.h}px; font-weight: ${at.bold}; color: ${at.color}`;
+      over.append(g); ghosts.set(key, { ...at, g });
+      moves.push(g.animate({ transform: b ? [`translateX(${by}px)`, 'none'] : ['none', `translateX(${-by}px)`], opacity: [a ? a.seen : 0, b ? 1 : 0] }, { duration: 320, easing: OUT, fill: 'both' }));
+    }
+    caret.animate({ transform: [`translateX(${along}px)`, 'none'] }, { duration: 320, easing: OUT });   // it is in its word at once, and goes with it
+    ed.classList.add('gliding');
+    const flight = flying = {
+      where: () => new Map([...ghosts].map(([k, o]) => [k, { ...o, x: o.g.getBoundingClientRect().left, seen: +getComputedStyle(o.g).opacity }])),
+      land() { if (flying !== flight) return; flying = null; ghosts.forEach(o => o.g.remove()); ed.classList.remove('gliding'); },
+    };
+    Promise.all(moves.map(m => m.finished)).then(flight.land, () => {});
+  }
+  function spots() {
+    const walk = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT), out = new Map(), r = document.createRange(), n = { w: 0, m: 0 };
+    for (let t; (t = walk.nextNode());) {
+      const up = t.parentElement, kind = up.matches('.mk') ? 'm' : 'w', key = kind + n[kind]++; if (kind === 'm' && !up.matches('.seen')) continue;
+      r.selectNodeContents(t); const q = r.getBoundingClientRect(), style = getComputedStyle(up);
+      out.set(key, { text: t.data, x: q.left, y: q.top, h: q.height, bold: style.fontWeight, color: style.color, seen: 1 });
+    }
+    return out;
+  }
+  const set = () => { text = wide.matches ? 'Ship v2 **Tuesday** at 10.' : 'Ship v2\n**Tuesday**\nat 10.'; };
+  set(); flying?.land(); line.start(text.split('\n'), null, calm() ? text.slice(0, BOLD.length) : text);
+  wide.addEventListener('change', () => { if (yours) return; walk++; flying?.land(); set(); line.start(text.split('\n'), null, text.slice(0, BOLD.length)); });
+
+  // Seen, the caret walks back into the bold word.
+  if (!calm()) seen(box, async () => {
+    if (walk) return; const mine = ++walk;
+    for (const back of ['10.', 'at 10.', null]) {
+      put(text.slice(0, back ? text.lastIndexOf(back) : BOLD.length)); await sleep(210);
+      if (mine !== walk) return;
+    }
+  });
+
+  // By finger the caret goes to the nearest edge of the word, and no keyboard opens.
+  function tap(x, y) {
+    const p = document.caretPositionFromPoint?.(x, y), r = !p && document.caretRangeFromPoint?.(x, y), node = p?.offsetNode ?? r?.startContainer, row = (node?.nodeType === 3 ? node.parentElement : node)?.closest('.ln');
+    if (!row || !ed.contains(row)) return;
+    const q = document.createRange(); q.setStart(row, 0); q.setEnd(node, p?.offset ?? r.startOffset);
+    const rows = [...ed.children], to = rows.slice(0, rows.indexOf(row)).reduce((n, l) => n + l.textContent.length + 1, 0) + q.toString().length;
+    let a = to, b = to; while (a > 0 && /[\p{L}\p{N}.]/u.test(text[a - 1])) a--; while (b < text.length && /[\p{L}\p{N}.]/u.test(text[b])) b++;
+    put(text.slice(0, to - a < b - to ? a : b));
+  }
+  box.addEventListener('pointerdown', e => { walk++; if (finger) e.stopPropagation(); }, true);
+  box.addEventListener('mousedown', e => { if (finger || !e.target.closest('.line')) e.preventDefault(); else { flying?.land(); line.open(); } });
+  box.addEventListener('click', e => { if (finger) tap(e.clientX, e.clientY); });
+
+  ed.addEventListener('focus', () => { walk++; });
+  ed.addEventListener('blur', () => { slot.scrollLeft = 0; });
+  box.addEventListener('beforeinput', e => { if (/Paragraph|LineBreak/.test(e.inputType)) { e.preventDefault(); e.stopPropagation(); } }, true);
+  box.addEventListener('paste', e => { const t = e.clipboardData.getData('text/plain'); if (/\n/.test(t)) { e.preventDefault(); document.execCommand('insertText', false, t.trim().replace(/\s+/g, ' ')); } });
+  ed.addEventListener('keydown', e => {
+    if (e.isComposing || !line.writing) return;
+    if (e.key === 'Escape') { ed.blur(); return; }
+    if (!(mac ? e.metaKey : e.ctrlKey) || e.altKey) return;
+    const key = e.key.toLowerCase(), act = key === 'z' ? (e.shiftKey ? line.redo : line.undo) : { b: line.bold, i: line.italic }[key];
+    if (act) { e.preventDefault(); act(); }
+  });
+});
+
+/* ---------- a table ---------- */
+function table(el, caret, room) {
+  const cells = () => $$('th span, td span', el), fits = () => el.offsetWidth <= el.parentElement.clientWidth;
+  let more = 2;
+  function write(cell) {
+    const box = document.createElement('span'); box.append(...cell.childNodes); cell.append(box);
+    const head = el.tHead.rows[0].cells[cell.cellIndex].textContent;
+    field(box, caret, { label: cell.tagName === 'TH' ? 'Column title' : head, may: fits, key(e) {
+      const all = cells(), i = all.indexOf(box), wide = el.tHead.rows[0].cells.length, to = { Tab: e.shiftKey ? i - 1 : i + 1, Enter: i + wide, ArrowDown: i + wide, ArrowUp: i - wide }[e.key];
+      if (to == null || e.metaKey || e.ctrlKey || e.altKey) { if (e.key === 'Escape') box.blur(); return; }
+      if (all[to]) { e.preventDefault(); caretTo(all[to]); }
+      else if (e.key === 'Tab' && !e.shiftKey && grow()) { e.preventDefault(); caretTo(cells()[to]); }
+      else if (e.key !== 'Tab') e.preventDefault();
+    } });
+    cell.addEventListener('mousedown', e => { if (e.target === cell) { e.preventDefault(); caretTo(box); } });   // the room around the words is the cell's too
+  }
+  // A row more, in the room that is left.
+  function grow() {
+    const row = el.rows[1].offsetHeight, was = el.getBoundingClientRect().top; if (!more || el.offsetHeight + row > room - 16) return false;
+    more--; const tr = el.tBodies[0].insertRow(); for (let i = el.tHead.rows[0].cells.length; i; i--) write(tr.insertCell());
+    if (!calm()) el.animate({ transform: [`translateY(${was - el.getBoundingClientRect().top}px)`, 'none'] }, { duration: 240, easing: OUT });
+    tr.animate({ opacity: [0, 1] }, { duration: 160, easing: 'ease' });
+    return true;
+  }
+  $$('th, td', el).forEach(write);
+  el.addEventListener('focusout', () => caret.classList.add('off'));
+}
+near('.pic.table', pic => table($('table', pic), $('.caret', pic), pic.clientHeight));
+
+/* ---------- the drawing ----------
+   Stroke after stroke. A long stroke takes longer, as by hand. */
+near('.draw', el => {
+  const svg = $('svg', el), paths = $$('[pathLength]', svg), eyes = $('.eyes', svg), white = $('.white', svg);
+  const time = paths.map(p => 4 + Math.sqrt(p.getTotalLength())), all = time.reduce((a, b) => a + b);
+  let moves = [];
+  function play() {
+    moves.forEach(m => m.cancel()); el.classList.remove('waits'); if (calm()) return;
+    let at = 0;
+    moves = paths.map((p, i) => {
+      const ms = time[i] / all * 1500, m = p.animate([{ strokeDasharray: '1 1', strokeDashoffset: 1, opacity: 0 }, { strokeDasharray: '1 1', opacity: 1, offset: .01 }, { strokeDasharray: '1 1', strokeDashoffset: 0, opacity: 1 }], { delay: at, duration: ms, easing: 'cubic-bezier(.45,.05,.55,.95)', fill: 'backwards' });
+      at += ms; return m;
+    });
+    moves.push(white.animate({ opacity: [0, 1] }, { duration: 200, fill: 'backwards' }), eyes.animate([{ opacity: 0, transform: 'scaleY(1)' }, { opacity: 1, offset: .01 }, { transform: 'scaleY(1)', offset: .6 }, { transform: 'scaleY(.1)', offset: .8 }, { opacity: 1, transform: 'scaleY(1)' }], { delay: at, duration: 420, fill: 'backwards' }));
+  }
+  if (!calm()) { el.classList.add('waits'); seen(el, play); }
+  el.addEventListener('click', play);
+});
+
+/* ---------- lists you choose from ---------- */
+// The arrows and the pointer choose a row. Only a pointer that moves does: one that rests never takes a row by itself.
+function list(el, pick) {
+  const rows = () => $$('.row', el), me = {
+    get at() { return rows().findIndex(r => r.matches('.on')); },
+    choose(i) { rows().forEach((r, k) => { r.classList.toggle('on', k === i); r.setAttribute('aria-selected', k === i); }); const on = rows()[i]; if (on) { on.id ||= 'row-' + ++ids; el.dispatchEvent(new CustomEvent('choose', { detail: on.id })); } },
+    key(e) {
+      const n = rows().length, to = { ArrowDown: me.at + 1, ArrowUp: me.at - 1 }[e.key]; if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (to != null && n) { e.preventDefault(); me.choose((to + n) % n); } else if (e.key === 'Enter' && n) { e.preventDefault(); pick(me.at, true); }
+    },
+  };
+  el.addEventListener('pointermove', e => { const r = e.target.closest('.row'); if (r && e.pointerType === 'mouse' && (e.movementX || e.movementY)) me.choose(rows().indexOf(r)); });
+  el.addEventListener('mousedown', e => e.preventDefault());
+  el.addEventListener('click', e => { const r = e.target.closest('.row'); if (!r) return; e.stopPropagation(); me.choose(rows().indexOf(r)); pick(me.at, false); });
+  return me;
+}
+let ids = 0;
+
+/* ---------- the / menu ---------- */
+const TICK = '<span class="cb" role="checkbox" tabindex="0" aria-checked="false" aria-label="Done"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x=".75" y=".75" width="18.5" height="18.5" rx="4.4"/><path d="M5.8 10.3 8.5 12.9 14.2 7"/></svg></span>';
+const BLOCKS = [
+  '<div class="h1"><span class="mk seen"># </span><span class="w">Retry policy</span></div>',
+  `<div class="task">${TICK}<span class="tx w">Drain the old queue</span></div>`,
+  '<div class="quote"><span class="w">Never drop an event.</span></div>',
+  '<div class="code"><span class="w">retries = 5</span></div>',
+  '<div><table><thead><tr><th>Step</th><th>Owner</th></tr></thead><tbody><tr><td>Drain queue</td><td>Maya</td></tr></tbody></table></div>',
+];
+near('.pic.slash', pic => {
+  const menu = $('.list', pic), block = $('.block', pic), caret = $('.caret', pic);
+  const rows = list(menu, (i, keys) => {
+    menu.classList.add('gone'); menu.tabIndex = -1; block.innerHTML = BLOCKS[i]; block.hidden = false; caret.hidden = false;
+    const words = $('.w', block), cell = $('table', block);
+    if (cell && !finger) { table(cell, caret, 0); caretTo($('tbody span', cell)); }
+    else if (words && !finger) { field(words, caret, { label: $$('.row', menu)[i].textContent, may: () => block.scrollWidth <= block.clientWidth && block.scrollHeight <= block.clientHeight }); caretTo(words); }
+    draw(caret, finger && cell ? $('td', cell) : $('tbody span, .w', block)); caret.classList.toggle('off', false);
+    block.firstChild.animate({ opacity: [0, 1] }, { duration: 140, easing: 'ease' });
+    if (keys) menu.blur();
+  });
+  function back(focus) {
+    if (block.hidden) return;
+    block.hidden = caret.hidden = true; menu.classList.remove('gone'); menu.tabIndex = 0; if (focus) menu.focus({ preventScroll: true });
+  }
+  menu.tabIndex = 0; caret.hidden = true; caret.classList.remove('off');
+  menu.addEventListener('choose', e => menu.setAttribute('aria-activedescendant', e.detail)); rows.choose(0);
+  menu.addEventListener('keydown', rows.key);
+  pic.addEventListener('keydown', e => {
+    if (e.target.matches('.cb') && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); e.target.click(); }
+    else if (!block.hidden && (e.key === '/' || e.key === 'Escape') && !e.isComposing) { e.preventDefault(); back(true); }
+  });
+  block.addEventListener('click', e => {
+    const box = e.target.closest('.cb');
+    if (box) box.setAttribute('aria-checked', box.parentNode.classList.toggle('done')); else if (!e.target.closest('[contenteditable], td, th') || finger) back(!finger);
+  });
+});
