@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+"""Checks adding Plain to VS Code and Cursor, and the `plain` command: adding, adding twice, removing, refusing.
+
+Usage: scripts/apps-check [NAME...]
+Needs ./build.sh --dev. Each check has a made-up home, with stand-in apps in it. Where VS Code or Cursor is on this
+Mac, its own command line tool is used too, in a made-up home as well: no window, nothing in the real one.
+"""
+import concurrent.futures, fcntl, json, os, pty, select, shutil, stat, struct, subprocess, sys, tempfile, termios, time, zipfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+APP = REPO / 'dev/Plain.app'
+PLAIN = APP / 'Contents/MacOS/Plain'
+CHECKS, results = {}, []
+APPS = {'vscode': ('VS Code', 'Visual Studio Code.app', 'code', '.vscode', '1.110.1', '1.109.5'),
+        'cursor': ('Cursor', 'Cursor.app', 'cursor', '.cursor', '0.10.0-beta.256', '0.10.0-beta.109')}
+
+# The tool of a stand-in app: keeps the list of extensions as VS Code does, and notes how it was called.
+TOOL = '''#!/usr/bin/python3 -I
+import json, os, sys, zipfile
+from pathlib import Path
+home = Path(os.environ['HOME'])
+with open(home / 'calls', 'a') as calls: calls.write(' '.join(sys.argv[1:]) + '\\n')
+if (home / 'broken').exists():
+    print('(node:1) a note of its engine', file=sys.stderr)
+    print('Extensions are not allowed here', file=sys.stderr)
+    sys.exit(1)
+folder = home / '%s/extensions'
+folder.mkdir(parents=True, exist_ok=True)
+file = folder / 'extensions.json'
+items = json.loads(file.read_text()) if file.exists() else []
+items = [i for i in items if i['identifier']['id'] != 'clementrog.plain']
+if sys.argv[1] == '--install-extension':
+    with zipfile.ZipFile(sys.argv[2]) as packed:
+        version = json.loads(packed.read('extension/package.json'))['version']
+        place = folder / f'clementrog.plain-{version}'
+        place.mkdir(exist_ok=True)
+        for name in packed.namelist():
+            if not name.endswith('/'): (place / Path(name).relative_to('extension')).write_bytes(packed.read(name))
+    items.append({'identifier': {'id': 'clementrog.plain'}, 'version': version, 'relativeLocation': place.name})
+file.write_text(json.dumps(items))
+'''
+
+
+def group(work):
+    CHECKS[work.__name__] = work
+    return work
+
+
+def check(name, ok, detail=''):
+    results.append((name, bool(ok)))
+    print(('ok    ' if ok else 'FAIL  ') + name + ('' if ok else f'\n      {detail}'), flush=True)
+
+
+class Home:
+    """A home of its own, with a zsh that has `bin` in its PATH unless told otherwise."""
+
+    def __init__(self, folder, name, path='$HOME/bin', rc='', bin=True):
+        self.root = folder / name
+        self.root.mkdir(parents=True)
+        if bin:
+            (self.root / 'bin').mkdir()
+        # macOS puts folders of this Mac in every PATH, and one may hold a real `plain`: not in these homes.
+        (self.root / '.zshrc').write_text(f'echo hello\nexport PATH="{path}:/usr/bin:/bin"\n{rc}\necho more\n')
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('REX_', 'XDG_', 'CLAUDE', 'CODEX', 'PLAIN')) and k != 'ZDOTDIR'} | {
+            'HOME': str(self.root), 'CFFIXED_USER_HOME': str(self.root), 'SHELL': '/bin/zsh'}
+
+    def plain(self, *words, **options):
+        return subprocess.run([PLAIN, *map(str, words)], env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=90, **options)
+
+    def app(self, which, version):
+        """A stand-in for VS Code or Cursor of this version."""
+        _, bundle, tool, data, *_ = APPS[which]
+        contents = self.root / 'Applications' / bundle / 'Contents'
+        shutil.rmtree(contents, ignore_errors=True)
+        (contents / 'Resources/app/bin').mkdir(parents=True)
+        place = contents / 'Resources/app/bin' / tool
+        place.write_text(TOOL % data)
+        place.chmod(0o755)
+        if which == 'vscode':
+            (contents / 'Info.plist').write_text(f'<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>{version}</string></dict></plist>')
+        else:
+            part = contents / 'Resources/app/node_modules/@xterm/addon-image/package.json'
+            part.parent.mkdir(parents=True)
+            part.write_text(json.dumps({'version': version}))
+
+    def real(self, which):
+        """The real app's tool, in this home."""
+        app = Path('/Applications') / APPS[which][1]
+        (self.root / 'Applications').mkdir()
+        (self.root / 'Applications' / app.name).symlink_to(app)
+        return app.exists()
+
+    def older(self, which, version):
+        """The extension as an older Plain put it in, with the real app's tool."""
+        packed = self.root / 'older.vsix'
+        with zipfile.ZipFile(packed, 'w') as file:
+            for name in ('package.json', 'extension.js'):
+                file.writestr('extension/' + name, (REPO / 'Resources/vscode' / name).read_text().replace('"version": "0.0.0"', f'"version": "{version}"'))
+        _, bundle, tool, *_ = APPS[which]
+        subprocess.run([self.root / 'Applications' / bundle / 'Contents/Resources/app/bin' / tool, '--install-extension', packed, '--force'], env=self.env, capture_output=True, stdin=subprocess.DEVNULL, timeout=90)
+        packed.unlink()
+
+    def extensions(self, which):
+        return self.root / APPS[which][3] / 'extensions'
+
+    def files(self):
+        return {str(p.relative_to(self.root)): os.readlink(p) if p.is_symlink() else p.read_bytes() for p in self.root.rglob('*') if p.is_symlink() or p.is_file()}
+
+
+def one_line(run):
+    return len(run.stdout.strip().splitlines()) == 1 and not run.stderr
+
+
+def extension_version():
+    """Plain's own version. The editors refuse one of two numbers, so 0.16 is 0.16.0 there."""
+    own = subprocess.run(['/usr/libexec/PlistBuddy', '-c', 'Print CFBundleShortVersionString', APP / 'Contents/Info.plist'], capture_output=True, text=True).stdout.strip()
+    return own + '.0' if own.count('.') == 1 else own
+
+
+def editor(folder, which):
+    name, _, tool, _, new, old = APPS[which]
+    add, remove = f'--add-to-{which}', f'--remove-from-{which}'
+    home = Home(folder, which)
+    run = home.plain(add)
+    check(f'{name}: not on this Mac, says so', run.returncode == 1 and f'{name} is not on this Mac' in run.stdout and one_line(run), run)
+
+    home.app(which, old)
+    run = home.plain(add)
+    check(f'{name}: too old, refused before its tool is started', run.returncode == 1 and run.stdout == f'{name} is too old for Plain. Update it, then add Plain again.\n'
+          and not (home.root / 'calls').exists(), run)
+
+    home.app(which, new)
+    other = home.extensions(which) / 'someone.else-1.0.0'
+    other.mkdir(parents=True)
+    (other / 'package.json').write_text('{}')
+    listed = [{'identifier': {'id': 'someone.else'}, 'version': '1.0.0', 'relativeLocation': other.name}]
+    (home.extensions(which) / 'extensions.json').write_text(json.dumps(listed))
+    before = home.files()
+    (home.root / 'broken').touch()
+    run = home.plain(add)
+    check(f'{name}: its tool refuses, in its words', run.returncode == 1 and 'Extensions are not allowed here' in run.stdout and one_line(run), run)
+    (home.root / 'broken').unlink()
+
+    run = home.plain(add)
+    place = next(home.extensions(which).glob('clementrog.plain-*'), None)
+    code = (place / 'extension.js').read_text() if place else ''
+    check(f'{name}: added', run.returncode == 0 and f'Plain is in {name}' in run.stdout and one_line(run) and json.dumps(str(PLAIN)).replace('/', '\\/') in code and '@PLAIN@' not in code, run)
+    manifest = json.loads((place / 'package.json').read_text())
+    check(f'{name}: its extension has the version of Plain, in three numbers', manifest['version'] == extension_version(), manifest)
+    calls = (home.root / 'calls').read_text()
+    run = home.plain(add)
+    check(f'{name}: added twice, nothing done the second time', run.returncode == 0 and 'already' in run.stdout and (home.root / 'calls').read_text() == calls, run)
+    (place / 'extension.js').write_text(code.replace(str(APP.parent).replace('/', '\\/'), '\\/gone'))
+    run = home.plain(add)
+    check(f'{name}: made by a Plain that moved, put right', run.returncode == 0 and 'up to date' in run.stdout and (place / 'extension.js').read_text() == code, run)
+    run = home.plain(remove)
+    (home.root / 'calls').unlink()
+    check(f'{name}: removed, and everything is as it was', run.returncode == 0 and f'out of {name}' in run.stdout and home.files() == before, (run, home.files().keys() ^ before.keys()))
+    run = home.plain(remove)
+    check(f'{name}: removed twice, says so', run.returncode == 0 and 'is not in' in run.stdout and home.files() == before, run)
+
+
+@group
+def vscode(folder):
+    editor(folder, 'vscode')
+
+
+@group
+def cursor(folder):
+    editor(folder, 'cursor')
+
+
+@group
+def real_tools(folder):
+    """The installed VS Code and Cursor take the extension, and let go of it."""
+    for which, (name, *_) in APPS.items():
+        home = Home(folder, which)
+        if not home.real(which):
+            print(f'      {name} is not on this Mac: its own tool was not checked')
+            continue
+        run = home.plain(f'--add-to-{which}')
+        listed = home.extensions(which) / 'extensions.json'
+        mine = json.loads(listed.read_text()) if listed.exists() else []
+        check(f"{name}'s own tool: added, and never replaced from the Marketplace", run.returncode == 0 and one_line(run) and [i['identifier']['id'] for i in mine] == ['clementrog.plain']
+              and mine[0]['metadata'].get('pinned') is True, (run, mine))
+        check(f"{name}'s own tool: a second time, already there", 'already' in home.plain(f'--add-to-{which}').stdout)
+        run = home.plain(f'--remove-from-{which}')
+        check(f"{name}'s own tool: removed, no file of it left", run.returncode == 0 and json.loads(listed.read_text()) == [] and not list(home.extensions(which).glob('*plain*')), run)
+
+        # Someone who added it with Plain 0.15.2, then updated Plain.
+        def version():
+            return [i['version'] for i in json.loads(listed.read_text())]
+        home.older(which, '0.15.2')
+        old = version()
+        run = home.plain(f'--add-to-{which}')
+        check(f"{name}'s own tool: an older Plain's extension, brought up to date", old == ['0.15.2'] and run.returncode == 0 and 'up to date' in run.stdout and version() == [extension_version()], (old, run, version()))
+        home.plain(f'--remove-from-{which}')
+        home.older(which, '0.15.2')
+        old = version()
+        run = home.plain(f'--remove-from-{which}')
+        gone = version()
+        again = home.plain(f'--add-to-{which}')
+        check(f"{name}'s own tool: an older Plain's extension, removed then added", old == ['0.15.2'] and run.returncode == 0 and gone == [] and again.returncode == 0 and f'Plain is in {name}' in again.stdout
+              and version() == [extension_version()], (old, run, gone, again, version()))
+
+
+@group
+def command(folder):
+    """The `plain` command: where it goes, and when it does not."""
+    home = Home(folder, 'usual')
+    before, file = home.files(), home.root / 'bin/plain'
+    run = home.plain('--add-command')
+    check('command: added, and can be run', run.returncode == 0 and '~/bin/plain' in run.stdout and one_line(run) and stat.S_IMODE(file.stat().st_mode) == 0o755, run)
+    made = file.read_bytes() if file.exists() else b''
+    run = home.plain('--add-command')
+    check('command: added twice, says so', run.returncode == 0 and 'already' in run.stdout and file.read_bytes() == made, run)
+    file.write_bytes(made.replace(str(APP).encode(), b'/gone/Plain.app'))
+    run = home.plain('--add-command')
+    check('command: made by a Plain that moved, put right', run.returncode == 0 and 'up to date' in run.stdout and file.read_bytes() == made, run)
+    run = home.plain('--remove-command')
+    check('command: removed, and everything is as it was', run.returncode == 0 and home.files() == before, run)
+    run = home.plain('--remove-command')
+    check('command: removed twice, says so', run.returncode == 0 and 'is not there' in run.stdout, run)
+
+    home = Home(folder, 'another', path='$HOME/tools:$HOME/bin')
+    (home.root / 'tools').mkdir()
+    (home.root / 'tools/plain').write_text('#!/bin/sh\necho theirs\n')
+    before = home.files()
+    run = home.plain('--add-command')
+    check('command: another plain in the PATH, nothing changed', run.returncode == 1 and '~/tools/plain' in run.stdout and one_line(run) and home.files() == before, run)
+    run = home.plain('--remove-command')
+    check('command: another plain is not taken out', run.returncode == 0 and home.files() == before, run)
+
+    home = Home(folder, 'alias', rc='alias plain="ls -l"')
+    before = home.files()
+    run = home.plain('--add-command')
+    check('command: an alias of that name, nothing changed', run.returncode == 1 and 'ls -l' in run.stdout and one_line(run) and home.files() == before, run)
+
+    for name, options in (('no folder', {'path': '/usr/sbin', 'bin': False}), ('a folder out of the PATH', {'path': '/usr/sbin'}), ('a folder of a program', {'path': '$HOME/.nvm/v22/bin', 'bin': False})):
+        home = Home(folder, name, **options)
+        (home.root / '.nvm/v22/bin').mkdir(parents=True)
+        before = home.files()
+        run = home.plain('--add-command')
+        check(f'command: {name}, says so and changes nothing', run.returncode == 1 and 'no folder' in run.stdout and one_line(run) and home.files() == before, run)
+    home = Home(folder, 'locked')
+    (home.root / 'bin').chmod(0o555)
+    run = home.plain('--add-command')
+    check('command: a folder that cannot be written in, says so', run.returncode == 1 and 'no folder' in run.stdout and one_line(run), run)
+    (home.root / 'bin').chmod(0o755)
+
+    # Typed in a terminal: a shell started from there must not wait for that terminal.
+    home = Home(folder, 'typed')
+    said, code = typed(home, [str(PLAIN), '--add-command'])
+    check('command: added from a terminal', code == 0 and (home.root / 'bin/plain').exists(), said)
+
+
+def typed(home, words, seconds=20, answer=None):
+    """Run in a pseudo-terminal, from a shell as in a real one. What it wrote, and how it ended."""
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve('/bin/zsh', ['/bin/zsh', '-f', '-i', '-c', '"$@"; exit $?', 'zsh', *words], home.env | {'TERM': 'xterm-256color'})
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 36, 100, 0, 0))
+    said, end = b'', time.time() + seconds
+    while time.time() < end:
+        if not select.select([fd], [], [], .2)[0]:
+            continue
+        try:
+            new = os.read(fd, 65536)
+        except OSError:
+            break
+        if not new:
+            break
+        said += new
+        if answer:
+            answer(fd, new)
+    else:
+        os.kill(pid, 9)
+    return said.decode(errors='replace'), os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+
+
+@group
+def here(folder):
+    """What the command runs. Its window is not opened here: a stand-in Plain notes what the script gives it."""
+    home = Home(folder, 'here')
+    home.plain('--add-command')
+    script = home.root / 'bin/plain'
+    stand_in = home.root / "Plain's place/Plain"
+    stand_in.parent.mkdir()
+    stand_in.write_text('#!/bin/sh\nfor word; do echo "[$word]"; done\n')
+    stand_in.chmod(0o755)
+    quoted = str(stand_in).replace("'", "'\\''")
+    real = script.read_text()
+    script.write_text(real.replace(str(PLAIN), quoted))
+    run = lambda *words: subprocess.run([script, *words], env=home.env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+    check('here: the script passes each name as it is', run('a b.md', "it's.md", '').stdout == "[--here]\n[a b.md]\n[it's.md]\n[]\n", run('a b.md', "it's.md", ''))
+    script.write_text(real)
+    for words, code, said in ((['--help'], 2, 'usage'), (['none.md'], 1, 'none.md does not exist'), ([str(home.root)], 1, 'is a folder')):
+        done = run(*words)
+        check(f'here: {said}', done.returncode == code and said in done.stderr and len(done.stderr.splitlines()) == 1, done)
+    check('here: a file that is not there is not made', not Path('none.md').exists())
+
+    # A terminal that shows pictures: the pane, as Plain --pane. Its own check is scripts/pane-check.
+    file = home.root / 'notes.md'
+    file.write_text('# Notes\n')
+    asked = []
+
+    def answer(fd, new):
+        # Yes to each picture, 10 by 20 pixels a cell, and all was read. Then ctrl+q.
+        text = new.decode(errors='replace')
+        out = '\x1b_Gi=1;OK\x1b\\' * text.count('a=q') + '\x1b[6;20;10t' * text.count('\x1b[16t') + '\x1b[0n' * text.count('\x1b[5n')
+        if out:
+            os.write(fd, out.encode())
+        if 'a=T' in text or 'a=t' in text:
+            asked.append(text)
+            os.write(fd, b'\x11')
+    said, code = typed(home, [str(script), str(file)], answer=answer)
+    check('here: one file, in a terminal that shows pictures, opens in it', asked and code == 0 and 'Plain:' not in said, (code, said[-400:]))
+    check('here: the terminal is left as it was', said.count('\x1b[?1049h') == said.count('\x1b[?1049l') > 0, said[-400:])
+
+
+def main():
+    names = sys.argv[1:] or list(CHECKS)
+    began = time.time()
+    with tempfile.TemporaryDirectory(prefix='plain-apps-') as root, concurrent.futures.ThreadPoolExecutor(5) as pool:
+        def run(name):
+            folder = Path(root).resolve() / name
+            folder.mkdir()
+            try:
+                CHECKS[name](folder)
+            except Exception as error:
+                check(f'{name} ran to its end', False, repr(error))
+        list(pool.map(run, names))
+    failed = [name for name, ok in results if not ok]
+    print(f'APPS: {len(results) - len(failed)} passed, {len(failed)} failed  ({time.time() - began:.0f} s)')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

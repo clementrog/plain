@@ -62,20 +62,30 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
     /// Runs a change of the room some lines take. The text at the top of the screen stays where it is.
     /// The text view moves with such a change by itself in some cases and not in others: where the
     /// top line ends up on the screen is measured, and only what is left is corrected.
-    package func keepingTop(_ change:()->Void) {
+    /// For a change of the text's own size, the text itself: the room above a heading changes with it.
+    package func keepingTop(ofText:Bool=false,_ change:()->Void) {
         guard window != nil,textStorage.length > 0,bounds.height > 0 else { change();embedsMoved();return }
         updateTableSize()
         let top=contentOffset.y+adjustedContentInset.top-textContainerInset.top
         let glyph=editorLayout.glyphIndex(for:CGPoint(x:0,y:max(0,top)),in:textContainer)
         let character=editorLayout.characterIndexForGlyph(at:glyph)
-        let before=editorLayout.lineFragmentRect(forGlyphAt:glyph,effectiveRange:nil).minY-contentOffset.y
+        func onScreen() -> CGFloat {
+            if ofText,let place=position(from:beginningOfDocument,offset:character) { return caretRect(for:place).minY-contentOffset.y }
+            return editorLayout.lineFragmentRect(forGlyphAt:editorLayout.glyphIndexForCharacter(at:character),effectiveRange:nil).minY-contentOffset.y
+        }
+        let before=onScreen()
         change()
         embedsMoved()
         updateTableSize()
         layoutIfNeeded()
         guard character < textStorage.length else { return }
-        let after=editorLayout.lineFragmentRect(forGlyphAt:editorLayout.glyphIndexForCharacter(at:character),effectiveRange:nil).minY-contentOffset.y
-        if abs(after-before) > 0.5 { setContentOffset(CGPoint(x:contentOffset.x,y:contentOffset.y+after-before),animated:false) }
+        var y=contentOffset.y+onScreen()-before
+        if ofText {
+            // Smaller text makes a shorter note: no blank past its end.
+            editorLayout.ensureLayout(for:textContainer);updateTableSize()
+            y=max(-adjustedContentInset.top,min(y,contentSize.height-bounds.height+adjustedContentInset.bottom))
+        }
+        if abs(y-contentOffset.y) > 0.5 { setContentOffset(CGPoint(x:contentOffset.x,y:y),animated:false) }
     }
     /// The address of a link at a character. Not inside an embed's own source: a tap there edits it.
     private func link(at character:Int) -> String? {
@@ -134,17 +144,12 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
         super.init(frame:frame,textContainer:container)
         content.view=self;delegate=self
         textContainerInset=UIEdgeInsets(top:11,left:20,bottom:100,right:20)
-        backgroundColor = .textBackgroundColor
+        paint()
         Theme.use(traits:traitCollection)
         typingAttributes=Theme.base
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view:PlainPhoneEditor, _:UITraitCollection) in
             Theme.use(traits:view.traitCollection)
-            let undo=view.undoManager,registered=undo?.isUndoRegistrationEnabled == true
-            if registered { undo?.disableUndoRegistration() }
-            view.content.faceChanged()
-            if registered { undo?.enableUndoRegistration() }
-            view.editorLayout.phoneTables.invalidate()
-            view.setNeedsLayout()
+            view.textLooksChanged()
         }
         autocorrectionType = .no;spellCheckingType = .no;autocapitalizationType = .none
         inlinePredictionType = .no
@@ -160,6 +165,32 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
 
 
     }
+    /// The font or the size of the text changed: the same text, drawn again.
+    func textLooksChanged() {
+        let undo=undoManager,registered=undo?.isUndoRegistrationEnabled == true
+        if registered { undo?.disableUndoRegistration() }
+        content.faceChanged()
+        if registered { undo?.enableUndoRegistration() }
+        editorLayout.phoneTables.invalidate()
+        setNeedsLayout()
+    }
+    /// What UIKit draws itself keeps the colour it was given: given again when the theme changes.
+    private func paint() {
+        backgroundColor=Theme.page;tintColor=Theme.tint
+        for item in conflictViews { paint(item.view) }
+    }
+    private func paint(_ conflict:UIStackView) {
+        conflict.backgroundColor=Theme.box
+        for case let label as UILabel in conflict.arrangedSubviews { label.textColor=Theme.label }
+    }
+    /// Another theme: the same text where it is, only drawn again. Nothing is styled or laid out anew, as each
+    /// colour in the text is looked up when it is drawn.
+    func themeChanged() {
+        paint()
+        // UIKit draws the text in a view of its own in this one, beside the embeds.
+        setNeedsDisplay();for view in subviews { view.setNeedsDisplay() }
+        if inputAccessoryView != nil { inputAccessoryView=makeAccessory();reloadInputViews() }
+    }
     public override func becomeFirstResponder() -> Bool {
         if isEditable,inputAccessoryView == nil { inputAccessoryView=makeAccessory() }
         return super.becomeFirstResponder()
@@ -169,9 +200,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
         let bar=UIInputView(frame:CGRect(x:0,y:0,width:bounds.width,height:52),inputViewStyle:.keyboard)
         bar.autoresizingMask = .flexibleWidth
         // The native keyboard's opaque palette keeps the accessory continuous with its surface.
-        bar.backgroundColor=UIColor { $0.userInterfaceStyle == .dark
-            ? UIColor(red:23/255,green:27/255,blue:35/255,alpha:1)
-            : UIColor(red:226/255,green:228/255,blue:232/255,alpha:1) }
+        bar.backgroundColor=Theme.keyboard
         bar.layer.cornerRadius=29
         bar.layer.maskedCorners=[.layerMinXMinYCorner,.layerMaxXMinYCorner]
         bar.layer.cornerCurve = .continuous
@@ -213,7 +242,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
                 glyph.centerXAnchor.constraint(equalTo:key.centerXAnchor),glyph.centerYAnchor.constraint(equalTo:key.centerYAnchor)
             ])
             key.accessibilityLabel=title;key.tintColor = .label
-            key.backgroundColor=UIColor { $0.userInterfaceStyle == .dark ? UIColor(red:61/255,green:64/255,blue:70/255,alpha:1) : .white }
+            key.backgroundColor=Theme.key
             key.layer.cornerRadius=10
             key.addAction(UIAction { _ in action() },for:.touchUpInside)
             row.addArrangedSubview(key);return key
@@ -446,7 +475,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
             let rect=editorLayout.lineFragmentRect(forGlyphAt:glyph,effectiveRange:nil)
             let button=UIButton(type:.system)
             button.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize:13,weight:.regular),forImageIn:.normal)
-            button.setImage(UIImage(systemName:"doc.on.doc"),for:.normal);button.tintColor = .secondaryLabel;button.accessibilityLabel="Copy code"
+            button.setImage(UIImage(systemName:"doc.on.doc"),for:.normal);button.tintColor=Theme.secondary;button.accessibilityLabel="Copy code"
             button.frame=CGRect(x:textContainerInset.left+rect.maxX-textContainer.lineFragmentPadding-36,y:textContainerInset.top+rect.minY+4,width:30,height:30)
             button.addAction(UIAction { [weak button] _ in UIPasteboard.general.string=block.copied;button?.setImage(UIImage(systemName:"checkmark"),for:.normal);DispatchQueue.main.asyncAfter(deadline:.now()+1.5) { [weak button] in button?.setImage(UIImage(systemName:"doc.on.doc"),for:.normal) } },for:.touchUpInside)
             addSubview(button);codeButtons.append(button)
@@ -461,7 +490,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
         for conflict in values {
             let stack=UIStackView();stack.axis = .vertical;stack.spacing=8
             stack.isLayoutMarginsRelativeArrangement=true;stack.layoutMargins=UIEdgeInsets(top:12,left:12,bottom:12,right:12)
-            stack.backgroundColor=UIColor.secondarySystemBackground;stack.layer.cornerRadius=10
+            stack.layer.cornerRadius=10
             let range=NSIntersectionRange(conflict.range,NSRange(location:0,length:textStorage.length))
             for (title,value) in [("Yours",(source as NSString).substring(with:range)),("On Mac",conflict.theirs)] {
                 let label=UILabel();label.font = .systemFont(ofSize:13);label.numberOfLines=0;label.text=title+"\n"+value
@@ -472,7 +501,7 @@ public final class PlainPhoneEditor: UITextView, UITextViewDelegate {
                 let button=UIButton(type:.system);button.setTitle(title,for:.normal)
                 button.addAction(UIAction { [weak self] _ in self?.decideConflict?(conflict.id,take) },for:.touchUpInside);actions.addArrangedSubview(button)
             }
-            stack.addArrangedSubview(actions)
+            stack.addArrangedSubview(actions);paint(stack)
             let height=stack.systemLayoutSizeFitting(CGSize(width:width,height:0),withHorizontalFittingPriority:.required,verticalFittingPriority:.fittingSizeLevel).height
             conflictViews.append((conflict,stack,height));addSubview(stack)
         }

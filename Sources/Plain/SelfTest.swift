@@ -66,6 +66,7 @@ final class SelfTest {
             ("steady", SelfTest.testSteady),
             ("opening", SelfTest.testOpening),
             ("copy", SelfTest.testCopyButtons),
+            ("tasks", SelfTest.testTaskClicks),
             ("diagrams", SelfTest.testDiagrams),
             ("format", SelfTest.testFormat),
             ("return", SelfTest.testReturn),
@@ -92,6 +93,12 @@ final class SelfTest {
             ("review", SelfTest.testReview),
             ("review-pointer", SelfTest.testReviewPointer),
             ("review-panel", SelfTest.testReviewPanel),
+            ("settings", SelfTest.testSettings),
+            ("themes", SelfTest.testThemes),
+            ("your themes", SelfTest.testYourThemes),
+            ("themes, lists", SelfTest.testThemeUnderOpenLists),
+            ("font menu", SelfTest.testFontMenu),
+            ("phone", SelfTest.testPhone),
             ("quit", SelfTest.testQuit),
         ]
     }

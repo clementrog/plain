@@ -36,6 +36,18 @@
 			<key>NSDocumentClass</key>
 			<string>Plain.Document</string>
 		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Plain Theme</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.clementrog.plain.theme</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>Plain</string>
@@ -52,7 +64,20 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.15.2</string>
+	<string>0.16</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.clementrog.plain.theme</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>plainmac</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
@@ -65,5 +90,25 @@
 	<false/>
 	<key>NSSupportsSuddenTermination</key>
 	<false/>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Plain Theme</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.clementrog.plain.theme</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>plaintheme</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 </dict>
 </plist>

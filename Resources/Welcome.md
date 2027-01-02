@@ -30,7 +30,7 @@ Every file opens as a tab of one window. ⌘← and ⌘→ go to the previous an
 A code block has a copy button at its top right.
 ```
 
-No settings, no themes: on purpose.
+The few settings there are fit in one small window: press ⌘,
 
 ## Make Plain your Markdown app
 

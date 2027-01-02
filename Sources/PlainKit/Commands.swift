@@ -352,9 +352,12 @@ package enum Commands {
             return [Command(title: agent.title, keys: agent.keys, aliases: ["agent", "handoff"] + writer,
                             section: .agent, item: nil, agent: agent)]
         } ?? []
-        // The host's own rows, after the Agent row, in its section.
-        let hosted = host.map { Command(title: $0.title, keys: $0.keys, aliases: $0.aliases, section: .agent, item: nil, agent: nil, host: $0) }
-        return first + hosted + Section.allCases.flatMap { section in fromMenus.filter { $0.section == section } }
+        // The host's own rows: after the Agent row, in its section, or last, under View.
+        let hosted = host.map { Command(title: $0.title, keys: $0.keys, aliases: $0.aliases, section: $0.underView ? .view : .agent, item: nil, agent: nil, host: $0) }
+        return first + Section.allCases.flatMap { section in
+            let (ours, theirs) = (fromMenus.filter { $0.section == section }, hosted.filter { $0.section == section })
+            return section == .agent ? theirs + ours : ours + theirs
+        }
     }
 
     @MainActor static func section(of item: NSMenuItem) -> Section {
@@ -385,21 +388,24 @@ package enum Commands {
 
     /// The palette and `/` menu colours in light and dark.
     enum Paint {
-        static func color(_ light: UInt32, _ dark: UInt32) -> NSColor {
-            NSColor(name: nil) { appearance in
-                let value = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
-                return NSColor(srgbRed: CGFloat(value >> 24 & 0xFF) / 255, green: CGFloat(value >> 16 & 0xFF) / 255,
-                               blue: CGFloat(value >> 8 & 0xFF) / 255, alpha: CGFloat(value & 0xFF) / 255)
+        static func color(_ light: UInt32, _ dark: UInt32, _ themed: @escaping (ThemeFile.Side) -> ThemeFile.Color) -> NSColor {
+            func color(_ value: UInt32) -> NSColor {
+                NSColor(srgbRed: CGFloat(value >> 24 & 0xFF) / 255, green: CGFloat(value >> 16 & 0xFF) / 255,
+                        blue: CGFloat(value >> 8 & 0xFF) / 255, alpha: CGFloat(value & 0xFF) / 255)
             }
+            return Theme.role(light: color(light), dark: color(dark), themed)
         }
 
-        static let back = color(0xFFFFFFFF, 0x26272BFF)
-        static let border = color(0x0000001A, 0xFFFFFF1A)
-        static let field = color(0x0000000D, 0x333438FF)
-        static let text = color(0x1D1D1FFF, 0xE8E8EAFF)
-        static let secondary = color(0x86868BFF, 0x8D8E93FF)
-        static let selection = color(0x2F6BDEFF, 0x3166C9FF)
-        static let rule = color(0x00000014, 0xFFFFFF14)
+        static let back = color(0xFFFFFFFF, 0x26272BFF) { $0.panel }
+        static let border = color(0x0000001A, 0xFFFFFF1A) { $0.line }
+        static let field = color(0x0000000D, 0x333438FF) { $0.code }
+        static let text = color(0x1D1D1FFF, 0xE8E8EAFF) { $0.text }
+        static let secondary = color(0x86868BFF, 0x8D8E93FF) { $0.muted }
+        static let selection = color(0x2F6BDEFF, 0x3166C9FF) { $0.accent }
+        static let onSelection = Theme.onChoice
+        static let rule = color(0x00000014, 0xFFFFFF14) { $0.line }
+        /// The cap of the Return key, and the line beside it.
+        static let strong = color(0x00000029, 0xFFFFFF33) { $0.line }
         static let claude = NSColor(srgbRed: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x57 / 255.0, alpha: 1)
         static let marker = NSFont(name: "Menlo", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
     }
@@ -441,7 +447,7 @@ package enum Commands {
         }
     }
 
-    /// A selected row has a rounded blue fill and white text, even when its panel does not
+    /// A selected row has a rounded blue fill and white text (a theme's accent, and words of the page's colour), even when its panel does not
     /// have keyboard focus.
     final class RowView: NSTableRowView {
         private let radius: CGFloat
@@ -478,8 +484,8 @@ package enum Commands {
         var ink: NSColor? { didSet { needsDisplay = true } }
         var fill: NSColor?
         static let font = NSFont.systemFont(ofSize: 11)
-        static let fill = Paint.color(0x0000000A, 0xFFFFFF0F)
-        static let ink = Paint.color(0x737373FF, 0xA1A1A1FF)
+        static let fill = Paint.color(0x0000000A, 0xFFFFFF0F) { $0.code }
+        static let ink = Paint.color(0x737373FF, 0xA1A1A1FF) { $0.muted }
         private static let gap: CGFloat = 2, chevronWidth: CGFloat = 14
 
         private func width(of cap: String) -> CGFloat { Self.width(of: cap, height: height) }
@@ -519,7 +525,7 @@ package enum Commands {
         override func draw(_ dirtyRect: NSRect) {
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 Self.draw(caps, x: 0, midY: bounds.midY, height: height, radius: radius,
-                          fill: selected ? NSColor(white: 1, alpha: 0.18) : fill ?? Self.fill, ink: selected ? NSColor.white : ink ?? Self.ink)
+                          fill: selected ? Paint.onSelection.withAlphaComponent(0.18) : fill ?? Self.fill, ink: selected ? Paint.onSelection : ink ?? Self.ink)
                 guard chevron else { return }
                 let mid = NSPoint(x: bounds.maxX - Self.chevronWidth / 2, y: bounds.midY)
                 let path = NSBezierPath()
@@ -529,7 +535,7 @@ package enum Commands {
                 path.lineWidth = 1.5
                 path.lineCapStyle = .round
                 path.lineJoinStyle = .round
-                (selected ? NSColor.white : Paint.secondary).setStroke()
+                (selected ? Paint.onSelection : Paint.secondary).setStroke()
                 path.stroke()
             }
         }
@@ -615,9 +621,9 @@ package enum Commands {
 
         private func paint() {
             let selected = backgroundStyle == .emphasized && kind != .header
-            name.textColor = kind == .header ? Paint.secondary : selected ? .white : Paint.text
-            hint.textColor = selected ? NSColor(white: 1, alpha: 0.8) : Paint.secondary
-            sign.textColor = selected ? NSColor(white: 1, alpha: 0.7) : Paint.secondary
+            name.textColor = kind == .header ? Paint.secondary : selected ? Paint.onSelection : Paint.text
+            hint.textColor = selected ? Paint.onSelection.withAlphaComponent(0.8) : Paint.secondary
+            sign.textColor = selected ? Paint.onSelection.withAlphaComponent(0.7) : Paint.secondary
             caps.selected = selected
         }
     }
@@ -654,6 +660,15 @@ package enum Commands {
 
     // MARK: The palette on screen
 
+    /// Its caret is the theme's. The editor of a field is the window's, and set again each time the field takes the keys.
+    private final class Field: NSTextField {
+        override func becomeFirstResponder() -> Bool {
+            let became = super.becomeFirstResponder()
+            (currentEditor() as? NSTextView)?.insertionPointColor = Theme.caret
+            return became
+        }
+    }
+
     /// A floating panel at the caret: a search field, the commands under their section headers,
     /// each with its keys, and a footer: at the left what a command acts on, at the right what
     /// Return does (the selected command's name, or Go) and Close, each word before its key. It
@@ -681,7 +696,7 @@ package enum Commands {
         package private(set) var typedLevels: [Int]?
         var pick: ((Command) -> Void)?
         var goTo: ((HeadingShape) -> Void)?
-        package let field = NSTextField()
+        package let field: NSTextField = Field()
         package let table = NSTableView()
         private let scroll = NSScrollView()
         private let note = NSTextField(labelWithString: "No command matches.")
@@ -696,7 +711,7 @@ package enum Commands {
         private lazy var completePair = Self.pair("Complete", "\u{21E5}")
         private lazy var returnPair = Self.pair(returnName, "\u{21B5}", primary: true)
         private lazy var backPair = Self.pair("Back", "\u{232B}")
-        private let divider = Box(radius: 0, fill: Paint.color(0x00000029, 0xFFFFFF33))
+        private let divider = Box(radius: 0, fill: Paint.strong)
         private lazy var closePair = Self.pair("Close", "esc")
         private var fieldAfterGlass: NSLayoutConstraint?
         private var fieldAfterChip: NSLayoutConstraint?
@@ -801,7 +816,7 @@ package enum Commands {
             caps.caps = [key]
             if primary {
                 caps.ink = Paint.text
-                caps.fill = Paint.color(0x00000029, 0xFFFFFF33)
+                caps.fill = Paint.strong
             }
             caps.setContentCompressionResistancePriority(.required, for: .horizontal)
             caps.setContentHuggingPriority(.required, for: .horizontal)
@@ -1452,20 +1467,22 @@ public struct AgentCommand {
     }
 }
 
-/// A row the host app adds to the palette, in the Agent section after Send to Agent: "Review Edits".
-/// Given only while it can run.
+/// A row the host app adds to the palette, in the Agent section after Send to Agent: "Review Edits". Or last,
+/// under View: "Settings…". Given only while it can run.
 public struct HostCommand {
     public var title: String
     /// The keys of the host's own menu item, as macOS writes them: "⌥⌘R".
     public var keys: String
     /// Other words that find it.
     public var aliases: [String]
+    public var underView: Bool
     public var run: () -> Void
 
-    public init(title: String, keys: String, aliases: [String] = [], run: @escaping () -> Void) {
+    public init(title: String, keys: String, aliases: [String] = [], underView: Bool = false, run: @escaping () -> Void) {
         self.title = title
         self.keys = keys
         self.aliases = aliases
+        self.underView = underView
         self.run = run
     }
 }

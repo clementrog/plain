@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds dist/Plain.app, signed ad hoc. Nothing is installed anywhere else.
 # With --dev it builds dev/Plain.app instead: the same code under another bundle id and name
-# (com.clementrog.plain.dev, "Plain Dev"), which claims no file type. The checks run on that one,
+# (com.clementrog.plain.dev, "Plain Dev"), which claims no file type and no link. The checks run on that one,
 # so a check leaves the staged and installed copies alone.
 # With --release <folder> it signs <folder>/Plain.app with PLAIN_SIGN_IDENTITY and the hardened runtime.
 # Set the identity in the environment or in the ignored local.env file, whose assignments take precedence.
@@ -47,6 +47,9 @@ BIN="$(swift build -c release --arch arm64 --show-bin-path)/Plain"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp "$BIN" "$APP/Contents/MacOS/Plain"
+# What serves files to the iPhone. Plain runs a copy of it: see PhoneBridge.swift.
+mkdir -p "$APP/Contents/Helpers"
+cp "$(dirname "$BIN")/plain-bridge" "$APP/Contents/Helpers/plain-bridge"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :PlainBuildCommit string $commit" \
     -c "Add :PlainBuildDirty bool $dirty" "$APP/Contents/Info.plist"
@@ -55,7 +58,8 @@ if [ "$mode" = "--dev" ]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.clementrog.plain.dev" \
         -c "Set :CFBundleName Plain Dev" -c "Set :CFBundleDisplayName Plain Dev" \
         -c "Set :CFBundleDocumentTypes:0:LSHandlerRank None" \
-        -c "Set :CFBundleDocumentTypes:1:LSHandlerRank None" "$plist"
+        -c "Set :CFBundleDocumentTypes:1:LSHandlerRank None" \
+        -c "Delete :CFBundleDocumentTypes:2" -c "Delete :CFBundleURLTypes" -c "Delete :UTExportedTypeDeclarations" "$plist"
 fi
 
 # Xcode's actool compiles the PNG layers in Resources/Plain.icon into Assets.car and Plain.icns.
@@ -74,14 +78,33 @@ rm -rf "$ICONTMP"
 cp -R Resources/Licenses "$APP/Contents/Resources/Licenses"
 # The text of the Welcome tab.
 cp Resources/Welcome.md "$APP/Contents/Resources/Welcome.md"
+# The colour themes of View > Theme, one file each. See ThemeFile.swift.
+cp -R themes "$APP/Contents/Resources/themes"
 # The plugin Plain adds to Rex. See RexPlugin.swift.
 mkdir -p "$APP/Contents/Resources/rex"
 cp Resources/rex/init.lua "$APP/Contents/Resources/rex/init.lua"
-if [ "$mode" = "--release" ]; then
-    codesign --force --options runtime --timestamp \
-        --sign "$PLAIN_SIGN_IDENTITY" "$APP"
-else
-    codesign --force --sign - "$APP"
+# The extension it adds to VS Code and Cursor. See CodeApp.swift.
+cp -R Resources/vscode "$APP/Contents/Resources/vscode"
+# The path a pane in a terminal runs by: the same program and resources, in a folder macOS does not take for the
+# app. It names no kind of file and no link, so nothing is ever opened with it. See PaneSession.run.
+PANE="$APP/Contents/Resources/Pane/Contents"
+mkdir -p "$PANE/MacOS"
+cp "$APP/Contents/Info.plist" "$PANE/Info.plist"
+/usr/libexec/PlistBuddy -c "Delete :CFBundleDocumentTypes" "$PANE/Info.plist"
+if [ "$mode" != "--dev" ]; then
+    /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" -c "Delete :UTExportedTypeDeclarations" "$PANE/Info.plist"
 fi
-codesign --verify --strict "$APP"
+ln -s ../../../../MacOS/Plain "$PANE/MacOS/Plain"
+ln -s ../.. "$PANE/Resources"
+# What is inside is signed first: the app's own signature covers it.
+sign() {
+    if [ "$mode" = "--release" ]; then
+        codesign --force --options runtime --timestamp --sign "$PLAIN_SIGN_IDENTITY" "$@"
+    else
+        codesign --force --sign - "$@"
+    fi
+}
+sign --identifier com.clementrog.plain-bridge "$APP/Contents/Helpers/plain-bridge"
+sign "$APP"
+codesign --verify --deep --strict "$APP"
 echo "built $APP"

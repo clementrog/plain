@@ -1,14 +1,28 @@
 import AppKit
+import zlib
 
 /// The page on the terminal's screen, as pictures (the Kitty graphics protocol). What the terminal
 /// already holds is not sent again, only put where it goes now, to the pixel: typing sends the lines of
 /// pixels that changed, Return moves what is below it, scrolling sends what comes into view.
 final class PaneScreen {
+    /// How the terminal takes pictures.
+    enum Way {
+        /// In a file, which costs next to nothing.
+        case files
+        /// In the codes themselves: it is on another machine, or takes no files.
+        case inline
+        /// In the codes too, and a cell holds one picture only. xterm.js, in VS Code and Cursor, forgets a
+        /// picture that is moved or covered; WezTerm draws each twice as often with every one placed over it,
+        /// until its memory is full. So nothing is moved: the rows of cells that changed are sent again.
+        case cells
+    }
+    private let way: Way
     let columns: Int, rows: Int
-    let cell: (width: Int, height: Int)
+    /// In pixels. Only VS Code's has half ones: its pixels are points.
+    let cell: (width: Double, height: Double)
     /// Pixels per point. Terminals give their size in the screen's own pixels, and a cell this tall is
-    /// one of a Retina screen.
-    var scale: CGFloat { cell.height >= 24 ? 2 : 1 }
+    /// one of a Retina screen. VS Code gives it in points.
+    let scale: CGFloat
     /// The page in points.
     var size: NSSize { NSSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale) }
     /// The page in pixels, and the bytes of a line of them.
@@ -39,6 +53,8 @@ final class PaneScreen {
     private var pictures: [Int: [UInt64]] = [:], spots: [UInt64: [Spot]] = [:]
     /// The last page, and what a scroll under way still shows of the ones before it, above and below.
     private var page: [Strip] = [], around: [Strip] = []
+    /// The picture on each row of cells, when a cell holds one.
+    private var shown: [Int]
     /// What the terminal shows, each strip under a number.
     private var placed: [(number: Int, strip: Strip)] = []
     /// Not the numbers another program in this terminal is likely to use.
@@ -47,16 +63,24 @@ final class PaneScreen {
     /// once it has read it, and answers after that: only then may it be forgotten.
     private static var sent: String?
 
-    struct Color: Equatable { var red: UInt8, green: UInt8, blue: UInt8 }
+    struct Color: Equatable {
+        var red: UInt8, green: UInt8, blue: UInt8
+        var isDark: Bool { 299 * Int(red) + 587 * Int(green) + 114 * Int(blue) < 128_000 }
+    }
     /// The terminal's background.
     private let background: Color
 
-    init?(columns: Int, rows: Int, cell: (width: Int, height: Int), background: Color) {
+    init?(columns: Int, rows: Int, cell: (width: Double, height: Double), background: Color, way: Way, points: Bool) {
         self.background = background
+        scale = !points && cell.height >= 24 ? 2 : 1
+        shown = [Int](repeating: 0, count: max(rows, 0))
+        self.way = way
         self.columns = columns
         self.rows = rows
         self.cell = cell
-        (width, height, length) = (columns * cell.width, rows * cell.height, columns * cell.width * 4)
+        width = Int((Double(columns) * cell.width).rounded())
+        height = Int((Double(rows) * cell.height).rounded())
+        length = width * 4
         let (width, height, length) = (width, height, length)
         func bitmap() -> NSBitmapImageRep? {
             NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
@@ -72,6 +96,27 @@ final class PaneScreen {
     /// The codes that send one picture of this size, in a file the terminal deletes.
     static func send(_ file: String, id: Int, width: Int, height: Int, action: String = "t") -> String {
         "\u{1B}_Ga=\(action),f=32,t=t,i=\(id),s=\(width),v=\(height);\(Data(file.utf8).base64EncodedString())\u{1B}\\"
+    }
+
+    /// The codes that send one picture in themselves, compressed, in pieces as small as the protocol asks for.
+    static func send(_ pixels: [UInt8], _ keys: String) -> String {
+        var size = compressBound(uLong(pixels.count))
+        var packed = [UInt8](repeating: 0, count: Int(size))
+        // It cannot fail: there is room for it.
+        compress2(&packed, &size, pixels, uLong(pixels.count), 1)
+        let text = Data(packed[..<Int(size)]).base64EncodedData()
+        return stride(from: 0, to: text.count, by: 4096).map { at in
+            let end = min(at + 4096, text.count)
+            return "\u{1B}_G\(at == 0 ? "\(keys),f=32,o=z," : "")m=\(end < text.count ? 1 : 0);\(String(decoding: text[at..<end], as: UTF8.self))\u{1B}\\"
+        }.joined()
+    }
+
+    /// Lines of a page, as they are sent.
+    private func pixels(_ lines: some Collection<Int>, of page: UnsafePointer<UInt8>) -> [UInt8] {
+        [UInt8](unsafeUninitializedCapacity: lines.count * length) { buffer, count in
+            for (index, y) in lines.enumerated() { settle(page + y * length, into: buffer.baseAddress! + index * length, length) }
+            count = lines.count * length
+        }
     }
 
     /// A new file of the user's own. The terminal only takes one with these words in its name.
@@ -99,32 +144,26 @@ final class PaneScreen {
         let lines = (0..<height).map { y in
             known.isEmpty || memcmp(new + y * length, old + y * length, length) != 0 ? Self.key(new + y * length, length) : known[y]
         }
+        if way == .cells {
+            let codes = changed(new, lines)
+            self.lines = lines
+            swap(&next, &last)
+            return codes
+        }
         var (from, fresh) = held(lines)
         var codes = ""
         if !fresh.isEmpty {
-            let path = Self.file { file in
-                // Many lines in one write.
-                var pixels = [UInt8](repeating: 0, count: length * 64)
-                return stride(from: 0, to: fresh.count, by: 64).allSatisfy { first in
-                    let some = fresh[first..<min(first + 64, fresh.count)]
-                    return pixels.withUnsafeMutableBufferPointer { buffer in
-                        for (index, y) in some.enumerated() { settle(new + y * length, into: buffer.baseAddress! + index * length, length) }
-                        var done = 0
-                        while done < some.count * length {
-                            let count = write(file, buffer.baseAddress! + done, some.count * length - done)
-                            guard count > 0 else { return false }
-                            done += count
-                        }
-                        return true
-                    }
-                }
-            }
-            // No room for it on the disk: this page is not shown, and the next one tries again.
-            guard let path else { return nil }
-            Self.forgetFile()
-            Self.sent = path
             Self.count += 1
-            codes = Self.send(path, id: Self.count, width: width, height: fresh.count)
+            if way == .inline {
+                codes = Self.send(pixels(fresh, of: new), "a=t,i=\(Self.count),s=\(width),v=\(fresh.count)")
+            } else if let path = file(fresh, of: new) {
+                Self.forgetFile()
+                Self.sent = path
+                codes = Self.send(path, id: Self.count, width: width, height: fresh.count)
+            } else {
+                // No room for it on the disk: this page is not shown, and the next one tries again.
+                return nil
+            }
             pictures[Self.count] = fresh.map { lines[$0] }
             for (line, y) in fresh.enumerated() {
                 let spot = Spot(picture: Self.count, line: line)
@@ -145,6 +184,50 @@ final class PaneScreen {
         return codes
     }
 
+    /// Lines of a page, in a file to send.
+    private func file(_ lines: [Int], of page: UnsafePointer<UInt8>) -> String? {
+        Self.file { file in
+            // Many lines in one write.
+            stride(from: 0, to: lines.count, by: 64).allSatisfy { first in
+                pixels(lines[first..<min(first + 64, lines.count)], of: page).withUnsafeBytes { bytes in
+                    var done = 0
+                    while done < bytes.count {
+                        let count = write(file, bytes.baseAddress! + done, bytes.count - done)
+                        guard count > 0 else { return false }
+                        done += count
+                    }
+                    return true
+                }
+            }
+        }
+    }
+
+    /// The codes that show the rows of cells that changed, each run of them in a picture of its own, over
+    /// what was there.
+    private func changed(_ page: UnsafePointer<UInt8>, _ lines: [UInt64]) -> String {
+        // Two rows at a time: one may end in the middle of a pixel.
+        func pixels(_ row: Int, _ end: Int) -> Range<Int> {
+            Int((Double(row) * cell.height).rounded())..<Int((Double(end) * cell.height).rounded())
+        }
+        var codes = "", row = 0
+        let before = Set(shown)
+        while row < rows {
+            var end = row
+            while end < rows, case let next = min(end + 2, rows), self.lines.isEmpty || lines[pixels(end, next)] != self.lines[pixels(end, next)] { end = next }
+            if end > row {
+                let part = pixels(row, end)
+                Self.count += 1
+                for row in row..<end {
+                    shown[row] = Self.count
+                    codes += "\u{1B}[\(row + 1);1H\u{1B}[2K"
+                }
+                codes += "\u{1B}[\(row + 1);1H" + Self.send(self.pixels(part, of: page), "a=T,i=\(Self.count),s=\(width),v=\(part.count),c=\(columns),r=\(end - row),C=1,q=1")
+            }
+            row = end + 2
+        }
+        return codes + before.subtracting(shown).sorted().filter { $0 > 0 }.map { "\u{1B}_Ga=d,d=I,i=\($0)\u{1B}\\" }.joined()
+    }
+
     /// Where the terminal holds each line of a page, and the lines to send.
     private func held(_ lines: [UInt64]) -> (from: [Spot?], fresh: [Int]) {
         var from = [Spot?](repeating: nil, count: height)
@@ -163,7 +246,7 @@ final class PaneScreen {
                 if let likely { look(at: likely) }
                 for spot in (spots[lines[y]] ?? []).suffix(12) { look(at: spot) }
                 // A strip costs more than a few lines do. But what is in its place already stays there.
-                if let found = best, found.height < cell.height / 4 {
+                if let found = best, found.height < Int(cell.height) / 4 {
                     best = nil
                     if !self.lines.isEmpty, self.lines[y] == lines[y], let here = self.from[y] { look(at: here) }
                 }
@@ -185,7 +268,7 @@ final class PaneScreen {
             // Little between two parts to send, or nothing on it: they go as one.
             if let above = fresh.last, y - above > 1 {
                 let between = above + 1..<y
-                if between.count < cell.height / 2 || between.count < 4 * cell.height && between.allSatisfy({ from[$0] == nil }) {
+                if between.count < Int(cell.height) / 2 || between.count < 4 * Int(cell.height) && between.allSatisfy({ from[$0] == nil }) {
                     for line in between { from[line] = nil }
                     fresh += between
                 }
@@ -235,7 +318,9 @@ final class PaneScreen {
 
     /// The codes that put the page on the screen, where it is by now: none when it is there.
     func show() -> String {
-        let left = left
+        // There, a page is shown as it is sent.
+        if way == .cells { return "" }
+        let left = left, tall = Int(cell.height)
         if left == 0 { arrive() }
         var strips: [Strip] = []
         for strip in (around + page).compactMap({ $0.moved(left).within(0, height) }).sorted(by: { $0.y < $1.y }) {
@@ -256,8 +341,8 @@ final class PaneScreen {
             }
             placed.append((number, strip))
             // As wide as the pane, and as high as that makes it: another device may show it with other cells.
-            codes += "\u{1B}[\(strip.y / cell.height + 1);1H\u{1B}_Ga=p,i=\(strip.picture),p=\(number),x=0,y=\(strip.line),w=\(width),h=\(strip.height),"
-                + "Y=\(strip.y % cell.height),c=\(columns),C=1,q=1\u{1B}\\"
+            codes += "\u{1B}[\(strip.y / tall + 1);1H\u{1B}_Ga=p,i=\(strip.picture),p=\(number),x=0,y=\(strip.line),w=\(width),h=\(strip.height),"
+                + "Y=\(strip.y % tall),c=\(columns),C=1,q=1\u{1B}\\"
         }
         for gone in old { codes += "\u{1B}_Ga=d,d=i,i=\(gone.strip.picture),p=\(gone.number)\u{1B}\\" }
         // A few pages stay with the terminal, for the way back. The oldest goes first.

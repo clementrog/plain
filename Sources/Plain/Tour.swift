@@ -1,17 +1,18 @@
 import AppKit
 import PlainKit
 
-/// `Plain --tour <folder> <elements.md>`: drives the real app through a fixed list of states and saves a
+/// `Plain --tour <folder> <elements.md> [themes | yours]`: drives the real app through a fixed list of states and saves a
 /// picture of the whole window in each, title bar and tabs included, with an `index.txt` that says what
 /// each shows. For design work. It takes the keyboard and the front of the screen, so it runs only in a
 /// test Mac (scripts/testmac.sh) and refuses anywhere else. It writes only the pictures and `index.txt`
 /// in <folder>; the files it shows are made in a temp folder, removed at the end. It never judges the
-/// looks: it exits 1 when a state could not be reached, and names it.
+/// looks: it exits 1 when a state could not be reached, and names it. With `themes`, only what a theme colours, in each
+/// theme: see Tour+Themes.swift. With `yours`, the windows that make and add a theme: see Tour+Yours.swift.
 @MainActor
 final class Tour {
     /// Why the tour must not run here, or nil. Checked before the app starts.
     nonisolated static func refusal(_ arguments: [String]) -> String? {
-        guard arguments.count == 2 else { return "usage: Plain --tour <empty folder> <samples/elements.md>" }
+        guard arguments.count == 2 || [["themes"], ["yours"]].contains(arguments.dropFirst(2)) else { return "usage: Plain --tour <empty folder> <samples/elements.md> [themes | yours]" }
         var present: Int32 = 0
         var size = MemoryLayout<Int32>.size
         guard sysctlbyname("kern.hv_vmm_present", &present, &size, nil, 0) == 0, present == 1 else {
@@ -28,7 +29,8 @@ final class Tour {
 
     private let out: URL
     private let elements: String
-    private let driver = SelfTest(only: [])
+    private let only: String?
+    let driver = SelfTest(only: [])
     private var lines: [String] = []
     private var missed: [String] = []
     private var number = 0
@@ -36,6 +38,7 @@ final class Tour {
     init(arguments: [String]) {
         out = URL(fileURLWithPath: arguments[0]).standardizedFileURL
         elements = (try? String(contentsOfFile: arguments[1], encoding: .utf8)) ?? ""
+        only = arguments.dropFirst(2).first
         // A caret that does not blink, so every picture shows it.
         UserDefaults.standard.register(defaults: ["NSTextInsertionPointBlinkPeriodOn": 1_000_000.0,
                                                   "NSTextInsertionPointBlinkPeriodOff": 0.0])
@@ -91,7 +94,7 @@ final class Tour {
 
     /// The next picture: taken now, named in order, with its line in index.txt.
     @discardableResult
-    private func shoot(_ slug: String, _ what: String) -> Bool {
+    func shoot(_ slug: String, _ what: String) -> Bool {
         number += 1
         let name = String(format: "%02d-%@.png", number, slug)
         guard let image = picture(), save(image, as: name) else {
@@ -105,7 +108,7 @@ final class Tour {
     }
 
     /// A state that could not be reached: its number is kept, so the names stay the same from run to run.
-    private func miss(_ slug: String, _ why: String) {
+    func miss(_ slug: String, _ why: String) {
         number += 1
         let name = String(format: "%02d-%@.png", number, slug)
         missed.append("\(name): \(why)")
@@ -128,19 +131,19 @@ final class Tour {
 
     // MARK: Helpers
 
-    private func appearance(_ dark: Bool) async {
+    func appearance(_ dark: Bool) async {
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         await driver.pause(0.5)
     }
 
-    private func front(_ document: Document) async {
+    func front(_ document: Document) async {
         driver.window(document)?.makeKeyAndOrderFront(nil)
         if let view = document.editorController?.textView { driver.window(document)?.makeFirstResponder(view) }
         await driver.drain()
         await driver.pause(0.3)
     }
 
-    private func caret(at position: Int, in document: Document, length: Int = 0) async {
+    func caret(at position: Int, in document: Document, length: Int = 0) async {
         let view = driver.textView(document)
         view.setSelectedRange(NSRange(location: position, length: length))
         view.scrollRangeToVisible(view.selectedRange())
@@ -148,7 +151,7 @@ final class Tour {
     }
 
     /// The pointer over a point of the window, as a real move over it reaches the text view.
-    private func hover(at point: NSPoint, in document: Document) async {
+    func hover(at point: NSPoint, in document: Document) async {
         guard let window = driver.window(document),
               let event = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
                                              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -157,7 +160,7 @@ final class Tour {
         await driver.drain()
     }
 
-    private func close(_ document: Document) async {
+    func close(_ document: Document) async {
         if let window = driver.window(document), let sheet = window.attachedSheet { window.endSheet(sheet) }
         document.updateChangeCount(.changeCleared)
         document.close()
@@ -315,7 +318,7 @@ final class Tour {
         await driver.closeAll()
         await appearance(false)
 
-        await tour()
+        if only == "themes" { await themes() } else if only == "yours" { await yours() } else { await tour() }
 
         try? FileManager.default.removeItem(at: driver.folder)
         try? FileManager.default.removeItem(at: SeenStore.folder)
@@ -732,6 +735,8 @@ final class Tour {
         await contents()
         await tabRow()
         await mediaDrop()
+        await settings()
+        await phone()
     }
 
     /// Two pictures dropped from Finder on a note: copied next to it, each on its own line.
@@ -866,9 +871,18 @@ final class Tour {
     /// A right click in a table cell. The menu tracks the mouse in a loop of its own, so its picture is
     /// taken from a timer that runs in that loop; its items go in index.txt too.
     private func tableMenu(_ document: Document) async {
+        guard let window = driver.window(document) else { return miss("table-menu", "no window") }
+        let cell = driver.index(of: "Déjà vu |", in: document, offset: 2)
+        await caret(at: cell, in: document)
+        await menu("table-menu", "A right click in a table cell: its menu", at: driver.point(of: cell, in: document), in: window,
+                   .rightMouseDown, .rightMouseUp)
+    }
+
+    /// The menu a click there opens.
+    func menu(_ slug: String, _ what: String, at target: NSPoint, in window: NSWindow,
+              _ down: NSEvent.EventType = .leftMouseDown, _ up: NSEvent.EventType = .leftMouseUp) async {
         final class Shown: @unchecked Sendable { var taken = false; var items: [String] = []; var menu: NSMenu? }
         let shown = Shown()
-        let slug = "table-menu"
         let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil,
                                                               queue: nil) { note in
             MainActor.assumeIsolated {
@@ -878,8 +892,7 @@ final class Tour {
                 let timer = Timer(timeInterval: 0.6, repeats: false) { _ in
                     MainActor.assumeIsolated {
                         shown.items = menu.items.map { $0.isSeparatorItem ? "—" : $0.title }
-                        shown.taken = self.shoot(slug, "A right click in a table cell: its menu. Items: "
-                                                 + shown.items.joined(separator: ", "))
+                        shown.taken = self.shoot(slug, what + ". Items: " + shown.items.joined(separator: ", "))
                         menu.cancelTracking()
                     }
                 }
@@ -887,16 +900,12 @@ final class Tour {
             }
         }
         defer { NotificationCenter.default.removeObserver(observer) }
-        guard let window = driver.window(document) else { return miss(slug, "no window") }
-        let cell = driver.index(of: "Déjà vu |", in: document, offset: 2)
-        await caret(at: cell, in: document)
-        let target = driver.point(of: cell, in: document)
-        driver.postMouse(.rightMouseDown, at: target, in: window)
-        driver.postMouse(.rightMouseUp, at: target, in: window)
+        driver.postMouse(down, at: target, in: window)
+        driver.postMouse(up, at: target, in: window)
         await driver.drain()
         await driver.until(3) { shown.menu != nil && !shown.items.isEmpty }
         await driver.drain()
-        if shown.menu == nil { miss(slug, "a right click showed no menu") }
+        if shown.menu == nil { miss(slug, "the click showed no menu") }
     }
 
     // MARK: The files shown

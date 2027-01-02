@@ -87,7 +87,7 @@ extension StyleChecks {
             // Short columns keep their width: #, Rank and Agent are as wide in every window. In the
             // mono font, the # column is its header, " # ", wide.
             let edges = Array(lines[2].edges.prefix(4))
-            let natural = !face.isEmpty || abs(edges[1] - edges[0] - 4 * Theme.advance) < 0.5
+            let natural = !Theme.isMono || abs(edges[1] - edges[0] - 4 * Theme.advance) < 0.5
             record("\(face)two columns too wide, \(Int(width)) pt: the short columns keep their natural width",
                    lines[2].edges.count == 6 && natural && zip(edges, shortEdges ?? edges).allSatisfy { abs($0 - $1) < 0.3 }, "\(edges) at 520: \(shortEdges ?? [])")
             if shortEdges == nil { shortEdges = edges }
@@ -150,7 +150,7 @@ extension StyleChecks {
             }
         }
         // Old-layout totals (column 1 unshrunk at 860 pt; equal split in mono / starved col 2 in sans at 640 pt).
-        let oldBrandLines: [CGFloat: Int] = face.isEmpty ? [860: 16, 640: 9] : [860: 9, 640: 19]
+        let oldBrandLines: [CGFloat: Int] = Theme.isMono ? [860: 16, 640: 9] : [860: 9, 640: 19]
         for width: CGFloat in [860, 640] {
             guard let (doc, brandView) = editor(brand, width: width) else { record("\(face)2-column table at \(Int(width)) pt: loads", false, ""); continue }
             let result = holds(brandView, wrappedRows: 5)

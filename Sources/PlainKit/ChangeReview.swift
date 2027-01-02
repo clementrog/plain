@@ -175,13 +175,13 @@ extension ChangeMarks {
     }
 
     /// After the click that closed the bar: its room goes. The line clicked into stays where it
-    /// is on screen, though the room above it went.
-    func clickDone() {
+    /// is on screen, though the room above it went: the caret's, or that of the task just ticked.
+    func clickDone(on ticked: Int? = nil) {
         guard closeAfterClick else { return }
         closeAfterClick = false
         guard let view, let layout = view.layoutManager, let clip = view.enclosingScrollView?.contentView,
               let length = view.textStorage?.length, let line = cardLine else { return reviewChanged() }
-        let caret = view.selectedRange().location
+        let caret = ticked ?? view.selectedRange().location
         guard caret > line, caret < length else { return reviewChanged() }
         func onScreen() -> CGFloat {
             layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: caret), effectiveRange: nil).minY - view.visibleRect.minY
@@ -821,17 +821,20 @@ package final class ChangeCard: NSView {
     /// Drawn as the review panel's buttons are: Keep outlined on the page's colour, Put back quiet,
     /// each with its key in a cap.
     package override func draw(_ dirtyRect: NSRect) {
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        func pick(_ light: (CGFloat, CGFloat, CGFloat, CGFloat), _ night: (CGFloat, CGFloat, CGFloat, CGFloat)) -> NSColor {
-            let c = dark ? night : light
-            return NSColor(srgbRed: c.0 / 255, green: c.1 / 255, blue: c.2 / 255, alpha: c.3)
+        let dark = Theme.isDark(effectiveAppearance)
+        func pick(_ light: (CGFloat, CGFloat, CGFloat, CGFloat), _ night: (CGFloat, CGFloat, CGFloat, CGFloat),
+                  _ themed: (ThemeFile.Side) -> ThemeFile.Color) -> NSColor {
+            func color(_ c: (CGFloat, CGFloat, CGFloat, CGFloat)) -> NSColor {
+                NSColor(srgbRed: c.0 / 255, green: c.1 / 255, blue: c.2 / 255, alpha: c.3)
+            }
+            return Theme.pick(dark: dark, color(light), color(night), themed)
         }
-        let ink = pick((29, 29, 31, 1), (232, 232, 234, 1)), quiet = pick((94, 96, 102, 1), (164, 166, 171, 1))
-        let border = pick((27, 28, 31, 0.16), (255, 255, 255, 0.16)), cap = pick((27, 28, 31, 0.06), (255, 255, 255, 0.09))
+        let ink = pick((29, 29, 31, 1), (232, 232, 234, 1)) { $0.text }, quiet = pick((94, 96, 102, 1), (164, 166, 171, 1)) { $0.muted }
+        let border = pick((27, 28, 31, 0.16), (255, 255, 255, 0.16)) { $0.line }, cap = pick((27, 28, 31, 0.06), (255, 255, 255, 0.09)) { $0.code }
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
-        pick((255, 255, 255, 1), (40, 40, 42, 1)).setFill()
+        pick((255, 255, 255, 1), (40, 40, 42, 1)) { $0.panel }.setFill()
         shape.fill()
-        pick((27, 28, 31, 0.12), (255, 255, 255, 0.10)).setStroke()
+        pick((27, 28, 31, 0.12), (255, 255, 255, 0.10)) { $0.line }.setStroke()
         shape.stroke()
 
         func draw(_ text: String, _ font: NSFont, _ color: NSColor, x: CGFloat, struck: Bool = false) {
@@ -865,7 +868,7 @@ package final class ChangeCard: NSView {
         // Who, and which one.
         draw(info, Self.labelFont, quiet, x: x)
         let keep = NSBezierPath(roundedRect: keepRow.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-        NSColor.textBackgroundColor.setFill()
+        Theme.page.setFill()
         keep.fill()
         border.setStroke()
         keep.stroke()
@@ -904,34 +907,19 @@ package final class ChangeCard: NSView {
 
 extension Theme {
     /// The change in focus: its new words on this fill.
-    static let focusFill = NSColor(name: "plainFocusFill") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.247, green: 0.725, blue: 0.314, alpha: 0.22)
-            : NSColor(srgbRed: 0.176, green: 0.643, blue: 0.306, alpha: 0.16)
-    }
+    package static let focusFill = role(light: NSColor(srgbRed: 0.176, green: 0.643, blue: 0.306, alpha: 0.16),
+                                dark: NSColor(srgbRed: 0.247, green: 0.725, blue: 0.314, alpha: 0.22)) { $0.addedTint }
     /// The new words of every other change: a thin line under them.
-    static let addedUnderline = NSColor(name: "plainAddedUnderline") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.247, green: 0.725, blue: 0.314, alpha: 0.60)
-            : NSColor(srgbRed: 0.176, green: 0.643, blue: 0.306, alpha: 0.70)
-    }
+    package static let addedUnderline = role(light: NSColor(srgbRed: 0.176, green: 0.643, blue: 0.306, alpha: 0.70),
+                                     dark: NSColor(srgbRed: 0.247, green: 0.725, blue: 0.314, alpha: 0.60)) { $0.added.at(0.7) }
     /// The bar of a change not in focus.
-    static let quietBar = NSColor(name: "plainQuietBar") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.247, green: 0.725, blue: 0.314, alpha: 0.45)
-            : NSColor(srgbRed: 0.176, green: 0.643, blue: 0.306, alpha: 0.50)
-    }
+    package static let quietBar = role(light: NSColor(srgbRed: 0.176, green: 0.643, blue: 0.306, alpha: 0.50),
+                               dark: NSColor(srgbRed: 0.247, green: 0.725, blue: 0.314, alpha: 0.45)) { $0.added.at(0.5) }
     /// The old words of the change in focus, struck through, on a soft red fill.
-    static let removedFill = NSColor(name: "plainRemovedFill") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.937, green: 0.357, blue: 0.357, alpha: 0.14)
-            : NSColor(srgbRed: 0.820, green: 0.141, blue: 0.184, alpha: 0.10)
-    }
-    static let removedText = NSColor(name: "plainRemovedText") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.937, green: 0.541, blue: 0.541, alpha: 1)
-            : NSColor(srgbRed: 0.761, green: 0.208, blue: 0.247, alpha: 1)
-    }
+    package static let removedFill = role(light: NSColor(srgbRed: 0.820, green: 0.141, blue: 0.184, alpha: 0.10),
+                                  dark: NSColor(srgbRed: 0.937, green: 0.357, blue: 0.357, alpha: 0.14)) { $0.removedTint }
+    package static let removedText = role(light: NSColor(srgbRed: 0.761, green: 0.208, blue: 0.247, alpha: 1),
+                                  dark: NSColor(srgbRed: 0.937, green: 0.541, blue: 0.541, alpha: 1)) { $0.removed }
 }
 
 #endif

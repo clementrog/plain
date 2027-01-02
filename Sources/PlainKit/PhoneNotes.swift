@@ -80,15 +80,14 @@ extension PlainPhoneEditor {
         return content.notes.first { NSLocationInRange(character,$0.range) }
     }
     package func drawNoteMark(over room:CGRect,lineTop:CGFloat) {
-        let dark=traitCollection.userInterfaceStyle == .dark
         let body=CGRect(x:room.minX+2.5,y:lineTop+Theme.baseline-Theme.mono.capHeight/2-6,width:13,height:10)
         let bubble=UIBezierPath(roundedRect:body,cornerRadius:3)
         // The tail turns the same way as the body: the other way, the strip they share is left unpainted.
         bubble.move(to:CGPoint(x:body.minX+3,y:body.maxY-0.5))
         bubble.addLine(to:CGPoint(x:body.minX+7,y:body.maxY-0.5))
         bubble.addLine(to:CGPoint(x:body.minX+3,y:body.maxY+3));bubble.close()
-        (dark ? UIColor(red:0.98,green:0.76,blue:0.28,alpha:0.55) : UIColor(red:0.96,green:0.68,blue:0.10,alpha:0.50)).setFill();bubble.fill()
-        (dark ? UIColor(white:0.10,alpha:0.55) : UIColor(white:1,alpha:0.85)).setFill()
+        Theme.noteMark.setFill();bubble.fill()
+        Theme.noteMarkLines.setFill()
         UIRectFill(CGRect(x:body.minX+3,y:body.minY+3,width:7,height:1))
         UIRectFill(CGRect(x:body.minX+3,y:body.minY+6,width:5,height:1))
     }
@@ -97,8 +96,7 @@ extension PlainPhoneEditor {
             drawNoteMark(over:rect,lineTop:rect.minY)
             guard !note.isOnWholeBlock || activeNote == note.range.location,let marked=note.marked else { continue }
             let text=source as NSString
-            let dark=traitCollection.userInterfaceStyle == .dark
-            (dark ? UIColor(red:0.94,green:0.71,blue:0.33,alpha:0.85) : UIColor(red:0.89,green:0.64,blue:0.23,alpha:0.90)).setFill()
+            Theme.noteLine.setFill()
             var at=marked.location
             while at < NSMaxRange(marked) {
                 var start=0,end=0,contentsEnd=0
@@ -147,26 +145,26 @@ private final class PhoneNoteSheet:UIViewController,UITextFieldDelegate {
     init(text:String,context:String,isEditingNote:Bool,locked:String?) { initial=text;self.context=context;self.isEditingNote=isEditingNote;self.locked=locked;super.init(nibName:nil,bundle:nil) }
     required init?(coder:NSCoder) { fatalError("Use init") }
     override func viewDidLoad() {
-        super.viewDidLoad();view.backgroundColor = .textBackgroundColor
-        let cancel=UIButton(type:.system);cancel.setTitle("Cancel",for:.normal);cancel.titleLabel?.font = .systemFont(ofSize:16,weight:.medium);cancel.tintColor = .label
+        super.viewDidLoad();view.backgroundColor=Theme.page;view.tintColor=Theme.tint
+        let cancel=UIButton(type:.system);cancel.setTitle("Cancel",for:.normal);cancel.titleLabel?.font = .systemFont(ofSize:16,weight:.medium);cancel.tintColor=Theme.label
         cancel.addAction(UIAction { [weak self] _ in self?.dismiss(animated:true) },for:.touchUpInside)
-        let title=UILabel();title.text="Note";title.font = .systemFont(ofSize:20,weight:.bold);title.textAlignment = .center
-        let add=UIButton(type:.system);add.setTitle(isEditingNote ? "Done" : "Add",for:.normal);add.titleLabel?.font = .systemFont(ofSize:17,weight:.bold);add.tintColor = .label
+        let title=UILabel();title.text="Note";title.font = .systemFont(ofSize:20,weight:.bold);title.textColor=Theme.label;title.textAlignment = .center
+        let add=UIButton(type:.system);add.setTitle(isEditingNote ? "Done" : "Add",for:.normal);add.titleLabel?.font = .systemFont(ofSize:17,weight:.bold);add.tintColor=Theme.label
         add.addAction(UIAction { [weak self] _ in self?.finish() },for:.touchUpInside)
         copy.setTitle("Copy",for:.normal)
         copy.addAction(UIAction { [weak self] _ in UIPasteboard.general.string=self?.input.text },for:.touchUpInside)
         let row=UIStackView(arrangedSubviews:[cancel,title,add]);row.distribution = .equalCentering
-        label.text=locked ?? context;label.font = .systemFont(ofSize:15);label.textColor = .secondaryLabel;label.numberOfLines=2
-        input.text=initial;input.placeholder="Note for the agent";input.font = .systemFont(ofSize:17);input.delegate=self
+        label.text=locked ?? context;label.font = .systemFont(ofSize:15);label.textColor=Theme.secondary;label.numberOfLines=2
+        input.text=initial;input.font = .systemFont(ofSize:17);input.textColor=Theme.label;input.attributedPlaceholder=NSAttributedString(string:"Note for the agent",attributes:[.foregroundColor:Theme.placeholder]);input.delegate=self
         input.accessibilityIdentifier="note-input";input.returnKeyType = .done;input.autocorrectionType = .no;input.smartDashesType = .no;input.smartQuotesType = .no
         let field=UIStackView();field.spacing=12
         if locked != nil {
             cancel.setTitle("Close",for:.normal);add.isHidden=true
-            let note=UITextView();note.text=initial;note.isEditable=false;note.font=input.font;note.backgroundColor = .clear
+            let note=UITextView();note.text=initial;note.isEditable=false;note.font=input.font;note.textColor=Theme.label;note.backgroundColor = .clear
             note.accessibilityIdentifier="note-preview";field.addArrangedSubview(note)
         } else { field.addArrangedSubview(input) }
         if locked == nil && isEditingNote {
-            let trash=UIButton(type:.system);trash.setImage(UIImage(systemName:"trash"),for:.normal);trash.tintColor = .secondaryLabel;trash.accessibilityLabel="Delete Note"
+            let trash=UIButton(type:.system);trash.setImage(UIImage(systemName:"trash"),for:.normal);trash.tintColor=Theme.secondary;trash.accessibilityLabel="Delete Note"
             trash.widthAnchor.constraint(equalToConstant:44).isActive=true;trash.heightAnchor.constraint(equalToConstant:44).isActive=true
             trash.addAction(UIAction { [weak self] _ in self?.finish(delete:true) },for:.touchUpInside);field.addArrangedSubview(trash)
         }
@@ -184,7 +182,7 @@ private final class PhoneNoteSheet:UIViewController,UITextFieldDelegate {
     private func finish(delete:Bool=false) {
         guard locked == nil else { return }
         if let message=commit(delete ? nil : (input.text ?? "")) {
-            isModalInPresentation=true;label.text=message;label.textColor = .label;copy.isHidden=false
+            isModalInPresentation=true;label.text=message;label.textColor=Theme.label;copy.isHidden=false
             UIAccessibility.post(notification:.announcement,argument:message)
         } else { dismiss(animated:true) }
     }

@@ -33,6 +33,22 @@ struct BridgeResponse {
 struct FileVersion: Codable { let hash: String; let modified: Double }
 struct RecentFile: Codable { let path: String; let name: String; let place: String; let modified: Double; let bytes: Int }
 
+/// The folders the phone may open. Settings > iPhone on the Mac writes them, `PhoneBridge.swift` there; the bridge only reads.
+struct SharedFolders: Codable {
+    /// In the Mac's order, the home folder written `~`.
+    let folders: [String]
+    static let live = PairingToken.live.deletingLastPathComponent().appending(path:"folders.json")
+    /// Nothing at all when the list is gone or cannot be read.
+    static func read(at url:URL=live) -> [String] {
+        (try? JSONDecoder().decode(Self.self,from:Data(contentsOf:url)))?.folders ?? []
+    }
+    static func path(of folder:String) -> String? {
+        if folder.hasPrefix("/") { return folder }
+        guard folder == "~" || folder.hasPrefix("~/") else { return nil }
+        return FileManager.default.homeDirectoryForCurrentUser.path+folder.dropFirst()
+    }
+}
+
 /// File operations and write comparisons stay serial. Scans cannot hold up an open.
 final class BridgeFiles: @unchecked Sendable {
     let queue=DispatchQueue(label:"plain.bridge.files")
@@ -46,18 +62,21 @@ final class BridgeFiles: @unchecked Sendable {
     private var scanGeneration=0
     private var scanning=false
     private var scanTimer:DispatchSourceTimer?
-    let roots: [URL]
-    private var scan: (date:Date,files:[RecentFile])?
+    /// Asked for each request: a folder added or removed on the Mac counts from the next one on.
+    private let listed: @Sendable () -> [String]
+    /// Where the listed folders really are. One that is gone opens nothing.
+    var roots: [URL] { listed().compactMap { SharedFolders.path(of:$0).flatMap(Self.real).map { URL(fileURLWithPath:$0) } } }
+    private var scan: (date:Date,roots:[URL],files:[RecentFile])?
     static let extensions:Set<String>=["md","markdown","yml","yaml"]
     static let pruned:Set<String>=["node_modules",".git",".next","dist","build",".venv","vendor","Pods","DerivedData",".build","target",".worktrees"]
-    init(roots: [URL] = ["projects","clients",".claude/plans"].map { FileManager.default.homeDirectoryForCurrentUser.appending(path:$0) }) {
-        self.roots=roots.compactMap { Self.real($0.path).map { URL(fileURLWithPath:$0) } }
-    }
+    init(listed: @escaping @Sendable () -> [String] = { SharedFolders.read() }) { self.listed=listed }
+    convenience init(roots: [URL]) { let paths=roots.map(\.path);self.init(listed:{ paths }) }
     static func real(_ path:String) -> String? {
         guard let p=realpath(path,nil) else { return nil };defer { free(p) };return String(cString:p)
     }
     static func hash(_ bytes:Data) -> String { SHA256.hash(data:bytes).map { String(format:"%02x",$0) }.joined() }
-    func resolve(_ path:String) throws -> URL {
+    func resolve(_ path:String) throws -> URL { try resolve(path,in:roots) }
+    private func resolve(_ path:String,in roots:[URL]) throws -> URL {
         guard path.hasPrefix("/"), !path.contains("\0"), !path.split(separator:"/").contains(".."),
               Self.extensions.contains(URL(fileURLWithPath:path).pathExtension.lowercased()),
               let real=Self.real(path),Self.extensions.contains(URL(fileURLWithPath:real).pathExtension.lowercased()),
@@ -102,22 +121,26 @@ final class BridgeFiles: @unchecked Sendable {
         scanning=true
         let generation=scanGeneration
         scanQueue.async {
-            let result=self.coldScan(now:now)
+            let roots=self.roots,result=self.coldScan(now:now,in:roots)
             self.scanLock.lock();defer { self.scanLock.unlock() }
             self.scanning=false
-            if self.scanGeneration == generation { self.scan=(now,result) }
+            if self.scanGeneration == generation { self.scan=(now,roots,result) }
             else { self.startScanLocked(now:Date()) }
             self.scanLock.broadcast()
         }
     }
     func recents(now:Date=Date()) -> [RecentFile] {
+        let roots=self.roots
         scanLock.lock();defer { scanLock.unlock() }
+        // Other folders than the last scan went through: its list is not theirs.
+        if let scan,scan.roots != roots { self.scan=nil;scanGeneration += 1 }
         if scan == nil || now.timeIntervalSince(scan!.date) >= 60 { startScanLocked(now:now) }
         // Only a cold bridge waits. A rescan never removes the last finished result.
         while scan == nil { scanLock.wait() }
-        return scan!.files
+        return scan!.files.filter { file in roots.contains { file.path.hasPrefix($0.path+"/") } }
     }
-    func coldScan(now:Date=Date()) -> [RecentFile] {
+    func coldScan(now:Date=Date()) -> [RecentFile] { coldScan(now:now,in:roots) }
+    private func coldScan(now:Date,in roots:[URL]) -> [RecentFile] {
         var files:[String:RecentFile]=[:]
         let cutoff=now.addingTimeInterval(-14*86400).timeIntervalSince1970
         for root in roots {
@@ -143,7 +166,7 @@ final class BridgeFiles: @unchecked Sendable {
                     if type != DT_UNKNOWN { guard lstat(path,&st) == 0 else { continue } }
                     let date=Double(st.st_mtimespec.tv_sec)+Double(st.st_mtimespec.tv_nsec)/1_000_000_000
                     guard date >= cutoff,st.st_size <= PhoneDoor.maxBody,
-                          let canonical=try? resolve(path) else { continue }
+                          let canonical=try? resolve(path,in:roots) else { continue }
                     let relative=String(canonical.deletingLastPathComponent().path.dropFirst(root.deletingLastPathComponent().path.count+1))
                     files[canonical.path]=RecentFile(path:canonical.path,name:canonical.lastPathComponent,place:relative,modified:date,bytes:Int(st.st_size))
                 }
@@ -160,6 +183,7 @@ final class BridgeFiles: @unchecked Sendable {
             response.headers["Vary"]="Accept-Encoding"
             return response
         }
+        if components.path == "/v1/folders" { return try .json(SharedFolders(folders:listed())) }
         if components.path == "/v1/asset" { return try asset(head,components) }
         if components.path == "/v1/send" { dispatchPrecondition(condition:.onQueue(send.queue));return try send.handle(head,files:self) }
         let paths=components.queryItems?.filter { $0.name == "path" } ?? []

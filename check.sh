@@ -117,6 +117,18 @@ note "$(tail -1 logs/merge.log)"
 grep -E "^(FAIL|FAILED)" logs/handoff.log | tee -a logs/check.log
 note "$(tail -1 logs/handoff.log)"
 
+# The iPhone's way to this Mac's files, on and off, with stand-ins for launchctl, Tailscale and the bridge.
+# In made-up homes: this Mac's own bridge is neither read nor changed.
+"$BIN" --check-phone > logs/phone.log 2>&1 || failed="$failed phone"
+grep -E "^(FAIL|FAILED)" logs/phone.log | tee -a logs/check.log
+note "$(tail -1 logs/phone.log)"
+
+# The theme files: each reads, every word in it has the contrast it needs, a broken one says what is wrong, and
+# Plain's own colours are those of before.
+"$BIN" --check-themes > logs/themes.log 2>&1 || failed="$failed themes"
+grep -E "^(FAIL|FAILED)" logs/themes.log | tee -a logs/check.log
+note "$(tail -1 logs/themes.log)"
+
 # What an agent reads to report a problem: this build, the Mac, and the command to run. No window.
 # It goes to anyone's Mac, so it names no mail address.
 "$BIN" --feedback > logs/feedback.log 2>&1 || failed="$failed feedback"

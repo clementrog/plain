@@ -825,13 +825,13 @@ package final class ChangeMarks {
         hideLabel()
         let text = NSTextField(wrappingLabelWithString: Self.shown(removal.text))
         text.font = Theme.font
-        text.textColor = .labelColor
+        text.textColor = Theme.label
         text.preferredMaxLayoutWidth = 380
         var fields = [text]
         if view.isEditable {
             let hint = NSTextField(labelWithString: "Click to put it back")
             hint.font = .systemFont(ofSize: 11)
-            hint.textColor = .tertiaryLabelColor
+            hint.textColor = Theme.dim
             fields.append(hint)
         }
         let stack = NSStackView(views: fields)
@@ -897,9 +897,9 @@ private final class RemovedLabel: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let card = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-        NSColor.windowBackgroundColor.setFill()
+        Theme.own(.windowBackgroundColor, Theme.panel).setFill()
         card.fill()
-        NSColor.separatorColor.setStroke()
+        Theme.line.setStroke()
         card.lineWidth = 1
         card.stroke()
     }
@@ -907,17 +907,11 @@ private final class RemovedLabel: NSView {
 
 extension Theme {
     /// The bar of the change in focus.
-    static let changeBar = NSColor(name: "plainChangeBar") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.247, green: 0.725, blue: 0.314, alpha: 1)
-            : NSColor(srgbRed: 0.176, green: 0.643, blue: 0.306, alpha: 1)
-    }
+    package static let changeBar = role(light: NSColor(srgbRed: 0.176, green: 0.643, blue: 0.306, alpha: 1),
+                                dark: NSColor(srgbRed: 0.247, green: 0.725, blue: 0.314, alpha: 1)) { $0.added }
     /// The dash of lines only removed.
-    static let removedMark = NSColor(name: "plainRemovedMark") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.937, green: 0.357, blue: 0.357, alpha: 1)
-            : NSColor(srgbRed: 0.820, green: 0.141, blue: 0.184, alpha: 1)
-    }
+    package static let removedMark = role(light: NSColor(srgbRed: 0.820, green: 0.141, blue: 0.184, alpha: 1),
+                                  dark: NSColor(srgbRed: 0.937, green: 0.357, blue: 0.357, alpha: 1)) { $0.removed }
 }
 
 // MARK: What a host app sets and reads

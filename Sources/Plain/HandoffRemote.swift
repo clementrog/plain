@@ -24,11 +24,27 @@ struct RemoteOrigin: Equatable {
 
     /// The ssh host, display name and Rex folder name. The checks supply their own configuration.
     nonisolated(unsafe) static var otherMac: () -> (host: String, mac: String, rex: String)? = {
-        guard let setting = UserDefaults.standard.dictionary(forKey: "OtherMac"),
+        guard !Checks.running, let setting = UserDefaults.standard.dictionary(forKey: "OtherMac"),
               let host = setting["host"] as? String, !host.isEmpty,
               let name = setting["name"] as? String, !name.isEmpty,
               let rex = setting["rex"] as? String, !rex.isEmpty else { return nil }
         return (host, name, rex)
+    }
+
+    /// Settings > Agents > Your other Mac. Nil takes it out. A check run stores nothing.
+    static func setOtherMac(_ new: (host: String, mac: String, rex: String)?) {
+        if Checks.running {
+            otherMac = { new }
+        } else if let new {
+            UserDefaults.standard.set(["host": new.host, "name": new.mac, "rex": new.rex], forKey: "OtherMac")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "OtherMac")
+        }
+    }
+
+    /// The Rex folder name of a Mac with this name: rex-float writes a dash for what it keeps out of a folder's name.
+    static func rexFolder(forName name: String) -> String {
+        name.replacingOccurrences(of: #"[^\w.-]"#, with: "-", options: .regularExpression)
     }
 
     /// rex-float's folder of synced copies on this Mac.
@@ -86,6 +102,9 @@ enum Remote {
     static func ssh(_ host: String, _ script: String, input: Data? = nil, connectTimeout: Int = 8) -> Result {
         Delivery.runner(Command(tool: "ssh", arguments: ["-o", "BatchMode=yes", "-o", "ConnectTimeout=\(connectTimeout)", host, script], input: input))
     }
+
+    /// Whether ssh gets in, within seconds and without a question. Off the main thread.
+    static func isReachable(_ host: String) -> Bool { ssh(host, "true", connectTimeout: 4).status == 0 }
 
     /// What the other Mac's Plain answered.
     struct Reply {

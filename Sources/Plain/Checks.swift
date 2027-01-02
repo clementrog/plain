@@ -21,6 +21,8 @@ enum Checks {
         case "--check-seen": check = SeenChecks.run
         case "--check-merge": check = MergeChecks.run
         case "--check-handoff": check = HandoffChecks.run
+        case "--check-phone": check = PhoneChecks.run
+        case "--check-themes": check = ThemeChecks.run
         case "--render-shortcuts": check = renderShortcuts
         case "--feedback": check = About.printFeedback
         default: return nil
@@ -143,16 +145,29 @@ enum Checks {
         return true
     }
 
-    /// Plain --render in.md out.png [--caret N] [--dark] [--sans] [--width W] [--max-height H] [--top-line N]
-    ///     [--baseline old.md [--hover N]] [--note N] [--embed N]
+    /// The font of a picture or a dump: `serif`, `rounded` or the name of a family. `--size` is its size.
+    private static func useFont(_ arguments: [String]) {
+        if arguments.contains("--sans") { Theme.use(.sans) }
+        if let name = option("--font", in: arguments) { Theme.use(Theme.Face(rawValue: name)) }
+        if let size = option("--size", in: arguments).flatMap({ Double($0) }) { Theme.use(size: size) }
+    }
+
+    /// Plain --render in.md out.png [--caret N] [--dark] [--sans | --font name] [--width W] [--max-height H] [--top-line N]
+    ///     [--baseline old.md [--hover N]] [--note N] [--embed N] [--theme file.plaintheme]
     static func render(_ arguments: [String]) -> Int32 {
         guard arguments.count >= 2 else {
-            print("usage: Plain --render in.md out.png [--caret N] [--dark] [--sans] [--in-pane] [--width W] [--max-height H] [--top-line N] "
-                  + "[--baseline old.md [--hover N]] [--note N] [--embed N]")
+            print("usage: Plain --render in.md out.png [--caret N] [--dark] [--sans | --font name] [--in-pane] [--width W] [--max-height H] [--top-line N] "
+                  + "[--baseline old.md [--hover N]] [--note N] [--embed N] [--theme file.plaintheme]")
             return 2
         }
-        if arguments.contains("--sans") { Theme.use(.sans) }
+        useFont(arguments)
         Theme.inPane = arguments.contains("--in-pane")
+        if let path = option("--theme", in: arguments) {
+            do { PlainEditorView.theme = try ThemeFile(Data(contentsOf: URL(fileURLWithPath: path))) } catch {
+                print("\((path as NSString).lastPathComponent): \((error as? ThemeFile.Problem)?.description ?? error.localizedDescription)")
+                return 1
+            }
+        }
         let dark = arguments.contains("--dark")
         let width = CGFloat(Double(option("--width", in: arguments) ?? "") ?? 760)
         let maxHeight = CGFloat(Double(option("--max-height", in: arguments) ?? "") ?? 2400)
@@ -232,20 +247,20 @@ enum Checks {
         }
         let changes = editor.baseline == nil ? "" : "\(editor.changeCount) changes  "
         let unchanged = document.bytesForSave() == (try? Data(contentsOf: URL(fileURLWithPath: arguments[0])))
-        print("RENDER: \(arguments[1])  \(Int(width))x\(Int(height)) pt  \(dark ? "dark" : "light")  \(Theme.face == .sans ? "sans" : "mono")  "
+        print("RENDER: \(arguments[1])  \(Int(width))x\(Int(height)) pt  \(dark ? "dark" : "light")  \(Theme.face.rawValue)  "
               + changes + "text unchanged \(unchanged)")
         return unchanged ? 0 : 1
     }
 
-    /// Plain --dump in.md [--caret N] [--width W] [--sans] [--baseline old.md]
+    /// Plain --dump in.md [--caret N] [--width W] [--sans | --font name] [--baseline old.md]
     /// Line by line: the text left visible, then the style of each run. With a baseline, then each change:
     /// its lines, the text tinted green (+) and what each red mark holds (-), at its place and length.
     static func dump(_ arguments: [String]) -> Int32 {
         guard let path = arguments.first else {
-            print("usage: Plain --dump in.md [--caret N] [--width W] [--sans] [--baseline old.md]")
+            print("usage: Plain --dump in.md [--caret N] [--width W] [--sans | --font name] [--baseline old.md]")
             return 2
         }
-        if arguments.contains("--sans") { Theme.use(.sans) }
+        useFont(arguments)
         let width = CGFloat(Double(option("--width", in: arguments) ?? "") ?? 760)
         guard let (document, editor) = offscreen(path: path, width: width) else { return 1 }
         if let caret = option("--caret", in: arguments).flatMap({ Int($0) }) { editor.textView.arm(caret: caret) }

@@ -2,7 +2,8 @@ import AppKit
 import CryptoKit
 import PlainKit
 
-/// `Plain --pane file.md`: Plain's own editor in a terminal pane, for Rex. The document and its view are
+/// `Plain --pane file.md`: Plain's own editor in a terminal pane, in Rex and in any terminal that shows
+/// pictures. The document and its view are
 /// those of a tab of the app, in a window that is never put on screen: the page is drawn into a picture
 /// the terminal shows, and what is typed and clicked in the terminal goes to the view. Nothing here may
 /// open a window, an alert or a menu, which nobody would see: questions are asked in the status line.
@@ -24,6 +25,12 @@ import PlainKit
             print("Plain --pane runs in a terminal pane")
             return 1
         }
+        // The same program, by a path outside the app's own (see build.sh). By that one macOS takes this process for
+        // Plain, which then cannot be opened, from Finder or a terminal, until the pane closes.
+        if Bundle.main.bundlePath.hasSuffix(".app") {
+            let words = [Bundle.main.bundlePath + "/Contents/Resources/Pane/Contents/MacOS/Plain", "--pane"] + arguments
+            execv(words[0], words.map { strdup($0) } + [nil])
+        }
         // Before there is an application: this process never has a Dock icon nor comes forward.
         (CFBundleGetInfoDictionary(CFBundleGetMainBundle()) as NSDictionary as? NSMutableDictionary)?["LSBackgroundOnly"] = "1"
         NSApplication.shared.setActivationPolicy(.prohibited)
@@ -32,7 +39,7 @@ import PlainKit
         defer { ProcessInfo.processInfo.endActivity(activity) }
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
         // The font and the size chosen in Plain, also in the dev build, which has settings of its own.
-        let settings = UserDefaults(suiteName: "com.clementrog.plain") ?? .standard
+        let settings = (CodeApp.isDev ? UserDefaults(suiteName: "com.clementrog.plain") : nil) ?? .standard
         Theme.use(Fonts.stored(in: settings))
         Theme.use(size: Fonts.storedSize(in: settings))
         // Who wrote which file, for Send.
@@ -90,16 +97,29 @@ import PlainKit
 
     /// Until the pane closes. Gives what went wrong, if it could not start.
     private func live() -> String? {
-        layOut()
-        guard screen != nil else { return "this terminal does not say its size in pixels" }
-        // A picture of one pixel, the look, then the word that all was read.
-        guard let probe = PaneScreen.file({ write($0, [UInt8](repeating: 255, count: 4), 4) == 4 }) else { return "no room in the temporary folder" }
-        PaneTerminal.write(PaneScreen.send(probe, id: 1, width: 1, height: 1, action: "q") + "\u{1B}[?996n" + Self.askBackground + "\u{1B}[5n")
+        let pixel = [UInt8](repeating: 255, count: 4)
+        // A picture of one pixel, the look, the mouse in pixels, the keyboard, its name, then the word that
+        // all was read.
+        guard let probe = PaneScreen.file({ write($0, pixel, 4) == 4 }) else { return "no room in the temporary folder" }
+        measure()
+        PaneTerminal.write(PaneScreen.send(probe, id: 1, width: 1, height: 1, action: "q") + "\u{1B}[?996n" + Self.askBackground + "\u{1B}[?1016$p\u{1B}[?u\u{1B}[>q\u{1B}[5n")
         listen()
-        let patience = Date().addingTimeInterval(3)
-        while !answered, !done, Date() < patience { RunLoop.main.run(mode: .default, before: patience) }
+        func wait() {
+            let patience = Date().addingTimeInterval(3)
+            while !answered, !done, Date() < patience { RunLoop.main.run(mode: .default, before: patience) }
+        }
+        wait()
         unlink(probe)
-        guard showsPictures else { return "this terminal does not show pictures (the Kitty graphics protocol). Rex does." }
+        if !showsPictures, !done {
+            // None from a file: the same in the codes themselves.
+            (way, answered) = (.inline, false)
+            PaneTerminal.write(PaneScreen.send(pixel, "a=q,i=1,s=1,v=1") + "\u{1B}[5n")
+            wait()
+        }
+        if inCode || version.hasPrefix("WezTerm") { way = .cells }
+        if way != .files { layOut() }
+        guard showsPictures else { return noPictures }
+        guard screen != nil else { return "this terminal does not say its size in pixels, which Plain needs to draw its page" }
         started = true
         while !done { autoreleasepool { _ = RunLoop.main.run(mode: .default, before: .distantFuture) } }
         // A send under way ends first: no line is left typed in an agent's pane, without its Return.
@@ -117,6 +137,21 @@ import PlainKit
     }
 
     private var showsPictures = false, started = false
+    private var way = PaneScreen.Way.files
+    /// The terminal's name, when it tells it.
+    private var version = ""
+    /// VS Code, Cursor and the others made from it.
+    private var inCode: Bool { version.hasPrefix("xterm.js") }
+
+    /// Why there is no page, and what to do about it.
+    private var noPictures: String {
+        let environment = ProcessInfo.processInfo.environment
+        if environment["TMUX"] != nil { return "tmux does not let Plain's page through. Run this outside tmux." }
+        if inCode || environment["TERM_PROGRAM"] == "vscode" {
+            return "pictures are off in this terminal, and Plain's page is one. Turn on terminal.integrated.enableImages in the settings, then run this in a new terminal."
+        }
+        return "this terminal does not show pictures, and Plain's page is one. Ghostty, iTerm2, kitty, WezTerm, Rex and VS Code show them."
+    }
     private var answered = false { didSet { if answered { leaveLoop() } } }
     private var done = false { didSet { leaveLoop() } }
     /// The terminal is gone: nothing more can be written to it.
@@ -134,7 +169,7 @@ import PlainKit
             signal(name, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: name, queue: .main)
             source.setEventHandler { MainActor.assumeIsolated { [weak self] in
-                if name == SIGWINCH { self?.layOut() } else { self?.closedFromOutside() }
+                if name == SIGWINCH { self?.measure() } else { self?.closedFromOutside() }
             } }
             source.resume()
             signals.append(source)
@@ -148,7 +183,9 @@ import PlainKit
             while true {
                 let count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
                 if count < 0, errno == EINTR { continue }
-                let new = count > 0 ? reader.read(buffer[..<count]) : [.closed]
+                var new = count > 0 ? reader.read(buffer[..<count]) : [.closed]
+                var more = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+                if reader.endsInEscape, poll(&more, 1, 50) == 0 { new.append(reader.escape()) }
                 RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { self?.take(new) } }
                 if count <= 0 { return }
             }
@@ -177,13 +214,34 @@ import PlainKit
     private var recoloured = false
     private static let askBackground = "\u{1B}]11;?\u{1B}\\"
 
+    /// One cell in pixels, as the terminal says when asked.
+    private var cell: (width: Int, height: Int)?
+
+    /// A new size. When its pixels are not those of its cells (none is told, or a part of a cell is left at
+    /// the edge, as in Ghostty), the terminal is asked for those of one cell, and the page follows.
+    private func measure() {
+        if let pane = PaneTerminal.size(), pane.width == 0 || pane.width % pane.columns != 0 || pane.height % pane.rows != 0 {
+            PaneTerminal.write("\u{1B}[16t")
+        } else {
+            cell = nil
+        }
+        layOut()
+    }
+
     /// The page fills the pane, less one row for the status.
     private func layOut() {
         guard let pane = PaneTerminal.size() else { return }
+        var cell = self.cell.map { (width: Double($0.width), height: Double($0.height)) }
+        if pane.width >= pane.columns, pane.height >= pane.rows, cell == nil || inCode {
+            cell = (Double(pane.width) / Double(pane.columns), Double(pane.height) / Double(pane.rows))
+            // Whole ones, but in VS Code.
+            if !inCode { cell = (cell!.width.rounded(.down), cell!.height.rounded(.down)) }
+        }
+        guard let cell else { return }
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let plainest: UInt8 = dark ? 0 : 255
-        screen = PaneScreen(columns: pane.columns, rows: max(1, pane.rows - 1), cell: pane.cell,
-                            background: background ?? PaneScreen.Color(red: plainest, green: plainest, blue: plainest))
+        screen = PaneScreen(columns: pane.columns, rows: max(1, pane.rows - 1), cell: cell,
+                            background: background ?? PaneScreen.Color(red: plainest, green: plainest, blue: plainest), way: way, points: inCode)
         guard let screen else { return }
         let place = document.editorController?.place()
         window.setContentSize(NSSize(width: ceil(screen.size.width), height: ceil(screen.size.height)))
@@ -225,8 +283,8 @@ import PlainKit
         if !codes.isEmpty || fresh {
             frameSent = Date()
             // The cursor is not drawn, but what is composed (an accent, a word in Japanese) shows at it.
-            let row = min(max(Int(caret.minY * screen.scale) / screen.cell.height, 0), screen.rows - 1)
-            let column = min(max(Int(caret.minX * screen.scale) / screen.cell.width, 0), screen.columns - 1)
+            let row = min(max(Int(caret.minY * screen.scale / screen.cell.height), 0), screen.rows - 1)
+            let column = min(max(Int(caret.minX * screen.scale / screen.cell.width), 0), screen.columns - 1)
             let clear = fresh ? "\u{1B}_Ga=d,d=A,q=2\u{1B}\\\u{1B}[2J" : ""
             if fresh { (fresh, status) = (false, "") }
             PaneTerminal.write("\u{1B}[?2026h" + clear + codes + "\u{1B}[\(row + 1);\(column + 1)H\u{1B}[?2026l\u{1B}[5n")
@@ -301,9 +359,12 @@ import PlainKit
         var name = Self.plain(document.fileURL?.lastPathComponent ?? "")
         let columns = screen.columns, room = columns - name.count - state.count - 6
         // What may stand at the right, with its keys or without.
-        let words = [("⌃N", "Note", "ctrl+n"), ("⌃G", "Send", "ctrl+g")]
+        var words = [("⌃N", "Note", "ctrl+n"), ("⌃G", "Send", "ctrl+g")]
+        if inCode { words.append(("⌃W", "Close", "ctrl+w")) }
         let short = words.map(\.1).joined(separator: "  ").count, long = short + 3 * words.count
         var line = "", used = 0
+        // Dim is as good as white on a light page in VS Code: its grey.
+        let (dim, plain) = inCode ? ("\u{1B}[90m", "\u{1B}[39m") : ("\u{1B}[2m", "\u{1B}[22m")
         buttons = []
         if let question {
             // The keys that answer are always in view: what gives way is the text before them.
@@ -325,14 +386,14 @@ import PlainKit
             let space = columns - state.count - said.count - short - 6
             if note == nil, name.count > space, space >= 8 { name = name.prefix(space - 1) + "…" }
             used = 3 + name.count + state.count + said.count
-            line = used <= columns ? "\u{1B}[1m \(name)\u{1B}[22;2m  \(state)\u{1B}[22m" + said : String(" \(name)  \(state)".prefix(columns))
+            line = used <= columns ? "\u{1B}[1m \(name)\u{1B}[22m\(dim)  \(state)\(plain)" + said : String(" \(name)  \(state)".prefix(columns))
             let width = used + 3 + long <= columns ? long : short
             if used + 3 + width <= columns {
                 var at = columns - 1 - width
                 line += String(repeating: " ", count: at - used)
                 for (index, word) in words.enumerated() {
                     let key = width == long ? word.0 + " " : "", length = key.count + word.1.count
-                    line += (index > 0 ? "  " : "") + (key.isEmpty ? "" : "\u{1B}[2m\(key)\u{1B}[22m") + word.1
+                    line += (index > 0 ? "  " : "") + (key.isEmpty ? "" : dim + key + plain) + word.1
                     buttons.append((at - 1..<at + length + 1, word.2))
                     at += length + 2
                 }
@@ -357,7 +418,7 @@ import PlainKit
     private var released = false
     /// The next turn of the loop takes one more.
     private var pumping = false
-    private var mouse = (x: 0, y: 0, shift: false)
+    private var mouse = (x: 0, y: 0, shift: false), mouseInCells = false
     private var clicks = (count: 0, at: Date.distantPast, x: 0, y: 0)
 
     private func take(_ new: [PaneInput]) {
@@ -370,13 +431,28 @@ import PlainKit
             case .background(let color):
                 guard color != background || recoloured else { continue }
                 (background, recoloured) = (color, false)
+                // It says more than light or dark does: Ghostty's own is dark, and it says light on a light Mac.
+                look(dark: color.isDark)
                 layOut()
             case .picture(let word) where !started: showsPictures = word == "OK"
             case .picture(let word) where word != "OK": picturesLost()
             case .picture: break
+            case .cells:
+                // iTerm2 says it never tells pixels, and once asked to, it tells points.
+                PaneTerminal.write("\u{1B}[?1016l\u{1B}[?1006h")
+                mouseInCells = true
+            case .cell(let width, let height):
+                guard cell == nil || cell! != (width, height) else { continue }
+                cell = (width, height)
+                layOut()
+            case .version(let name): version = name
             case .closed:
                 gone = true
                 return closedFromOutside()
+            case .mouse(let kind, let x, let y, let shift, let held) where mouseInCells:
+                // The middle of the cell.
+                guard let cell = screen?.cell else { continue }
+                waiting.append(.mouse(kind, x: Int((Double(x) + 0.5) * cell.width), y: Int((Double(y) + 0.5) * cell.height), shift: shift, held: held))
             default: waiting.append(input)
             }
         }
@@ -389,7 +465,7 @@ import PlainKit
         if tracking {
             guard !released else { return }
             // The button is up as soon as anything else happens: a lost release never holds the keyboard.
-            if case .mouse(let kind, let x, let y, let shift) = input, kind != .down {
+            if case .mouse(let kind, let x, let y, let shift, _) = input, kind != .down {
                 waiting.removeFirst()
                 mouse = (x, y, shift)
                 released = kind == .up
@@ -400,14 +476,15 @@ import PlainKit
             }
         } else {
             waiting.removeFirst()
-            if case .mouse(.down, _, _, _) = input { pumpNext() }
+            if case .mouse(.down, _, _, _, _) = input { pumpNext() }
             if case .wheel(var rows) = input {
                 // All that came of a scroll is one step.
                 while case .wheel(let more)? = waiting.first {
                     rows += more
                     waiting.removeFirst()
                 }
-                scroll(rows)
+                // VS Code tells a third of the way the fingers went, as most programs go three lines at a time.
+                scroll(inCode ? rows * 3 : rows)
             } else {
                 screen?.arrive()
                 scrolled = 0
@@ -432,9 +509,9 @@ import PlainKit
 
     private func handle(_ input: PaneInput) {
         // A click in the last row is the key it stands for.
-        if case .mouse(.down, let x, let y, _) = input, let screen, y >= screen.rows * screen.cell.height {
+        if case .mouse(.down, let x, let y, _, _) = input, let screen, Double(y) >= Double(screen.rows) * screen.cell.height {
             message = nil
-            if let button = buttons.first(where: { $0.columns.contains(x / screen.cell.width) }) { handle(.key(button.key)) }
+            if let button = buttons.first(where: { $0.columns.contains(Int(Double(x) / screen.cell.width)) }) { handle(.key(button.key)) }
             return
         }
         if let question {
@@ -464,10 +541,10 @@ import PlainKit
         case .key(let name):
             message = nil
             press(name)
-        case .mouse(.down, let x, let y, let shift):
+        case .mouse(.down, let x, let y, let shift, let held):
             guard let screen else { return }
             message = nil
-            let again = clicks.at.timeIntervalSinceNow > -NSEvent.doubleClickInterval && abs(clicks.x - x) + abs(clicks.y - y) < screen.cell.height / 2
+            let again = clicks.at.timeIntervalSinceNow > -NSEvent.doubleClickInterval && abs(clicks.x - x) + abs(clicks.y - y) < Int(screen.cell.height) / 2
             clicks = (again ? clicks.count + 1 : 1, Date(), x, y)
             mouse = (x, y, shift)
             guard let down = event(.leftMouseDown) else { return }
@@ -479,10 +556,12 @@ import PlainKit
             }
             let copies = textView.copyBoard.changeCount
             // A press on the selection would begin a drag of its text, which only a window can do.
-            if clicks.count == 1, !shift { typed.setSelectedRange(NSRange(location: typed.selectedRange().location, length: 0)) }
+            // One on a task's box, with no key held, ticks it and leaves the selection as it is.
+            let onBox = !shift && !held && textView.pageField == nil && textView.taskBox(at: textView.convert(down.locationInWindow, from: nil)) != nil
+            if clicks.count == 1, !shift, !onBox { typed.setSelectedRange(NSRange(location: typed.selectedRange().location, length: 0)) }
             NSApp.discardEvents(matching: [.leftMouseDragged, .leftMouseUp], before: nil)
             (tracking, released) = (true, false)
-            if let field = textView.pageField { field.input.mouseDown(with: down) } else { textView.paneMouseDown(with: down) }
+            if let field = textView.pageField { field.input.mouseDown(with: down) } else { textView.paneMouseDown(with: down, onBox: onBox) }
             tracking = false
             if textView.copyBoard.changeCount != copies, let code = textView.copyBoard.string(forType: .string) { copied(code) }
         case .focus(let on):
@@ -492,14 +571,22 @@ import PlainKit
             // Another theme may be as light or as dark as the last: nothing tells.
             if on { PaneTerminal.write(Self.askBackground) }
         case .dark(let dark):
-            // The window's own, not only the app's: macOS may change its theme at the same moment, and the
-            // window, never on screen, then went on with the old one: white text on a light page.
-            let look = NSAppearance(named: dark ? .darkAqua : .aqua)
-            (NSApp.appearance, window.appearance, recoloured) = (look, look, true)
-            if background == nil { layOut() }
-            PaneTerminal.write(Self.askBackground)
+            recoloured = true
+            if background == nil {
+                look(dark: dark)
+                layOut()
+            }
+            // At the start it was asked already, and an answer that comes once Plain is gone would stay in the shell.
+            if started { PaneTerminal.write(Self.askBackground) }
         default: break
         }
+    }
+
+    /// The window's own, not only the app's: macOS may change its theme at the same moment, and the
+    /// window, never on screen, then went on with the old one: white text on a light page.
+    private func look(dark: Bool) {
+        let look = NSAppearance(named: dark ? .darkAqua : .aqua)
+        (NSApp.appearance, window.appearance) = (look, look)
     }
 
     /// A key's name, for a question: a letter typed is one too.
@@ -514,7 +601,7 @@ import PlainKit
     private func event(_ type: NSEvent.EventType) -> NSEvent? {
         guard let screen else { return nil }
         // A terminal keeps the pointer inside the pane: at its top edge, a drag goes on above the page.
-        let y = type == .leftMouseDragged && mouse.y <= 0 ? -screen.cell.height : mouse.y
+        let y = type == .leftMouseDragged && mouse.y <= 0 ? -Int(screen.cell.height) : mouse.y
         let point = editor.convert(NSPoint(x: CGFloat(mouse.x) / screen.scale, y: CGFloat(y) / screen.scale), to: nil)
         return NSEvent.mouseEvent(with: type, location: point, modifierFlags: mouse.shift ? .shift : [],
                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
@@ -531,7 +618,7 @@ import PlainKit
         textView.userScrolled()
         let clip = editor.contentView, before = clip.bounds.origin.y
         var bounds = clip.bounds
-        bounds.origin.y += CGFloat(rows * screen.cell.height) / screen.scale
+        bounds.origin.y += CGFloat(rows) * screen.cell.height / screen.scale
         var origin = clip.constrainBoundsRect(bounds).origin
         origin.y = (origin.y * screen.scale).rounded() / screen.scale
         clip.scroll(to: origin)
@@ -557,6 +644,8 @@ import PlainKit
         case "ctrl+g", "shift+cmd+d": send()
         case "ctrl+s", "cmd+s": if keepNote() { save() }
         case "ctrl+q", "cmd+q", "cmd+w": close()
+        // VS Code keeps ctrl+q.
+        case "ctrl+w" where inCode: close()
         case "ctrl+z", "cmd+z": act { undo?.undo() }
         case "ctrl+shift+z", "shift+cmd+z", "ctrl+y": act { undo?.redo() }
         case "ctrl+c", "cmd+c": copySelection()
@@ -734,9 +823,16 @@ import PlainKit
         if range.length > 0 { copied((typed.string as NSString).substring(with: range)) }
     }
 
-    /// To the clipboard of the device that shows the terminal, not this Mac's.
+    /// To the clipboard of the device that shows the terminal, which may not be this Mac.
     private func copied(_ text: String) {
-        PaneTerminal.write("\u{1B}]52;c;\(Data(text.utf8).base64EncodedString())\u{1B}\\")
+        // iTerm2 refuses a copy from a program unless its settings allow it, and stops drawing under the
+        // notice that says so. On this Mac there is no need to ask it.
+        if version.hasPrefix("iTerm2"), ProcessInfo.processInfo.environment["SSH_CONNECTION"] == nil {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        } else {
+            PaneTerminal.write("\u{1B}]52;c;\(Data(text.utf8).base64EncodedString())\u{1B}\\")
+        }
         message = "Copied"
     }
 

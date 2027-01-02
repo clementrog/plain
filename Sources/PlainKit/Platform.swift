@@ -20,6 +20,7 @@ extension UIFont {
     }
 }
 extension UIColor {
+    convenience init(_ color: ThemeFile.Color) { self.init(red:color.red,green:color.green,blue:color.blue,alpha:color.alpha) }
     var alphaComponent: CGFloat { cgColor.alpha }
     static var textColor: UIColor { .label }
     static var textBackgroundColor: UIColor { UIColor { $0.userInterfaceStyle == .dark ? UIColor(red:21/255,green:29/255,blue:45/255,alpha:1) : .white } }

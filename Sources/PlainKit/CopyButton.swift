@@ -34,12 +34,12 @@ package enum CopyButton {
             square.fill()
             NSGraphicsContext.current?.restoreGraphicsState()
         } else {
-            NSColor.textBackgroundColor.setFill()
+            Theme.page.setFill()
             square.fill()
         }
-        (hovered ? NSColor.quaternaryLabelColor : Theme.codeBlockBackground).setFill()
+        (hovered ? Theme.codeBackground : Theme.codeBlockBackground).setFill()
         square.fill()
-        let color: NSColor = hovered || copied ? .labelColor : Theme.copyIcon
+        let color: NSColor = hovered || copied ? Theme.label : Theme.copyIcon
         guard let image = symbol(copied ? "checkmark" : "doc.on.doc", color: color) else { return }
         let size = image.size
         let place = NSRect(x: (rect.midX - size.width / 2).rounded(), y: (rect.midY - size.height / 2).rounded(),
@@ -48,7 +48,7 @@ package enum CopyButton {
     }
 #else
     static func draw(in rect: CGRect, hovered: Bool, copied: Bool) {
-        let image=UIImage(systemName: copied ? "checkmark" : "doc.on.doc",withConfiguration:UIImage.SymbolConfiguration(pointSize:12))?.withTintColor(.secondaryLabel,renderingMode:.alwaysOriginal)
+        let image=UIImage(systemName: copied ? "checkmark" : "doc.on.doc",withConfiguration:UIImage.SymbolConfiguration(pointSize:12))?.withTintColor(Theme.secondary,renderingMode:.alwaysOriginal)
         image?.draw(in:rect.insetBy(dx:3,dy:3))
     }
 #endif

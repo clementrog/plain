@@ -184,7 +184,7 @@ package final class Mention {
         package let panel: NSPanel
         package let table = Table()
         /// What the panel holds, or the page itself in a terminal pane.
-        private let back: NSView
+        private let back: Back
         private let scroll = NSScrollView()
         private let note = NSTextField(labelWithString: "")
         private var rows: [Row] = []
@@ -197,8 +197,7 @@ package final class Mention {
         init(width: CGFloat = 420, maxRows: Int = 10, inPage: Bool = false) {
             self.width = width
             self.maxRows = maxRows
-            // The page is a picture: nothing behind the list shows through it there.
-            back = inPage ? Commands.Box(radius: 10, fill: Commands.Paint.back, border: Commands.Paint.border) : NSVisualEffectView()
+            back = Back(inPage: inPage)
             panel = Panel(contentRect: NSRect(x: 0, y: 0, width: width, height: 40),
                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
             super.init()
@@ -207,16 +206,7 @@ package final class Mention {
             panel.hasShadow = true
             panel.isReleasedWhenClosed = false
             panel.hidesOnDeactivate = true
-            if let back = back as? NSVisualEffectView {
-                back.material = .popover
-                back.state = .active
-                back.wantsLayer = true
-                back.layer?.cornerRadius = 10
-                back.layer?.masksToBounds = true
-                panel.contentView = back
-            } else {
-                back.frame = NSRect(origin: .zero, size: panel.frame.size)
-            }
+            if inPage { back.frame = NSRect(origin: .zero, size: panel.frame.size) } else { panel.contentView = back }
 
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("file"))
             table.addTableColumn(column)
@@ -235,7 +225,8 @@ package final class Mention {
             scroll.frame = back.bounds.insetBy(dx: 4, dy: 4)
             scroll.autoresizingMask = [.width, .height]
             back.addSubview(scroll)
-            note.textColor = .secondaryLabelColor
+            back.dressed = { [note] in note.textColor = Theme.own(.secondaryLabelColor, Theme.secondary) }
+            back.dress()
             note.lineBreakMode = .byTruncatingTail
             note.frame = NSRect(x: 12, y: 8, width: width - 24, height: Self.rowHeight - 6)
             note.autoresizingMask = [.width]
@@ -324,6 +315,42 @@ package final class Mention {
         }
     }
 
+    /// What the list is on: the material of a popover, or one solid colour with a theme on. In a page too: it is a
+    /// picture, and nothing behind the list shows through it there. A change of theme changes it while it is open.
+    private final class Back: NSView {
+        private let inPage: Bool
+        private let solid = Commands.Box(radius: 10, fill: Commands.Paint.back, border: Commands.Paint.border)
+        private let clear = NSVisualEffectView()
+        var dressed: (() -> Void)?
+
+        init(inPage: Bool) {
+            self.inPage = inPage
+            super.init(frame: .zero)
+            clear.material = .popover
+            clear.state = .active
+            clear.wantsLayer = true
+            clear.layer?.cornerRadius = 10
+            clear.layer?.masksToBounds = true
+            for view in [solid, clear] {
+                view.autoresizingMask = [.width, .height]
+                addSubview(view)
+            }
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            dress()
+        }
+
+        func dress() {
+            solid.isHidden = !inPage && Theme.side(for: effectiveAppearance) == nil
+            clear.isHidden = !solid.isHidden
+            dressed?()
+        }
+    }
+
     final class Panel: NSPanel {
         override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
@@ -344,6 +371,12 @@ package final class Mention {
         override var isEmphasized: Bool {
             get { true }
             set {}
+        }
+
+        override func drawSelection(in dirtyRect: NSRect) {
+            guard Theme.side(for: effectiveAppearance) != nil else { return super.drawSelection(in: dirtyRect) }
+            Commands.Paint.selection.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
         }
     }
 
@@ -379,8 +412,9 @@ package final class Mention {
         override var allowsVibrancy: Bool { false }
 
         func paint(selected: Bool) {
-            name.textColor = selected ? .alternateSelectedControlTextColor : .labelColor
-            folder.textColor = selected ? .alternateSelectedControlTextColor.withAlphaComponent(0.75) : .secondaryLabelColor
+            let chosen = Theme.own(.alternateSelectedControlTextColor, Theme.onChoice)
+            name.textColor = selected ? chosen : Theme.own(.labelColor, Theme.label)
+            folder.textColor = selected ? chosen.withAlphaComponent(0.75) : Theme.own(.secondaryLabelColor, Theme.secondary)
         }
 
         override func viewWillDraw() {

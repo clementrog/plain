@@ -126,7 +126,7 @@ enum Delivery {
 /// goes through the account library's `ai_run`, when installed. Otherwise Plain runs the agent
 /// directly, looking in `~/bin` first for wrappers. Arguments are passed as separate words.
 struct Command: Equatable {
-    /// "rex", "ssh", "git", "codex" or "claude".
+    /// "rex", "ssh", "git", "codex" or "claude", or the whole path of another.
     var tool: String
     var arguments: [String]
     var folder: String?
@@ -140,6 +140,7 @@ struct Command: Equatable {
     static let accountScript = #". "${XDG_CONFIG_HOME:-$HOME/.config}/ai-accounts/lib.sh" && AI_RUN_EXEC=1 ai_run "$@""#
 
     private var directExecutable: String {
+        if tool.hasPrefix("/") { return tool }
         if tool == "ssh" { return "/usr/bin/ssh" }
         if tool == "rex" { return Rex.executable() ?? Rex.app }
         // Not /usr/bin/git: with no developer tools it opens a window that offers to install them.

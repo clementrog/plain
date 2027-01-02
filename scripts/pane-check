@@ -5,7 +5,7 @@ Usage: scripts/pane-check [--save FOLDER] [NAME...]
 Needs ./build.sh --dev. It works on copies in a temp folder, with a store of its own: no real file, clipboard
 or terminal is touched. --save keeps pictures of what the terminal shows, light and dark.
 """
-import base64, concurrent.futures, contextlib, fcntl, json, os, pty, re, select, signal, struct, subprocess, sys, tempfile, termios, time, zlib
+import base64, concurrent.futures, contextlib, fcntl, json, math, os, pty, re, select, signal, struct, subprocess, sys, tempfile, termios, time, zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -17,30 +17,38 @@ SHIFT, ALT, CTRL, CMD = 1, 2, 4, 8
 class Pane:
     """The terminal: keeps the pictures and where they are, answers, and counts what is sent."""
 
-    def __init__(self, file, store, dark=False, size=(COLUMNS, ROWS), arguments=(), env={}, back=None):
+    # What it can do. `spare` is what is left at its edges, in pixels, past the last whole cell.
+    files, name, pointer, tells_cell, tells_size, spare, kitty = True, 'rex 1.0', True, True, True, (0, 0), True
+
+    def __init__(self, file, store, dark=False, size=(COLUMNS, ROWS), arguments=(), env={}, back=None, **can):
         self.size, self.dark = size, dark
+        self.__dict__.update(can)
+        self.pending = None
         # The colour of its background, which it tells when asked.
         self.back = back or ((16, 22, 35) if dark else (255, 255, 255))
         self.pictures, self.places, self.modes, self.keyboard = {}, {}, set(), 0
         self.data, self.text, self.row, self.status, self.copied = b'', '', 0, '', None
         self.sent = self.frames = self.lost = 0
         # A slow terminal: it tells its colour when it is told of the next picture, and then takes its time to read that.
-        self.slow, self.late = False, b''
+        self.slow, self.late, self.was = False, b'', 0
         # Every page shown, once it is a list.
         self.film = None
         self.end = None
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             # Never his Rex: no pane, no server, unless a check gives its own.
-            env = {k: v for k, v in os.environ.items() if not k.startswith('REX_')} | {'PLAIN_STORE': str(store), 'TERM': 'xterm-256color'} | env
+            env = {k: v for k, v in os.environ.items() if not k.startswith('REX_') and k not in ('TMUX', 'TERM_PROGRAM')} | {'PLAIN_STORE': str(store), 'TERM': 'xterm-256color'} | env
             time.sleep(.05)
-            os.execve(PLAIN, [str(PLAIN), '--pane', str(file), '-PlainFont', 'mono', '-PlainFontSize', '13', *arguments], env)
+            os.execve(PLAIN, [str(PLAIN), '--pane', str(file), '-PlainFont', 'mono', '-PlainFontSize', '13',
+                              # macOS makes one long dash of two, a moment after they are typed.
+                              '-NSAutomaticDashSubstitutionEnabled', 'NO', *arguments], env)
         self.resize(*size)
         self.before = termios.tcgetattr(self.fd)
 
     def resize(self, columns, rows):
         self.size = (columns, rows)
-        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, columns * CELL[0], rows * CELL[1]))
+        pixels = (columns * CELL[0] + self.spare[0], rows * CELL[1] + self.spare[1]) if self.tells_size else (0, 0)
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, *pixels))
 
     # What the program writes
 
@@ -56,11 +64,12 @@ class Pane:
             return False
         self.data += new
         while self.data:
-            m = re.match(rb'\x1b_G([^;\x1b]*);?([^\x1b]*)\x1b\\|\x1b\]([^\x07\x1b]*)(?:\x07|\x1b\\)|\x1b\[([0-9;?<>=]*)([@-~])|\x1b([78])|([^\x1b]+)', self.data)
+            m = re.match(rb'\x1b_G([^;\x1b]*);?([^\x1b]*)\x1b\\|\x1b\]([^\x07\x1b]*)(?:\x07|\x1b\\)|\x1b\[([0-9;?<>=$]*)([@-~])|\x1b([78])|([^\x1b]+)', self.data)
             if not m:
                 break
             self.data = self.data[m.end():]
             if m[1] is not None:
+                assert len(m[2]) <= 4096, 'a piece of a picture is longer than the protocol allows'
                 self.graphics(dict(p.split('=') for p in m[1].decode().split(',')), m[2])
             elif m[3] is not None:
                 if m[3].startswith(b'52;c;'):
@@ -85,12 +94,21 @@ class Pane:
                 self.frames += 1
                 if self.film is not None:
                     self.film.append(self.page())
+        elif last == 'u' and body == '?':
+            if self.kitty:
+                self.send(b'\x1b[?1u')
         elif last == 'u':
             self.keyboard += 1 if body.startswith('>') else -1
         elif last == 'n' and body == '5':
             self.send(b'\x1b[0n')
         elif last == 'n' and body == '?996':
             self.send(b'\x1b[?997;%dn' % (1 if self.dark else 2))
+        elif last == 'p' and body == '?1016$':
+            self.send(b'\x1b[?1016;%d$y' % (1 if self.pointer else 4))
+        elif last == 't' and body == '16' and self.tells_cell:
+            self.send(b'\x1b[6;%d;%dt' % (CELL[1], CELL[0]))
+        elif last == 'q' and body == '>':
+            self.send(b'\x1bP>|%s\x1b\\' % self.name.encode())
         elif last == 'H':
             self.row = int(body.split(';')[0] or 1) if body else 1
             if self.row == self.size[1]:
@@ -99,7 +117,16 @@ class Pane:
             self.status = self.text
 
     def graphics(self, keys, payload):
+        if self.pending:
+            # The next piece of a picture says only whether another one comes.
+            assert set(keys) == {'m'}, keys
+            keys, payload = self.pending[0] | keys, self.pending[1] + payload
+        self.pending = (keys, payload) if keys.get('m') == '1' else None
+        if self.pending:
+            return
         action, number = keys.get('a', 't'), int(keys.get('i', 0))
+        if action in 'tTq' and (not self.files or 't' not in keys):
+            return self.inline(action, number, keys, payload)
         if action in 'tTq':
             path = base64.b64decode(payload).decode()
             size = int(keys['s']) * int(keys['v']) * 4
@@ -123,7 +150,8 @@ class Pane:
                 return
             assert number in self.pictures, 'a picture the terminal does not hold is placed'
             top, height = (self.row - 1) * CELL[1] + int(keys['Y']), int(keys['h'])
-            assert int(keys['c']) == self.size[0] and int(keys['w']) == self.size[0] * CELL[0], 'a picture is not as wide as the pane'
+            # A slow terminal may still have a page of the last size to read.
+            assert any(int(keys['c']) == w and int(keys['w']) == w * CELL[0] for w in (self.size[0], *([self.was] if self.slow else []))), 'a picture is not as wide as the pane'
             assert int(keys['Y']) < CELL[1] and top + height <= (self.size[1] - 1) * CELL[1], 'a picture is placed over the last row'
             assert (int(keys['y']) + height) * int(keys['w']) * 4 <= len(self.pictures[number][1]), 'more of a picture is placed than there is'
             self.places[number, int(keys['p'])] = (top, int(keys['y']), height)
@@ -136,6 +164,21 @@ class Pane:
             elif what == 'I':
                 assert number not in [picture for picture, _ in self.places], 'a picture in view is deleted'
                 del self.pictures[number]
+
+    def inline(self, action, number, keys, payload):
+        """A picture in the codes themselves."""
+        if 't' in keys:
+            return self.send(b'\x1b_Gi=%d;EINVAL:unsupported transmission medium\x1b\\' % number)
+        pixels = zlib.decompress(base64.b64decode(payload, validate=True))
+        assert keys['o'] == 'z' and len(pixels) == int(keys['s']) * int(keys['v']) * 4, keys
+        self.sent += len(pixels) if action != 'q' else 0
+        self.keep(action, number, keys, pixels)
+        if keys.get('q') != '1':
+            self.send(b'\x1b_Gi=%d;OK\x1b\\' % number)
+
+    def keep(self, action, number, keys, pixels):
+        if action == 't':
+            self.pictures[number] = (int(keys['s']), pixels)
 
     # What a person does
 
@@ -240,6 +283,60 @@ class Pane:
         os.close(self.fd)
 
 
+class Code(Pane):
+    """xterm.js, as in VS Code: its pixels are points, a cell is half of one higher and wider, and holds one
+    picture. A picture no cell shows any more is forgotten, and so is one that is deleted in one place."""
+    files, name, cell, forgets = False, 'xterm.js(6.1.0)', (8.5, 17.5), True
+
+    def resize(self, columns, rows):
+        self.size, self.rows = (columns, rows), {}
+        # Rounded up at the half, as JavaScript does.
+        self.canvas = int(columns * self.cell[0] + .5), int(rows * self.cell[1] + .5)
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, *self.canvas))
+
+    def code(self, body, last):
+        if last == 'K':
+            self.rows.pop(self.row - 1, None)
+        super().code(body, last)
+
+    def graphics(self, keys, payload):
+        if keys.get('a') != 'd' or keys['d'] != 'I':
+            return super().graphics(keys, payload)
+        assert int(keys['i']) not in [number for number, _ in self.rows.values()], 'a picture in view is deleted'
+        self.pictures.pop(int(keys['i']), None)
+
+    def keep(self, action, number, keys, pixels):
+        if action != 'T':
+            return
+        tall, lines = int(keys['r']), int(keys['v'])
+        assert int(keys['c']) == self.size[0] and int(keys['s']) == self.canvas[0] and lines == int(tall * self.cell[1] + .5), ('a picture is stretched', keys)
+        assert keys['C'] == '1' and self.row + tall <= self.size[1], 'a picture is placed over the last row'
+        self.pictures[number] = (int(keys['s']), pixels)
+        for row in range(tall):
+            assert self.row - 1 + row not in self.rows, 'two pictures in a cell'
+            self.rows[self.row - 1 + row] = (number, row)
+        if self.forgets:
+            self.pictures = {n: p for n, p in self.pictures.items() if any(n == shown for shown, _ in self.rows.values())}
+        self.places = dict(self.rows)
+
+    def page(self):
+        until = time.time() + 5
+        while '2026' in self.modes and time.time() < until and self.pump(.05):
+            pass
+        line, tall = self.canvas[0] * 4, self.cell[1]
+        page = bytearray(line * int((self.size[1] - 1) * tall + .5))
+        for row, (number, tile) in sorted(self.rows.items()):
+            if number in self.pictures:
+                part = self.pictures[number][1][int(tile * tall) * line:][:math.ceil(tall) * line]
+                page[int(row * tall) * line:int(row * tall) * line + len(part)] = part
+        return bytes(page[:line * int((self.size[1] - 1) * tall + .5)])
+
+
+class WezTerm(Code):
+    """It shows all the pictures in a cell, each time more often, and keeps every one until it is deleted."""
+    files, name, cell, forgets = True, 'WezTerm 20261223', CELL, False
+
+
 def png(path, width, pixels):
     """RGBA pixels to a PNG file."""
     def chunk(name, data):
@@ -282,10 +379,10 @@ def group(f):
     return f
 
 
-def start(folder, name, text, **options):
+def start(folder, name, text, kind=Pane, **options):
     file = folder / name
     file.write_text(text, newline='')
-    return file, Pane(file, folder / 'store/Seen', **options).open()
+    return file, kind(file, folder / 'store/Seen', **options).open()
 
 
 def same_as_render(folder, dark):
@@ -346,7 +443,12 @@ def typing(folder):
                               "$.CGWindowListCopyWindowInfo(1,0))).filter(w=>w.kCGWindowOwnerPID==%d))" % pane.pid], capture_output=True, text=True).stdout
     check('no window on screen', windows.strip() == '[]', windows)
     pane.arrow('B', CMD)
-    pane.type('é ç ê œ 🙂👩‍👩‍👧 @ /')
+    pane.type('é ç')
+    # A space some terminals send as a key, alone or with shift.
+    pane.key(32)
+    pane.type('ê')
+    pane.key(32, SHIFT)
+    pane.type('œ 🙂👩‍👩‍👧 @ /')
     pane.send('\r'.encode())
     pane.type('- one\r')
     pane.type('two')
@@ -416,6 +518,95 @@ def rows(folder):
         pane.key('s', CTRL)
         check(name + ': one ctrl+z gives it back', pane.wait(lambda: file.read_text() == text), file.read_bytes())
         pane.kill()
+
+
+@group
+def boxes(folder):
+    """A click on a task's box ticks it, and leaves the caret and the selection."""
+    text = '# Todo\n\n- [ ] alpha\n  - [ ] nested\n- [x] done\n\n> - [ ] quoted\n'
+    file, pane = start(folder, 'boxes.md', text)
+    # The boxes are the squares in the page's first columns: where each row of the list is, from the top of its text.
+    width = COLUMNS * CELL[0]
+    page = pane.seen()
+    dark = lambda page, x, y: page[(y * width + x) * 4] < 200
+    left = min(x for y in range(0, 12 * CELL[1], 2) for x in range(0, width, 2) if dark(page, x, y))
+
+    def tops(page, height):
+        ink = [any(dark(page, x, y) for x in range(left, left + 300, 2)) for y in range(height)]
+        return [y for y in range(1, height) if ink[y] and not ink[y - 1]]
+    lines = tops(page, 14 * CELL[1])
+    if SAVE:
+        png(SAVE / 'pane-boxes-before.png', width, page)
+    advance = 2 * 7.83
+
+    def saved(what, name):
+        pane.key('s', CTRL)
+        check(name, pane.wait(lambda: file.read_text() == what, 5), file.read_bytes())
+    # The caret in "alpha": what is typed after the clicks says where it is.
+    rows = lines[1:5]
+    pane.click(int(left + advance * 5.1), rows[0] + 10)
+    pane.rest()
+    time.sleep(.6)
+    for row, indent in zip(rows, (0, 2, 0, 2)):
+        pane.click(int(left + advance * (indent + 1)), row + 12)
+        pane.rest()
+        time.sleep(.6)
+    ticked = '# Todo\n\n- [x] alpha\n  - [x] nested\n- [ ] done\n\n> - [x] quoted\n'
+    saved(ticked, 'a click on a box ticks it or unticks it, nested and in a quote')
+    if SAVE:
+        png(SAVE / 'pane-boxes-after.png', width, pane.seen())
+    pane.type('|')
+    pane.rest()
+    saved(ticked.replace('alpha', 'al|pha'), 'and the caret stays where it was')
+    for _ in range(2):
+        pane.key('z', CTRL)
+        pane.rest()
+    saved(ticked.replace('- [x] quoted', '- [ ] quoted'), 'one ctrl+z takes a tick back')
+    # A word selected stays selected.
+    time.sleep(.6)
+    pane.click(int(left + advance * 5.1), rows[0] + 10, times=2)
+    pane.rest()
+    time.sleep(.6)
+    pane.click(int(left + advance), rows[0] + 12)
+    pane.rest()
+    pane.key('c', CTRL)
+    check('a selection stays', pane.wait(lambda: pane.copied == 'alpha', 5), pane.copied)
+    # Released away from it: nothing.
+    before = pane.page()
+    time.sleep(.6)
+    pane.mouse(0, int(left + advance), rows[0] + 12)
+    pane.mouse(0, 600, rows[3] + 200, up=True)
+    pane.rest()
+    check('released away from it, nothing is ticked', pane.page() == before)
+    # With alt or ctrl held, it is a click in the text, as it was.
+    alpha = ticked.replace('- [x] quoted', '- [ ] quoted').replace('[x] alpha', '[ ] alpha')
+    for held, key in ((8, 'alt'), (16, 'ctrl')):
+        time.sleep(.6)
+        pane.mouse(held, int(left + advance), rows[0] + 12)
+        pane.mouse(held, int(left + advance), rows[0] + 12, up=True)
+        pane.rest()
+        saved(alpha, f'with {key} held, a click ticks nothing')
+    pane.kill()
+    # In a text whose styles come after the edit.
+    large = text + '\n' + 'A line with **bold** words in it.\n\n' * 30_000 + '- [ ] far\n\nEnd.\n'
+    file, pane = start(folder, 'large.md', large)
+    place = int(left + advance), rows[0] + 12
+    pane.click(*place, times=3)
+    pane.key('s', CTRL)
+    check('in a large file, three quick clicks tick, untick and tick',
+          pane.wait(lambda: file.read_text() == large.replace('[ ] alpha', '[x] alpha'), 10), file.read_bytes()[:60])
+    pane.arrow('B', CMD)
+    pane.rest(.7)
+    before = tops(pane.seen(), (ROWS - 1) * CELL[1])
+    # The last three rows: the task, "End." and the caret under it.
+    pane.click(int(left + advance), before[-3] + 12)
+    pane.rest(.7)
+    after = tops(pane.seen(), (ROWS - 1) * CELL[1])
+    pane.key('s', CTRL)
+    ticked = pane.wait(lambda: '- [x] far' in file.read_text(), 10)
+    check('and at its end, a tick moves nothing', ticked and abs(after[-2] - before[-2]) <= 1, (ticked, before[-4:], after[-4:]))
+    pane.kill()
+
 
 @group
 def moves(folder):
@@ -543,12 +734,13 @@ def slow(folder):
         pane.wait(lambda: pane.lost, 1)
     for size in ((70, 30), (64, 28)):
         pane.type('a')
+        pane.was = pane.size[0]
         pane.resize(*size)
         pane.wait(lambda: pane.lost, 1)
     pane.rest()
     page = pane.page()
     check('a terminal slow to read: no picture is gone before it is read', pane.lost == 0, pane.lost)
-    check('and the page is the last one, in the last colours', max(page, default=0) == 255 and pane.size == (64, 28)
+    check('and the page is the last one, in the last colours', max(page, default=0) == 255 and {pane.pictures[n][0] for n, _ in pane.places} == {64 * CELL[0]}
           and sum(1 for i in range(0, len(page), 4) if page[i + 3] and page[i] > 200) > 100, len(pane.places))
     pane.kill()
 
@@ -800,7 +992,6 @@ def notes_at(folder, size):
     pane.type(' --')
     pane.send(b'\r')
     check(f'{at}: a note that cannot be kept stays open, and the last row says why', pane.wait(lambda: 'cannot hold --' in pane.status, 5), pane.status)
-    # As in the app's field, a dash may have become a long one meanwhile: the word before goes too.
     pane.arrow('D', ALT | SHIFT)
     pane.rest()
     pane.type('é ok')
@@ -1304,6 +1495,138 @@ def still(folder):
 
 
 @group
+def elsewhere(folder):
+    """Terminals other than Rex: each does one thing less, and the page is the same."""
+    text = '# Title\n\n' + ''.join(f'Line {n} alpha beta gamma\n\n' for n in range(40))
+
+    def edit(pane, file):
+        """Some of everything. Gives the pages on the way."""
+        pages = [pane.page()]
+        pane.arrow('B', times=3)
+        pane.type('é')
+        pane.send(b'\r')
+        pane.rest()
+        pages.append(pane.page())
+        for _ in range(3):
+            pane.mouse(65, 300, 300)
+        pane.rest()
+        pages.append(pane.page())
+        pane.key('s', CTRL)
+        pane.wait(lambda: 'saved' in pane.status)
+        return pages, file.read_text()
+
+    def as_in_rex(name, **options):
+        file, pane = start(folder, name, text, **options)
+        pages = edit(pane, file)
+        pane.kill()
+        return pages
+    want = as_in_rex('rex.md')
+    for what, can in (('pictures in the codes only', {'files': False}), ('no size in pixels', {'tells_size': False}),
+                      ('part of a cell left at the edges', {'spare': (37, 33), 'size': (36, 20)})):
+        name = what.replace(' ', '-') + '.md'
+        file, pane = start(folder, name, text, **can)
+        if 'size' in can:
+            whole = as_in_rex('whole.md', size=can['size'])
+            check(f'{what}: the page is the same', edit(pane, file) == whole)
+            pane.resize(40, 18)
+            pane.rest()
+            check(f'{what}: and so after a new size', all(w == 40 * CELL[0] for w, _ in pane.pictures.values()), [w for w, _ in pane.pictures.values()])
+        else:
+            check(f'{what}: the page is the same', edit(pane, file) == want)
+        pane.key('q', CTRL)
+        pane.ended()
+        check(f'{what}: the terminal as it was', pane.end == 0 and pane.left_clean(), (pane.end, pane.modes, pane.keyboard))
+        pane.kill()
+    # No agent: no word of a tab, which only Rex has.
+    file, pane = start(folder, 'send.md', text)
+    pane.type('a')
+    pane.key('g', CTRL)
+    check('Send outside Rex, for a file no agent wrote: nothing sent, and why', pane.wait(lambda: 'Nothing sent: Plain does not know' in pane.status), pane.status)
+    pane.kill()
+    # Its own background is dark and it says light, as Ghostty does on a light Mac.
+    file, pane = start(folder, 'says-light.md', text, back=(40, 44, 52))
+    page = pane.page()
+    lit = [page[i] for i in range(0, len(page), 4) if page[i + 3]]
+    check('a dark background that says light: light text', sum(lit) / len(lit) > 150, sum(lit) / len(lit))
+    # The mouse by cells, and no Kitty keyboard: Esc is one byte.
+    pane.kill()
+    file, pane = start(folder, 'cells.md', text[9:], pointer=False, kitty=False)
+    page, width = pane.seen(), COLUMNS * CELL[0]
+    ink = [(x, y) for y in range(0, 5 * CELL[1], 2) for x in range(0, width, 2) if page[(y * width + x) * 4] < 120]
+    left, top = min(x for x, _ in ink), min(y for _, y in ink)
+    pane.click((left + int(2 * 7.83 * 9.5)) // CELL[0], (top + 10) // CELL[1], times=2)
+    pane.rest()
+    pane.key('c', CTRL)
+    check('the mouse by cells: the terminal is told so', '1016' not in pane.modes and '1006' in pane.modes, pane.modes)
+    check('the mouse by cells: a double click selects the word under it', pane.wait(lambda: pane.copied == 'alpha', 5), pane.copied)
+    shown = pane.page()
+    pane.send(b'\x0e')
+    pane.wait(lambda: pane.page() != shown)
+    pane.type('gone')
+    # Right after Esc, before it is known to be the key, the terminal says something itself.
+    pane.send(b'\x1b')
+    time.sleep(.01)
+    pane.send(b'\x1b_Gi=7;OK\x1b\\')
+    pane.rest()
+    pane.type('X')
+    pane.send(b'\x1b\x7f')
+    pane.type('Y')
+    pane.key('s', CTRL)
+    pane.wait(lambda: 'Y' in file.read_text())
+    saved = file.read_text()
+    check('Esc as one byte closes the note, and alt+backspace takes a word', all(c not in saved for c in ('gone', 'X', 'OK')) and 'Y' in saved, saved[:60])
+    pane.kill()
+
+
+@group
+def code(folder):
+    """VS Code and WezTerm: one picture in a cell, and nothing of an earlier page is left."""
+    text = (REPO / 'samples/elements.md').read_text()
+    for what, kind, size in (('VS Code', Code, (100, 41)), ('VS Code', Code, (61, 24)), ('WezTerm', WezTerm, (100, 41))):
+        at = f'{what}, {size[0]}×{size[1]}'
+        file, pane = start(folder, f'{kind.__name__}-{size[0]}.md', text, kind=kind, size=size)
+        whole = pane.canvas[0] * 4 * int((size[1] - 1) * pane.cell[1] + .5)
+
+        def again():
+            """The same page, all sent once more."""
+            sent = pane.sent
+            pane.send(b'\x1b[?997;2n')
+            pane.wait(lambda: pane.sent - sent >= whole, 5)
+            pane.rest()
+            return pane.page()
+        check(f'{at}: the page is one picture', len(pane.pictures) == 1 and pane.sent % whole == 0 and pane.page().count(0) < whole, (len(pane.pictures), pane.sent, whole))
+        if SAVE:
+            png(SAVE / f'{kind.__name__}-{size[0]}.png', pane.canvas[0], pane.seen())
+        # The end of the first heading.
+        pane.arrow('B', times=5)
+        pane.arrow('C', CMD)
+        pane.rest()
+        sent = pane.sent
+        pane.type('é')
+        pane.rest()
+        check(f'{at}: a letter sends a few rows', 0 < pane.sent - sent <= whole / size[1] * 6, (pane.sent - sent) / whole)
+        check(f'{at}: and leaves the page as if it was sent whole', pane.page() == again())
+        pane.send(b'\r')
+        pane.rest()
+        page, turn = pane.page(), 3 if kind is Code else 1
+        pane.mouse(65, 300, 300)
+        pane.rest()
+        by = int(turn * pane.cell[1] + .5) * pane.canvas[0] * 4
+        check(f'{at}: rows that a turn of the wheel takes: {turn}', pane.page()[:len(page) // 2] == page[by:by + len(page) // 2])
+        for _ in range(3):
+            pane.mouse(65, 300, 300)
+        pane.rest()
+        check(f'{at}: Return and the wheel too', pane.page() == again())
+        check(f'{at}: the terminal holds what it shows, and no more', {n for n, _ in pane.rows.values()} == set(pane.pictures), sorted(pane.pictures))
+        pane.key('s', CTRL)
+        check(f'{at}: saved', pane.wait(lambda: 'saved' in pane.status and '# Heading oneé\n' in file.read_text()), file.read_bytes()[:80])
+        pane.send(b'\x17' if kind is Code else b'\x11')
+        pane.ended()
+        check(f'{at}: the terminal as it was', pane.end == 0 and pane.left_clean(), (pane.end, pane.modes, pane.keyboard))
+        pane.kill()
+
+
+@group
 def refusals(folder):
     run = lambda *a: subprocess.run([PLAIN, '--pane', *a], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20,
                                     env=dict(os.environ, PLAIN_STORE=str(folder / 'store/Seen')))
@@ -1311,11 +1634,16 @@ def refusals(folder):
     file.write_text('a\n')
     check('not in a terminal: says so', run(file).returncode == 1 and 'terminal' in run(file).stdout)
     check('a file that is not there: says so, makes nothing', run(folder / 'none.md').returncode == 1 and not (folder / 'none.md').exists())
-    pane = Pane(file, folder / 'store/Seen')
-    pane.graphics = lambda keys, payload: None
-    pane.ended()
-    check('a terminal without pictures: says so and leaves it as it was', pane.end == 1 and 'pictures' in pane.text and not pane.modes - {'25'}, (pane.end, pane.text[-200:]))
-    pane.kill()
+    for what, word, kind, can in (('without pictures', 'Ghostty, iTerm2', Pane, {'name': 'Terminal'}), ('VS Code with pictures off', 'terminal.integrated.enableImages', Code, {}),
+                                  ('tmux', 'outside tmux', Pane, {'env': {'TMUX': '/tmp/x'}}), ('a size never told', 'size in pixels', Pane, {'tells_size': False, 'tells_cell': False})):
+        pane = kind(file, folder / 'store/Seen', **can)
+        if word != 'size in pixels':
+            pane.graphics = lambda keys, payload: None
+        pane.ended()
+        said = pane.text.strip().splitlines()[-1:]
+        check(f'{what}: says what to do in one line, and leaves the terminal as it was', pane.end == 1 and said and said[0].startswith('Plain: ') and word in said[0]
+              and not pane.modes - {'25'} and pane.keyboard == 0, (pane.end, pane.text[-300:]))
+        pane.kill()
 
 
 def main():

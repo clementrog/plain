@@ -7,6 +7,8 @@ import PlainKit
 enum StyleChecks {
     private static var passed = 0
     private static var failures: [String] = []
+    /// The font the checks run in, before the name of each. Empty in System Mono.
+    private static var font = ""
 
     static func drawn(_ text: String, caret: Int? = nil, selection: NSRange? = nil, yaml: Bool = false) -> [Dump.Line] {
         let document = Document()
@@ -34,6 +36,7 @@ enum StyleChecks {
 
     private static func expect(_ name: String, _ text: String, caret: Int? = nil, selection: NSRange? = nil,
                                line: Int = 1, visible: String, runs expected: String, yaml: Bool = false) {
+        let name = font + name
         let lines = drawn(text, caret: caret, selection: selection, yaml: yaml)
         guard line <= lines.count else {
             failures.append(name)
@@ -52,6 +55,7 @@ enum StyleChecks {
     }
 
     static func record(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String) {
+        let name = font + name
         if ok {
             passed += 1
             print("PASS  \(name)")
@@ -245,68 +249,66 @@ enum StyleChecks {
         }
     }
 
-    /// System Sans (View > Font). The text is in the sans font. Code, front matter, HTML blocks, what
+    /// Any font but a mono one (View > Font). The text is in it. Code, front matter, HTML blocks, what
     /// comes before the text of a list item or a quote, and the pipes of a table are in the mono
     /// font, so wrapped lines and table columns line up as in System Mono. "mono" in a run is that font.
-    private static func sans() {
-        Theme.use(.sans)
-        defer { Theme.use(.mono) }
-        expect("sans: text, bold, italic and struck text in the sans font", "a **b** *i* ~~s~~\n", visible: "a b i s",
+    private static func words() {
+        expect("text, bold, italic and struck text in its font", "a **b** *i* ~~s~~\n", visible: "a b i s",
                runs: "plain:a ¦bold:b¦plain: ¦italic:i¦plain: ¦strike:s")
-        expect("sans: heading in the bold sans font, with its code in the bold mono font", "## A `c` [l](u)\n", visible: "A c l",
+        expect("heading in the bold of its font, with its code in the bold mono font", "## A `c` [l](u)\n", visible: "A c l",
                runs: "bold+17pt:A ¦bold+mono+17pt+background:c¦bold+17pt: ¦bold+17pt+link+underline:l")
-        expect("sans: inline code in the mono font", "x `code` y\n", visible: "x code y", runs: "plain:x ¦mono+background:code¦plain: y")
-        expect("sans: inline code, caret in it", "x `code` y\n", caret: 3, visible: "x `code` y",
+        expect("inline code in the mono font", "x `code` y\n", visible: "x code y", runs: "plain:x ¦mono+background:code¦plain: y")
+        expect("inline code, caret in it", "x `code` y\n", caret: 3, visible: "x `code` y",
                runs: "plain:x ¦dim:`¦mono+background:code¦dim:`¦plain: y")
         let fence = "```swift\nlet x = **no**\n```\n"
-        expect("sans: a code fence, caret on it, in the mono font", fence, caret: 3, visible: "```swift",
+        expect("a code fence, caret on it, in the mono font", fence, caret: 3, visible: "```swift",
                runs: "mono+dim+codeblock:```swift")
-        expect("sans: the code in it in the mono font, as typed", fence, line: 2, visible: "let x = **no**",
+        expect("the code in it in the mono font, as typed", fence, line: 2, visible: "let x = **no**",
                runs: "mono+codeblock:let x = **no**")
-        expect("sans: front matter in the mono font", "---\ntitle: Plain\n---\n\ntext\n", line: 2, visible: "title: Plain",
+        expect("front matter in the mono font", "---\ntitle: Plain\n---\n\ntext\n", line: 2, visible: "title: Plain",
                runs: "mono+dim:title: Plain")
-        expect("sans: an HTML block in the mono font", "<div>**x**</div>\n", visible: "<div>**x**</div>", runs: "mono:<div>**x**</div>")
-        expect("sans: inline HTML in the sans font", "a <b>c</b> d\n", visible: "a <b>c</b> d", runs: "plain:a <b>c</b> d")
-        expect("sans: a list marker and the space after it in the mono font", "- one\n", visible: "• one", runs: "bullet:•¦mono: ¦plain:one")
-        expect("sans: a number marker in the mono font", "10. ten\n", visible: "10. ten", runs: "mono:10. ¦plain:ten")
-        expect("sans: a task box in the mono font", "- [x] done\n", visible: "☑ done", runs: "box:☑¦mono: ¦secondary:done")
-        expect("sans: a nested item, its indent in the mono font", "- a\n  - **b**\n", line: 2, visible: "  ◦ b",
+        expect("an HTML block in the mono font", "<div>**x**</div>\n", visible: "<div>**x**</div>", runs: "mono:<div>**x**</div>")
+        expect("inline HTML in its font", "a <b>c</b> d\n", visible: "a <b>c</b> d", runs: "plain:a <b>c</b> d")
+        expect("a list marker and the space after it in the mono font", "- one\n", visible: "• one", runs: "bullet:•¦mono: ¦plain:one")
+        expect("a number marker in the mono font", "10. ten\n", visible: "10. ten", runs: "mono:10. ¦plain:ten")
+        expect("a task box in the mono font", "- [x] done\n", visible: "☑ done", runs: "box:☑¦mono: ¦secondary:done")
+        expect("a nested item, its indent in the mono font", "- a\n  - **b**\n", line: 2, visible: "  ◦ b",
                runs: "mono:  ¦bullet:◦¦mono: ¦bold:b")
-        expect("sans: a quote marker drawn as a bar, the space after it in the mono font", "> quoted **b**\n", visible: "┃ quoted b",
+        expect("a quote marker drawn as a bar, the space after it in the mono font", "> quoted **b**\n", visible: "┃ quoted b",
                runs: "bar:┃¦mono: ¦plain:quoted ¦bold:b")
-        expect("sans: table pipes in the mono font, drawn as lines", "| a | b |\n|---|---|\n| c | d |\n", line: 3, visible: "│ c │ d │",
+        expect("table pipes in the mono font, drawn as lines", "| a | b |\n|---|---|\n| c | d |\n", line: 3, visible: "│ c │ d │",
                runs: "line:│¦plain: c ¦line:│¦plain: d ¦line:│")
-        expect("sans: table pipes in the mono font, caret in the row", "| a | b |\n|---|---|\n| c | d |\n", caret: 22, line: 3,
+        expect("table pipes in the mono font, caret in the row", "| a | b |\n|---|---|\n| c | d |\n", caret: 22, line: 3,
                visible: "| c | d |", runs: "mono+dim:|¦plain: c ¦mono+dim:|¦plain: d ¦mono+dim:|")
-        expect("sans: a heading, caret on the line: its marker in the sans font, not bold", "# Title\n", caret: 3,
+        expect("a heading, caret on the line: its marker in its font, not bold", "# Title\n", caret: 3,
                visible: "# Title", runs: "21pt+dim:# ¦bold+21pt:Title")
-        expect("sans: accents and emoji", "Déjà **vu** 👍 e\u{301}\n", visible: "Déjà vu 👍 e\u{301}",
+        expect("accents and emoji", "Déjà **vu** 👍 e\u{301}\n", visible: "Déjà vu 👍 e\u{301}",
                runs: "plain:Déjà ¦bold:vu¦plain: ¦otherfont:👍¦plain: e\u{301}")
 
-        // Tables line up in the sans font: bold and accented cells are measured as drawn.
+        // Tables line up in its font: bold and accented cells are measured as drawn.
         let table = "| Name | Value | Note |\n|---|---|---|\n| **bold** | `code` | plain |\n"
             + "| Déjà vu | [link](https://example.com/x) | e\u{301}te\u{301} |\n| *iiii* | WWWW | c |\n\nAfter.\n"
-        expectAligned("sans: every row has its column edges at the same place, bold, code, accents and narrow letters",
+        expectAligned("every row has its column edges at the same place, bold, code, accents and narrow letters",
                       table, rows: 5, pipes: 4)
-        expectAligned("sans: caret in the bold of a row, the table is lined up again", table,
+        expectAligned("caret in the bold of a row, the table is lined up again", table,
                       caret: (table as NSString).range(of: "bold").location, rows: 5, pipes: 4, revealedRow: "| **bold** | code | plain |")
-        expectAligned("sans: caret in the address of a link in a row, the table is lined up again", table,
+        expectAligned("caret in the address of a link in a row, the table is lined up again", table,
                       caret: (table as NSString).range(of: "example").location, rows: 5, pipes: 4,
                       revealedRow: "| Déjà vu | [link](https://example.com/x) | e\u{301}te\u{301} |")
-        expectAligned("sans: a table in a quote", "> | a | bb |\n> |---|---|\n> | **ccc** | d |\n", rows: 3, pipes: 3)
-        expectAligned("sans: a row without its leading pipe", "| Name | Value |\n|---|---|\n| x | y |\n", rows: 3, pipes: 3)
-        expectAligned("sans: tabs inside cells", "|h1|h2|\n|--|--|\n|a\t|b|\n|abc\t|d|\n|a\tb|c\td|\n", rows: 5, pipes: 3)
+        expectAligned("a table in a quote", "> | a | bb |\n> |---|---|\n> | **ccc** | d |\n", rows: 3, pipes: 3)
+        expectAligned("a row without its leading pipe", "| Name | Value |\n|---|---|\n| x | y |\n", rows: 3, pipes: 3)
+        expectAligned("tabs inside cells", "|h1|h2|\n|--|--|\n|a\t|b|\n|abc\t|d|\n|a\tb|c\td|\n", rows: 5, pipes: 3)
 
         // Wrapped lines start under the text, as in System Mono: what comes before it is in the mono font.
         let long = "words that go on and on until the line is far too long for the window and has to wrap at least once, "
-            + "and then some more of them, and more words again so that it wraps in the sans font too"
-        expectWrap("sans: wrapped list item starts under its text", "- \(long)\n", prefix: 2)
-        expectWrap("sans: wrapped nested list item", "- top\n  - \(long)\n", line: 2, prefix: 4)
-        expectWrap("sans: wrapped task", "- [ ] \(long)\n", prefix: 3)
-        expectWrap("sans: wrapped numbered item", "10. \(long)\n", prefix: 4)
-        expectWrap("sans: wrapped quote", "> \(long)\n", prefix: 2)
-        expectWrap("sans: wrapped list item in a quote", "> - \(long)\n", prefix: 4)
-        expectWrap("sans: a plain paragraph wraps to the left edge", "\(long)\n", prefix: 0)
+            + "and then some more of them, and more words again so that it wraps in its font too"
+        expectWrap("wrapped list item starts under its text", "- \(long)\n", prefix: 2)
+        expectWrap("wrapped nested list item", "- top\n  - \(long)\n", line: 2, prefix: 4)
+        expectWrap("wrapped task", "- [ ] \(long)\n", prefix: 3)
+        expectWrap("wrapped numbered item", "10. \(long)\n", prefix: 4)
+        expectWrap("wrapped quote", "> \(long)\n", prefix: 2)
+        expectWrap("wrapped list item in a quote", "> - \(long)\n", prefix: 4)
+        expectWrap("a plain paragraph wraps to the left edge", "\(long)\n", prefix: 0)
 
         // Every line uses `Theme.lineHeight`, regardless of the fonts it holds.
         let mixed = "Plain **bold** `code` 👍 日本\n\n- item\n> quote\n| a | b |\n|---|---|\n"
@@ -318,7 +320,7 @@ enum StyleChecks {
             editor.layoutManager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: editor.layoutManager.numberOfGlyphs)) {
                 rect, _, _, _, _ in heights.append(rect.height)
             }
-            record("sans: every line is 20 pt high", !heights.isEmpty && heights.allSatisfy { $0 == Theme.lineHeight }, "\(heights)")
+            record("every line is 20 pt high", !heights.isEmpty && heights.allSatisfy { $0 == Theme.lineHeight }, "\(heights)")
         }
     }
 
@@ -331,47 +333,47 @@ enum StyleChecks {
                                           ("    ▪ c", "plain:    ¦bullet:▪¦plain: c"),
                                           ("      • d", "plain:      ¦bullet:•¦plain: d")].enumerated() {
             expect("\(face)bullets by level, line \(index + 1)", levels, line: index + 1, visible: visible,
-                   runs: face.isEmpty ? runs : runs.replacingOccurrences(of: "plain:  ", with: "mono:  ")
+                   runs: Theme.isMono ? runs : runs.replacingOccurrences(of: "plain:  ", with: "mono:  ")
                     .replacingOccurrences(of: "¦plain: ", with: "¦mono: ¦plain:"))
         }
         expect("\(face)a bullet, caret on its line: the marker as typed", "- one\n", caret: 3, visible: "- one",
-               runs: face.isEmpty ? "plain:- one" : "mono:- ¦plain:one")
+               runs: Theme.isMono ? "plain:- one" : "mono:- ¦plain:one")
         expect("\(face)no bullet for a - that is text", "a - b and * c\n", visible: "a - b and * c", runs: "plain:a - b and * c")
         expect("\(face)no bullet for an escaped -", "\\- not a list\n", visible: "\\- not a list", runs: "plain:\\- not a list")
         expect("\(face)no bullet in a code block", "```\n- x\n```\n", line: 2, visible: "- x",
-               runs: face.isEmpty ? "codeblock:- x" : "mono+codeblock:- x")
+               runs: Theme.isMono ? "codeblock:- x" : "mono+codeblock:- x")
         expect("\(face)no bullet for a rule made of dashes", "text\n\n- - -\n", line: 3, visible: "───", runs: "rule:───")
         expect("\(face)no bullet for a rule made of stars", "text\n\n* * *\n", line: 3, visible: "───", runs: "rule:───")
         expect("\(face)numbers stay as typed", "1. a\n2) b\n", line: 2, visible: "2) b",
-               runs: face.isEmpty ? "plain:2) b" : "mono:2) ¦plain:b")
+               runs: Theme.isMono ? "plain:2) b" : "mono:2) ¦plain:b")
         expect("\(face)a bullet in a quote", "> - quoted\n", visible: "┃ • quoted",
-               runs: face.isEmpty ? "bar:┃¦plain: ¦bullet:•¦plain: quoted" : "bar:┃¦mono: ¦bullet:•¦mono: ¦plain:quoted")
+               runs: Theme.isMono ? "bar:┃¦plain: ¦bullet:•¦plain: quoted" : "bar:┃¦mono: ¦bullet:•¦mono: ¦plain:quoted")
 
         // Tasks.
         // The task box stays drawn on the caret's line; with the caret inside it, its
         // `[ ]` as typed, dimmed, in the box's room.
         expect("\(face)a task, caret on its text: the box stays drawn", "- [ ] open\n", caret: 7, visible: "☐ open",
-               runs: face.isEmpty ? "box:☐¦plain: open" : "box:☐¦mono: ¦plain:open")
+               runs: Theme.isMono ? "box:☐¦plain: open" : "box:☐¦mono: ¦plain:open")
         expect("\(face)a task, caret inside its box: [ ] as typed, dimmed", "- [ ] open\n", caret: 3, visible: "[ ] open",
-               runs: face.isEmpty ? "dim:[ ]¦plain: open" : "dim:[ ]¦mono: ¦plain:open")
+               runs: Theme.isMono ? "dim:[ ]¦plain: open" : "dim:[ ]¦mono: ¦plain:open")
         expect("\(face)a done task, caret inside its box: [x] as typed, dimmed", "- [x] done\n", caret: 4, visible: "[x] done",
-               runs: face.isEmpty ? "dim:[x]¦plain: ¦secondary:done" : "dim:[x]¦mono: ¦secondary:done")
+               runs: Theme.isMono ? "dim:[x]¦plain: ¦secondary:done" : "dim:[x]¦mono: ¦secondary:done")
         expect("\(face)a task, caret before its [: the box stays drawn", "- [ ] open\n", caret: 2, visible: "☐ open",
-               runs: face.isEmpty ? "box:☐¦plain: open" : "box:☐¦mono: ¦plain:open")
+               runs: Theme.isMono ? "box:☐¦plain: open" : "box:☐¦mono: ¦plain:open")
         expect("\(face)a numbered task, caret inside its box: [ ] as typed, dimmed", "1. [ ] x\n", caret: 4, visible: "1. [ ] x",
-               runs: face.isEmpty ? "plain:1. ¦dim:[ ]¦plain: x" : "mono:1. ¦dim:[ ]¦mono: ¦plain:x")
+               runs: Theme.isMono ? "plain:1. ¦dim:[ ]¦plain: x" : "mono:1. ¦dim:[ ]¦mono: ¦plain:x")
         expect("\(face)a done task with a link keeps the link colour", "- [x] see [l](u)\n", visible: "☑ see l",
-               runs: face.isEmpty ? "box:☑¦plain: ¦secondary:see ¦link+underline:l" : "box:☑¦mono: ¦secondary:see ¦link+underline:l")
+               runs: Theme.isMono ? "box:☑¦plain: ¦secondary:see ¦link+underline:l" : "box:☑¦mono: ¦secondary:see ¦link+underline:l")
         expect("\(face)a task in a quote", "> - [x] q\n", visible: "┃ ☑ q",
-               runs: face.isEmpty ? "bar:┃¦plain: ¦box:☑¦plain: ¦secondary:q" : "bar:┃¦mono: ¦box:☑¦mono: ¦secondary:q")
+               runs: Theme.isMono ? "bar:┃¦plain: ¦box:☑¦plain: ¦secondary:q" : "bar:┃¦mono: ¦box:☑¦mono: ¦secondary:q")
         expect("\(face)a numbered task: the number stays, the box is drawn over [ ]", "1. [ ] x\n", visible: "1. ☐ x",
-               runs: face.isEmpty ? "plain:1. ¦box:☐¦plain: x" : "mono:1. ¦box:☐¦mono: ¦plain:x")
+               runs: Theme.isMono ? "plain:1. ¦box:☐¦plain: x" : "mono:1. ¦box:☐¦mono: ¦plain:x")
         expect("\(face)a capital X ticks the box too", "- [X] done\n", visible: "☑ done",
-               runs: face.isEmpty ? "box:☑¦plain: ¦secondary:done" : "box:☑¦mono: ¦secondary:done")
+               runs: Theme.isMono ? "box:☑¦plain: ¦secondary:done" : "box:☑¦mono: ¦secondary:done")
         expect("\(face)brackets that are not a task box stay as typed", "a [ ] b\n- [ ]x\n", line: 2, visible: "• [ ]x",
-               runs: face.isEmpty ? "bullet:•¦plain: [ ]x" : "bullet:•¦mono: ¦plain:[ ]x")
+               runs: Theme.isMono ? "bullet:•¦plain: [ ]x" : "bullet:•¦mono: ¦plain:[ ]x")
         expect("\(face)no box in a code block", "```\n- [ ] x\n```\n", line: 2, visible: "- [ ] x",
-               runs: face.isEmpty ? "codeblock:- [ ] x" : "mono+codeblock:- [ ] x")
+               runs: Theme.isMono ? "codeblock:- [ ] x" : "mono+codeblock:- [ ] x")
 
         // Tables drawn as a grid.
         func row(_ lines: [Dump.Line], _ number: Int) -> Dump.Line? { number <= lines.count ? lines[number - 1] : nil }
@@ -448,7 +450,7 @@ enum StyleChecks {
         let doneTask = "- [x] first line\n  second line\n  - [ ] nested open\n"
         let doneLines = drawn(doneTask)
         record("\(face)a done task over two lines: both are in the secondary colour, the item nested in it is not",
-               row(doneLines, 2).map { StyleChecks.runs($0) == (face.isEmpty ? "secondary:  second line" : "mono+secondary:  ¦secondary:second line") } == true
+               row(doneLines, 2).map { StyleChecks.runs($0) == (Theme.isMono ? "secondary:  second line" : "mono+secondary:  ¦secondary:second line") } == true
                 && row(doneLines, 3).map { !StyleChecks.runs($0).contains("secondary") } == true,
                doneLines.prefix(3).map { StyleChecks.runs($0) }.joined(separator: " / "))
 
@@ -594,7 +596,7 @@ enum StyleChecks {
         // Table rows: 5 pt above and below the text, however many lines a row takes; the last pipe of a
         // row whose cell wraps never takes a line of its own.
         var table = "| Key | What |\n|---|---|\n"
-        for length in stride(from: 60, through: 260, by: 3) { table += "| k | " + String(repeating: "word ", count: length / 5) + "w\(length) |\n" }
+        for length in 60..<220 { table += "| k | " + String(repeating: "word ", count: length / 5) + "abcde".prefix(length % 5 + 1) + " |\n" }
         let rows = drawn(table).filter { !$0.gridLines.isEmpty && $0.number != 2 }
         let wrong = rows.filter { $0.height != CGFloat(max($0.starts.count, 1)) * Theme.lineHeight + 2 * Theme.tableRowPadding }
         record("\(face)every row of a grid is its lines plus 10 pt", rows.count > 60 && wrong.isEmpty,
@@ -732,10 +734,65 @@ enum StyleChecks {
         let empty = Fonts.stored(in: defaults)
         Fonts.store(.sans, in: defaults)
         let sans = Fonts.stored(in: defaults)
-        defaults.set("comic", forKey: Fonts.key)
-        let unknown = Fonts.stored(in: defaults)
-        record("font choice: nothing stored is System Mono, System Sans is read back, an unknown value is System Mono",
-               empty == .mono && sans == .sans && unknown == .mono, "\(empty) \(sans) \(unknown)")
+        record("font choice: nothing stored is System Mono, System Sans is read back as it was stored before", empty == .mono && sans == .sans
+                && defaults.string(forKey: Fonts.key) == "sans", "\(empty) \(sans)")
+        for face in Fonts.system + [.family("Georgia")] {
+            Fonts.store(face, in: defaults)
+            record("font choice: \(face.name) is read back", Fonts.stored(in: defaults) == face, "\(Fonts.stored(in: defaults))")
+        }
+        // A family that is not on the Mac, chosen before, or gone while Plain runs.
+        defer { Theme.use(.mono) }
+        for name in ["No Such Family", ""] {
+            Fonts.store(.family(name), in: defaults)
+            Theme.use(.sans)
+            Theme.use(Fonts.stored(in: defaults))
+            record("font choice: \(name.debugDescription), not on this Mac, is drawn in System Mono and stays the choice",
+                   Theme.face == .mono && Theme.isMono && Theme.font.familyName == NSFont.monospacedSystemFont(ofSize: 13, weight: .regular).familyName
+                    && Fonts.stored(in: defaults) == .family(name), "\(Theme.face)")
+        }
+    }
+
+    /// The system's fonts are the very ones of before there were others, and a family without a bold or an italic
+    /// has both made up for, which take no more room.
+    private static func made() {
+        /// The text, the bold, the italic and the bold italic of a line, as they are in a page.
+        func cuts() -> [[NSAttributedString.Key: Any]] {
+            let text = "p **b** *i* ***x***\n", document = Document()
+            try? document.load(Data(text.utf8), name: "check.md")
+            let editor = PlainEditorView(content: document.content, frame: NSRect(x: 0, y: 0, width: 760, height: 400))
+            return withExtendedLifetime(editor) {
+                ["p", "b", "i", "x"].map { document.content.storage.attributes(at: (text as NSString).range(of: $0).location, effectiveRange: nil) }
+            }
+        }
+        func fonts(_ cuts: [[NSAttributedString.Key: Any]]) -> [NSFont?] { cuts.map { $0[.font] as? NSFont } }
+        defer { Theme.use(.mono) }
+        for (face, regular, bold) in [(Theme.Face.mono, NSFont.monospacedSystemFont(ofSize: 13, weight: .regular), NSFont.monospacedSystemFont(ofSize: 13, weight: .bold)),
+                                      (.sans, NSFont.systemFont(ofSize: 13), NSFont.systemFont(ofSize: 13, weight: .bold))] {
+            Theme.use(face)
+            let drawn = cuts(), own = [regular, bold] + [regular, bold].map { NSFontManager.shared.convert($0, toHaveTrait: .italicFontMask) }
+            record("\(face.name): its four fonts are the system's own", fonts(drawn) == own
+                    && drawn.allSatisfy { $0[.strokeWidth] == nil && $0[.obliqueness] == nil }, "\(fonts(drawn))")
+        }
+        for (face, hasBold, hasItalic) in [(Theme.Face.serif, true, true), (.rounded, true, false), (.family("Georgia"), true, true),
+                                           (.family("Menlo"), true, true), (.family("Monaco"), false, false), (.family("Impact"), false, false)] {
+            Theme.use(face)
+            let drawn = cuts(), font = fonts(drawn)
+            func width(_ cut: Int) -> CGFloat { ("Plain" as NSString).size(withAttributes: drawn[cut]).width }
+            record("\(face.name): bold and italic apart from the plain text, \(hasBold ? "its own" : "a made") bold, \(hasItalic ? "its own" : "a made") italic",
+                   Theme.face == face && (font[1] != font[0]) == hasBold && (font[2] != font[0]) == hasItalic
+                    && drawn.map { $0[.strokeWidth] != nil } == [false, !hasBold, false, !hasBold]
+                    && drawn.map { $0[.obliqueness] != nil } == [false, false, !hasItalic, !hasItalic]
+                    && (hasBold || width(1) == width(0)) && (hasItalic || width(2) == width(0)), "\(font) \(drawn.map { [$0[.strokeWidth], $0[.obliqueness]] })")
+        }
+        Theme.use(.family("Futura"))
+        let futura = cuts(), own = fonts(futura)
+        record("Futura, with an italic and no bold one: bold italic is its bold, slanted", Theme.face == .family("Futura") && own[2] != own[0] && own[3] == own[1]
+                && own[1] != own[0] && futura[3][.obliqueness] != nil && futura[2][.obliqueness] == nil, "\(own)")
+        let isMono = ["Menlo", "Monaco", "Courier New", "Andale Mono", "PT Mono", "Georgia", "Impact", "Helvetica"].map { name -> Bool in
+            Theme.use(.family(name))
+            return Theme.isMono
+        }
+        record("a family is mono by the width of its letters", isMono == [true, true, true, true, true, false, false, false], "\(isMono)")
     }
 
     /// Copy puts the Markdown source on the pasteboard, hidden markers included.
@@ -811,7 +868,7 @@ enum StyleChecks {
         defer { Theme.use(.mono) }
         let sans = measure(editor(width: 1100))
         let average = ("The quick brown fox jumps over the lazy dog, and reads a line of plain prose." as NSString)
-            .size(withAttributes: [.font: Theme.sans]).width / 77
+            .size(withAttributes: [.font: Theme.font]).width / 77
         record("column: in System Sans, 80 of its average characters, centred",
                abs(sans.line / average - 80) < 0.3 && abs(sans.left - sans.right) <= 1 && sans.line < mono.line, "\(sans)")
         // View > Font on an open view: its column takes the new width.
@@ -896,6 +953,45 @@ enum StyleChecks {
                "\(Dump.lines(of: open).map(\.height)) vs \(atThirteen)")
     }
 
+    /// Where a click ticks a task: around its box, never on the first letter of the task, nor on the line above or below.
+    private static func taskBoxes(_ face: String) {
+        let text = "- [ ] one\n- [x] two\n  - [ ] three\n1. [ ] four\n\n> - [ ] five\n> - [ ] six\n\nText\n"
+        let others = text.replacingOccurrences(of: "[x]", with: "[-]").replacingOccurrences(of: "[ ]", with: "[x]").replacingOccurrences(of: "[-]", with: "[ ]")
+        defer { PlainEditorView.fontSize = Theme.actualSize }
+        for size in [11, Theme.actualSize, 24] {
+            PlainEditorView.fontSize = size
+            /// Each word, with the mark of its task, the box drawn over its brackets, where a click ticks it, its first letter and its line.
+            func tasks(_ text: String) -> [(word: String, mark: Int, drawn: NSRect, hit: (mark: Int, rect: NSRect)?, first: CGFloat, line: NSRect, onLetter: Bool)] {
+                let document = Document()
+                guard (try? document.load(Data(text.utf8), name: "check.md")) != nil else { return [] }
+                let editor = PlainEditorView(content: document.content, frame: NSRect(x: 0, y: 0, width: 860, height: 600)), view = editor.textView
+                let layout = editor.layoutManager, origin = view.textContainerOrigin
+                layout.ensureLayout(for: editor.container)
+                return ["one", "two", "three", "four", "five", "six"].map { word in
+                    let letter = (text as NSString).range(of: "] " + word).location + 2, glyph = layout.glyphIndexForCharacter(at: letter)
+                    let line = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil).offsetBy(dx: 0, dy: origin.y)
+                    // Where the letter is: its bounds take in how far the letters of its font reach.
+                    let first = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minX + layout.location(forGlyphAt: glyph).x + origin.x
+                    let brackets = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: NSRange(location: letter - 4, length: 3), actualCharacterRange: nil),
+                                                       in: editor.container).offsetBy(dx: origin.x, dy: origin.y)
+                    let side = Theme.scaled(12), drawn = NSRect(x: (brackets.midX - side / 2).rounded(), y: line.midY - side / 2, width: side, height: side)
+                    return (word, letter - 3, drawn, view.taskBox(at: NSPoint(x: drawn.midX, y: drawn.midY)), first, line,
+                            view.taskBox(at: NSPoint(x: first, y: line.midY)) != nil)
+                }
+            }
+            let now = tasks(text), ticked = tasks(others)
+            let wrong = now.filter { task in
+                guard let hit = task.hit, hit.mark == task.mark else { return true }
+                return !hit.rect.contains(task.drawn) || hit.rect.width < task.drawn.width + 4 || hit.rect.maxX >= task.first || task.onLetter
+                    || hit.rect.minY < task.line.minY || hit.rect.maxY > task.line.maxY
+            }
+            record("\(face)task boxes at \(Int(size)) pt: a click on a box or just around it is its own, never on the first letter or another line",
+                   now.count == 6 && wrong.isEmpty, "\(wrong)")
+            let moved = zip(now, ticked).filter { $0.drawn != $1.drawn || $0.first != $1.first || $0.line != $1.line }
+            record("\(face)task boxes at \(Int(size)) pt: a tick moves neither the box, the words nor the line", ticked.count == 6 && moved.isEmpty, "\(moved)")
+        }
+    }
+
     private static func copyButtons() {
         func copied(_ text: String) -> [String] { Styler.style(text).codeBlocks.map(\.copied) }
         for (name, text, expected) in [
@@ -967,7 +1063,8 @@ enum StyleChecks {
         record("copy button: the text is unchanged", document.content.snapshot() == text, "")
     }
 
-    static func run(_ arguments: [String]) -> Int32 {
+    /// Every element of the table, in a mono font.
+    private static func elements() {
         // Headings
         expect("heading: marker hidden, text bold, 21 pt", "# Title\n", visible: "Title", runs: "bold+21pt:Title")
         expect("heading, caret on the line: marker shown dimmed", "# Title\n", caret: 3,
@@ -1275,16 +1372,19 @@ enum StyleChecks {
                visible: "| **a** | b |", runs: "dim:|¦bold: ¦dim:**¦bold:a¦dim:**¦bold: ¦dim:|¦bold: b ¦dim:|")
         expect("a table row, caret in another cell: its pipes, the bold's markers hidden", "| **a** | b |\n|---|---|\n| c | d |\n", caret: 9,
                visible: "| a | b |", runs: "dim:|¦bold: a ¦dim:|¦bold: b ¦dim:|")
+        tablesAndWraps()
+    }
+
+    static func run(_ arguments: [String]) -> Int32 {
+        elements()
         caretReveal()
         calmReveal("")
         calmTables("")
         steadyTyping("")
         diagrams()
 
-        tablesAndWraps()
         pointing()
         copying()
-        sans()
         switching()
         switchingKeepsPlace()
         storing()
@@ -1293,18 +1393,27 @@ enum StyleChecks {
         gridLifecycle()
         blocks("")
         copyButtons()
+        taskBoxes("")
         column()
         listRoom("")
         sizes()
-        Theme.use(.sans)
-        shapes("sans: ")
-        wrappedTables("sans: ")
-        blocks("sans: ")
-        listRoom("sans: ")
-        calmReveal("sans: ")
-        calmTables("sans: ")
-        steadyTyping("sans: ")
+        // The other fonts: the system's, a family of every Mac, and a monospaced one, which is as System Mono.
+        for face in [Theme.Face.sans, .serif, .rounded, .family("Georgia"), .family("Menlo")] {
+            Theme.use(face)
+            font = face.rawValue + ": "
+            if Theme.isMono { elements() } else { words() }
+            shapes("")
+            wrappedTables("")
+            blocks("")
+            listRoom("")
+            taskBoxes("")
+            calmReveal("")
+            calmTables("")
+            steadyTyping("")
+        }
         Theme.use(.mono)
+        font = ""
+        made()
         yaml()
         outline()
         notes()

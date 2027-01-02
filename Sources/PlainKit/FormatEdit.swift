@@ -277,6 +277,9 @@ package enum FormatEdit {
         return start
     }
 
+    /// What a task's box holds between its `[` and its `]`: written by Tick Task, and by a click on the box.
+    static func tick(_ done: Bool) -> String { done ? "x" : " " }
+
     /// Headings, Body Text, lists, tasks and quotes, on every line the selection touches. Blank
     /// lines are left alone, unless the selection holds nothing else.
     static func lines(_ command: Command, selection: NSRange, text: NSString) -> Change? {
@@ -333,7 +336,7 @@ package enum FormatEdit {
             let done = tasks.contains { !starts[$0].isDone }
             for index in tasks {
                 let s = starts[index]
-                if let change = edit(index, from: s.quote + s.indent + s.markerLength - 3, length: 1, to: done ? "x" : " ") { edits.append(change) }
+                if let change = edit(index, from: s.quote + s.indent + s.markerLength - 3, length: 1, to: tick(done)) { edits.append(change) }
             }
         case .quote:
             let off = starts.allSatisfy { $0.quote > 0 }

@@ -51,7 +51,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         editor.onEmbedOpenTitle = { [weak self] destination in
             LinkOpener.openTitle(destination, from: (self?.document as? NSDocument)?.fileURL)
         }
-        window.contentView = EditorContent(editor: editor)
+        let content = EditorContent(editor: editor)
+        window.contentView = content
+        content.onAppearanceChange = { [weak self] in self?.paintTitleRow() }
         // The title is drawn by Plain, left of the title bar, on the line of the window's buttons: the
         // file's name, then what changed. No toolbar: the title bar keeps the system's height for a
         // titled window. With several tabs, the row of tabs takes the title's place, each tab one
@@ -62,6 +64,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         title.layoutAttribute = .leading
         window.addTitlebarAccessoryViewController(title)
         tabStrip.controller = self
+        paintTitleRow()
         titleView.onCounts = { [weak self] in self?.toggleReviewPanel() }
         titleView.onConflicts = { [weak self] in self?.editor.nextConflict(nil) }
         // The counts sliding in: the row of tabs draws each frame too.
@@ -85,6 +88,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             if (self.document as? Document)?.canSendToAgent == true, let title = AppDelegate.rexTitle {
                 commands.append(HostCommand(title: title, keys: "", aliases: ["rex", "plugin", "terminal"]) { AppDelegate.changeRex() })
             }
+            commands.append(HostCommand(title: SettingsWindow.command, keys: Commands.keys(",", [.command]), aliases: ["preferences", "options"],
+                                        underView: true) { SettingsWindow.show() })
             return commands
         }
         // Keep on the card of one change: that change is seen from now on.
@@ -105,6 +110,30 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     let titleView = ChangesTitle()
     /// The row of tabs in the title bar, holding the title while there is one tab. See Tabs.swift.
     private(set) lazy var tabStrip = TabStrip(title: titleView)
+
+    /// The title row in a theme: on the page's colour, a thin line under it. In Plain it is the system's.
+    private func paintTitleRow() {
+        guard let window else { return }
+        let side = Theme.side(for: window.effectiveAppearance)
+        content?.titleLine.isHidden = side == nil
+        // Plain's own is left as AppKit makes it, unless a theme was there before.
+        guard side != nil || window.titlebarAppearsTransparent else { return }
+        window.titlebarAppearsTransparent = side != nil
+        window.backgroundColor = side.map { NSColor($0.page) } ?? .windowBackgroundColor
+        (helpButton as? NSButton)?.contentTintColor = side.map { NSColor($0.muted) } ?? .secondaryLabelColor
+    }
+
+    /// Another theme: each view takes its colours again, as when light turns to dark.
+    func themeChanged() {
+        guard let window else { return }
+        paintTitleRow()
+        func takeColours(_ view: NSView) {
+            view.viewDidChangeEffectiveAppearance()
+            view.needsDisplay = true
+            view.subviews.forEach(takeColours)
+        }
+        for root in [window.contentView, tabStrip] + (window.childWindows ?? []).map(\.contentView) { root.map(takeColours) }
+    }
 
     /// The tabs of the window, their names or counts changed.
     func tabsChanged() {

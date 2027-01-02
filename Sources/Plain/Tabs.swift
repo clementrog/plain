@@ -356,7 +356,7 @@ final class TabStrip: NSView {
         }
         if title.notMerged {
             if level == 0 {
-                let words = small("Not merged", .secondaryLabelColor)
+                let words = small("Not merged", Theme.secondary)
                 items.append((words, nil, place(words)))
             }
         } else if let agent = title.working {
@@ -386,7 +386,7 @@ final class TabStrip: NSView {
         if title.conflicts > 0, level <= 2 {
             // Short, for the width of a tab: the number, on amber. The title with one tab says it in words.
             if !items.isEmpty { x += 5 + 6 }
-            let number = small("\(title.conflicts)", dark ? .black : .white)
+            let number = small("\(title.conflicts)", Theme.pick(dark: dark, .white, .black) { $0.page })
             x += 5
             let rect = place(number)
             items.append((number, nil, rect))
@@ -480,7 +480,7 @@ final class TabStrip: NSView {
         // The "+".
         let plus = plusRect
         if hoveredPlus {
-            (dark ? NSColor(white: 1, alpha: 0.04) : NSColor(white: 0, alpha: 0.043)).setFill()
+            Theme.pick(dark: dark, NSColor(white: 0, alpha: 0.043), NSColor(white: 1, alpha: 0.04)) { $0.hover }.setFill()
             NSBezierPath(roundedRect: plus, xRadius: 6, yRadius: 6).fill()
         }
         let cross = NSBezierPath()
@@ -488,7 +488,8 @@ final class TabStrip: NSView {
         cross.move(to: NSPoint(x: plus.midX - 4.5, y: plus.midY)); cross.line(to: NSPoint(x: plus.midX + 4.5, y: plus.midY))
         cross.lineWidth = 1.4
         cross.lineCapStyle = .round
-        (dark ? NSColor(srgbRed: 0.553, green: 0.557, blue: 0.576, alpha: 1) : NSColor(srgbRed: 0.525, green: 0.525, blue: 0.545, alpha: 1)).setStroke()
+        Theme.pick(dark: dark, NSColor(srgbRed: 0.525, green: 0.525, blue: 0.545, alpha: 1),
+                   NSColor(srgbRed: 0.553, green: 0.557, blue: 0.576, alpha: 1)) { $0.muted }.setStroke()
         cross.stroke()
     }
 
@@ -518,8 +519,10 @@ final class TabStrip: NSView {
         let window = tabs[index]
         let front = window === group?.selected
         let ink: NSColor = front
-            ? (dark ? NSColor(srgbRed: 0.91, green: 0.91, blue: 0.918, alpha: 1) : NSColor(srgbRed: 0.114, green: 0.114, blue: 0.122, alpha: 1))
-            : (dark ? NSColor(srgbRed: 0.604, green: 0.608, blue: 0.627, alpha: 1) : NSColor(srgbRed: 0.431, green: 0.431, blue: 0.451, alpha: 1))
+            ? Theme.pick(dark: dark, NSColor(srgbRed: 0.114, green: 0.114, blue: 0.122, alpha: 1),
+                         NSColor(srgbRed: 0.91, green: 0.91, blue: 0.918, alpha: 1)) { $0.text }
+            : Theme.pick(dark: dark, NSColor(srgbRed: 0.431, green: 0.431, blue: 0.451, alpha: 1),
+                         NSColor(srgbRed: 0.604, green: 0.608, blue: 0.627, alpha: 1)) { $0.muted }
         let truncating = NSMutableParagraphStyle()
         truncating.lineBreakMode = .byTruncatingMiddle
         let name = NSAttributedString(string: info(window)?.name ?? "", attributes: [
@@ -539,10 +542,12 @@ final class TabStrip: NSView {
         let hover = hovered == index && dragging == nil
         let shape = NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7)
         if front {
+            let fill = Theme.pick(dark: dark, .white, NSColor(white: 1, alpha: 0.09)) { $0.panel }
+            let edge = Theme.pick(dark: dark, NSColor(white: 0, alpha: 0.07), NSColor(white: 1, alpha: 0.05)) { $0.line }
             if dark {
-                NSColor(white: 1, alpha: 0.09).setFill()
+                fill.setFill()
                 shape.fill()
-                NSColor(white: 1, alpha: 0.05).setStroke()
+                edge.setStroke()
                 let ring = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 6.5, yRadius: 6.5)
                 ring.lineWidth = 1
                 ring.stroke()
@@ -553,23 +558,23 @@ final class TabStrip: NSView {
                 shadow.shadowBlurRadius = 2
                 shadow.shadowOffset = NSSize(width: 0, height: -1)
                 shadow.set()
-                NSColor.white.setFill()
+                fill.setFill()
                 shape.fill()
                 NSGraphicsContext.restoreGraphicsState()
-                NSColor(white: 0, alpha: 0.07).setStroke()
+                edge.setStroke()
                 let ring = NSBezierPath(roundedRect: rect.insetBy(dx: -0.5, dy: -0.5), xRadius: 7.5, yRadius: 7.5)
                 ring.lineWidth = 1
                 ring.stroke()
             }
         } else if hover || dragging?.window === window {
-            (dark ? NSColor(white: 1, alpha: 0.04) : NSColor(white: 0, alpha: 0.043)).setFill()
+            Theme.pick(dark: dark, NSColor(white: 0, alpha: 0.043), NSColor(white: 1, alpha: 0.04)) { $0.hover }.setFill()
             shape.fill()
         }
         // The right end: behind, the × takes its place under the pointer.
         let rightEnd = hidesEnd(index) ? nil : line(ofTab: index)
         // The pressed counts of the tab in front while its list of changes is open.
         if front, title.pressed, let counts = rightEnd?.counts {
-            (dark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.07)).setFill()
+            Theme.pick(dark: dark, NSColor(white: 0, alpha: 0.07), NSColor(white: 1, alpha: 0.10)) { $0.code }.setFill()
             NSBezierPath(roundedRect: counts, xRadius: 5, yRadius: 5).fill()
         }
         if let conflicts = rightEnd?.conflicts {
@@ -606,7 +611,7 @@ final class TabStrip: NSView {
         if hover {
             let close = closeRect(ofTab: index)
             if hoveredClose {
-                (dark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.07)).setFill()
+                Theme.pick(dark: dark, NSColor(white: 0, alpha: 0.07), NSColor(white: 1, alpha: 0.10)) { $0.code }.setFill()
                 NSBezierPath(roundedRect: close, xRadius: 5, yRadius: 5).fill()
             }
             let x = NSBezierPath()
@@ -614,7 +619,8 @@ final class TabStrip: NSView {
             x.move(to: NSPoint(x: close.midX + 3.5, y: close.midY - 3.5)); x.line(to: NSPoint(x: close.midX - 3.5, y: close.midY + 3.5))
             x.lineWidth = 1.4
             x.lineCapStyle = .round
-            (dark ? NSColor(srgbRed: 0.604, green: 0.608, blue: 0.627, alpha: 1) : NSColor(srgbRed: 0.525, green: 0.525, blue: 0.545, alpha: 1)).setStroke()
+            Theme.pick(dark: dark, NSColor(srgbRed: 0.525, green: 0.525, blue: 0.545, alpha: 1),
+                       NSColor(srgbRed: 0.604, green: 0.608, blue: 0.627, alpha: 1)) { $0.muted }.setStroke()
             x.stroke()
         }
     }

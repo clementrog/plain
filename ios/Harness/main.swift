@@ -118,13 +118,46 @@ func writeMovie(to url:URL,width:Int=640,height:Int=360,seconds:Int=6) -> Bool {
 }
 guard writeMovie(to:root.appending(path:"walk.mov")) else { fputs("Fixture movie could not be written\n",stderr);exit(1) }
 let files=BridgeFiles(roots:[root]),door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:{ "plain-fixture-token" })
-let parameters=NWParameters.tcp
-parameters.requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:7494)
-let listener=try NWListener(using:parameters),queue=DispatchQueue(label:"plain.fixture.http")
+let queue=DispatchQueue(label:"plain.fixture.http")
+func listen(on port:NWEndpoint.Port,_ take:@escaping (NWConnection)->Void) throws -> NWListener {
+    let parameters=NWParameters.tcp
+    parameters.requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:port)
+    let listener=try NWListener(using:parameters)
+    listener.newConnectionHandler=take
+    return listener
+}
+
+// Two Macs as Settings is told to expect them, whatever the bridge of this checkout knows: the same files
+// behind the same door. 7495 says the folders it opens on GET /v1/folders; 7497 is older and has no such
+// route, which it says before it looks at the token. 7494 is the bridge itself.
+func answer(_ connection:NWConnection,port:Int,_ bytes:Data=Data()) {
+    connection.receive(minimumIncompleteLength:1,maximumLength:8192) { data,_,_,_ in
+        guard let data else { return connection.cancel() }
+        let bytes=bytes+data
+        guard let end=bytes.range(of:RequestHead.separator) else { return answer(connection,port:port,bytes) }
+        var response:BridgeResponse
+        do {
+            let head=try RequestHead(Data(bytes[..<end.lowerBound])),folders=head.path == "/v1/folders"
+            if folders,port == 7497 { throw DoorError(status:404,message:"Not found.") }
+            try PhoneDoor(login:"owner@example.test",host:"127.0.0.1:\(port)",token:{ "plain-fixture-token" }).authorize(method:head.method,path:folders ? "/v1/recents" : head.path,headers:head.headers,bodySize:head.length)
+            response=folders ? try .json(["folders":["~/projects","~/clients","~/.claude/plans"]]) : try files.handle(head,body:Data())
+        } catch let error as DoorError { response=BridgeResponse(status:error.status,bytes:Data(error.message.utf8),headers:[:]) }
+        catch { response=BridgeResponse(status:500,bytes:Data(),headers:[:]) }
+        let header="HTTP/1.1 \(response.status) Fixture\r\nContent-Length: \(response.bytes.count)\r\nConnection: close\r\n"+response.headers.map { "\($0): \($1)\r\n" }.joined()+"\r\n"
+        connection.send(content:Data(header.utf8)+response.bytes,contentContext:.finalMessage,isComplete:true,completion:.contentProcessed { _ in connection.cancel() })
+    }
+}
+let pairedListener=try listen(on:7495) { $0.start(queue:queue);answer($0,port:7495) }
+let olderListener=try listen(on:7497) { $0.start(queue:queue);answer($0,port:7497) }
+// A Mac that takes the call and never answers.
+var silent:[NWConnection]=[]
+let silentListener=try listen(on:7496) { $0.start(queue:queue);silent.append($0) }
+pairedListener.start(queue:queue);olderListener.start(queue:queue);silentListener.start(queue:queue)
+
+let listener=try listen(on:7494) { HTTPConnection($0,queue:queue,door:door,bridge:files).start() }
 listener.stateUpdateHandler={ state in
     if case .ready=state { FileManager.default.createFile(atPath:root.appending(path:"ready").path,contents:Data()) }
     if case .failed(let error)=state { fputs("Fixture listener failed: \(error)\n",stderr);exit(1) }
 }
-listener.newConnectionHandler={ HTTPConnection($0,queue:queue,door:door,bridge:files).start() }
 listener.start(queue:queue)
-withExtendedLifetime(listener) { dispatchMain() }
+withExtendedLifetime((listener,pairedListener,olderListener,silentListener)) { dispatchMain() }

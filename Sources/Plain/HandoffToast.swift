@@ -1,4 +1,5 @@
 import AppKit
+import PlainKit
 
 /// Why a send did not go, for the pill that says it. One that went has no pill: the page plays
 /// the wave (SentWave.swift).
@@ -48,7 +49,7 @@ enum HandoffTone: Equatable {
 
     private static func line(_ words: String) -> NSAttributedString {
         NSAttributedString(string: words, attributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor])
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: Theme.label])
     }
 
     private init(words: String, tone: HandoffTone, room: CGFloat) {
@@ -220,13 +221,13 @@ enum HandoffTone: Equatable {
 
     override func draw(_ dirtyRect: NSRect) {
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: min(bounds.height / 2, 18), yRadius: min(bounds.height / 2, 18))
-        (dark ? NSColor(srgbRed: 0.149, green: 0.153, blue: 0.169, alpha: 1) : NSColor.white).setFill()
+        Theme.pick(dark: dark, .white, NSColor(srgbRed: 0.149, green: 0.153, blue: 0.169, alpha: 1)) { $0.panel }.setFill()
         shape.fill()
-        (dark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.10)).setStroke()
+        Theme.pick(dark: dark, NSColor(white: 0, alpha: 0.10), NSColor(white: 1, alpha: 0.10)) { $0.line }.setStroke()
         shape.lineWidth = 1
         shape.stroke()
 
-        let color = tone == .warning ? ChangesTitle.colors(dark: dark).amber : NSColor.tertiaryLabelColor
+        let color = tone == .warning ? ChangesTitle.colors(dark: dark).amber : Theme.dim
         color.setFill()
         NSBezierPath(ovalIn: NSRect(x: 14, y: round(bounds.midY - 4), width: 8, height: 8)).fill()
     }

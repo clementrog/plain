@@ -18,7 +18,10 @@ final class IncomingFiles: ObservableObject {
     static let shared=IncomingFiles()
     @Published var request:IncomingFile?
     weak var connectedScene:UIWindowScene?
-    func receive(_ url:URL,inPlace:Bool) { request=IncomingFile(url:url,inPlace:inPlace) }
+    func receive(_ url:URL,inPlace:Bool) {
+        let incoming=IncomingFile(url:url,inPlace:inPlace)
+        if url.isFileURL,url.pathExtension.lowercased() != "plaintheme" { request=incoming } else { AddTheme.receive(incoming) }
+    }
 }
 @MainActor
 final class PlainAppDelegate:NSObject,UIApplicationDelegate {

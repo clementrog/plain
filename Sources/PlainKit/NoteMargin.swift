@@ -7,15 +7,18 @@ extension Notes {
         didSet {
             guard marginShown != oldValue else { return }
             TextContent.forEachLive { $0.view?.notesMarginChanged() }
+            onMarginChange?()
         }
     }
+    /// Told when the margin is shown or hidden, for Plain's Settings.
+    @MainActor package static var onMarginChange: (() -> Void)?
 
     @MainActor package static func restoreMargin(from defaults: UserDefaults?) {
         marginDefaults = defaults
         marginShown = defaults?.bool(forKey: "PlainShowNotesInMargin") ?? false
     }
 
-    @MainActor static func toggleMargin() {
+    @MainActor package static func toggleMargin() {
         marginShown.toggle()
         marginDefaults?.set(marginShown, forKey: "PlainShowNotesInMargin")
     }
@@ -49,7 +52,7 @@ final class NoteText: NSView {
 
     init(_ text: String, width: CGFloat) {
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor,
+            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: Theme.label,
             .paragraphStyle: Notes.paragraph(height: 18),
         ]
         storage = NSTextStorage(string: text, attributes: attributes)
@@ -363,10 +366,11 @@ package final class NoteMargin {
 
         private func paint() {
             let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            fill.layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.06)
-                : NSColor(srgbRed: 245/255, green: 245/255, blue: 247/255, alpha: 1)).cgColor
-            text.color(dark ? NSColor(srgbRed: 199/255, green: 199/255, blue: 204/255, alpha: 1)
-                : NSColor(srgbRed: 58/255, green: 58/255, blue: 60/255, alpha: 1))
+            let side = Theme.side(for: effectiveAppearance)
+            fill.layer?.backgroundColor = (side.map { NSColor($0.code) } ?? (dark ? NSColor.white.withAlphaComponent(0.06)
+                : NSColor(srgbRed: 245/255, green: 245/255, blue: 247/255, alpha: 1))).cgColor
+            text.color(side.map { NSColor($0.text) } ?? (dark ? NSColor(srgbRed: 199/255, green: 199/255, blue: 204/255, alpha: 1)
+                : NSColor(srgbRed: 58/255, green: 58/255, blue: 60/255, alpha: 1)))
             text.showFullText(full)
             text.alphaValue = full ? 1 : (dark ? 0.45 : 0.50)
             mark.needsDisplay = true

@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Checks how Plain finds the Claude Code and Codex accounts, and puts its hooks in and out of them.
+
+Usage: scripts/agents-check [NAME...]
+Needs ./build.sh --dev. Each check has a temp home of its own: the real one is never read or written. The Codex checks
+ask the installed Codex what it makes of the file, with no message to a model, and are skipped without Codex.
+"""
+import concurrent.futures, json, os, re, shutil, stat, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+PLAIN = REPO / 'dev/Plain.app/Contents/MacOS/Plain'
+CODEX = shutil.which('codex', path='/opt/homebrew/bin:/usr/local/bin')
+REX = '/Applications/Rex.app'
+FILE = {'claude': 'settings.json', 'codex': 'hooks.json'}
+NAME = {'claude': 'Claude Code', 'codex': 'Codex'}
+MATCHER = {'claude': 'Edit|Write|MultiEdit|Bash', 'codex': '^apply_patch$'}
+ALMOST = 'Almost ready. Type /hooks in Codex to finish'
+CHECKS, results = {}, []
+
+
+def group(work):
+    CHECKS[work.__name__] = work
+    return work
+
+
+def check(name, ok, detail=''):
+    results.append((name, bool(ok)))
+    print(('ok    ' if ok else 'FAIL  ') + name + ('' if ok else f'\n      {detail}'), flush=True)
+
+
+class Home:
+    """A home with one account in it, and its file when there is a text for it."""
+
+    def __init__(self, folder, name, agent='claude', text=None, label=''):
+        self.root, self.agent = folder / name, agent
+        self.account = self.root / f'.{agent}{label}'
+        self.file = self.account / FILE[agent]
+        (self.account / {'claude': 'projects', 'codex': 'sessions'}[agent]).mkdir(parents=True)
+        if text is not None:
+            self.file.write_bytes(text if isinstance(text, bytes) else text.encode())
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('REX_', 'XDG_', 'CLAUDE', 'CODEX', 'OPENAI', 'AI_'))} | {
+            'HOME': str(self.root), 'CFFIXED_USER_HOME': str(self.root)}
+
+    def plain(self, *words, before=()):
+        return subprocess.run([*before, PLAIN, *map(str, words)], capture_output=True, text=True, timeout=60, env=self.env)
+
+    def add(self):
+        return self.plain('--add-to-agent', self.account)
+
+    def remove(self):
+        return self.plain('--remove-from-agent', self.account)
+
+    def state(self, **more):
+        """What Plain says of this account, without its folder and its agent."""
+        for line in self.plain('--agents', **more).stdout.splitlines():
+            folder, agent, words = line.split('  ')
+            if folder == f'~/{self.account.name}' and agent == NAME[self.agent]:
+                return words
+
+    @property
+    def bytes(self):
+        return self.file.read_bytes()
+
+    def hooks(self, event):
+        return json.loads(self.bytes).get('hooks', {}).get(event, [])
+
+    def copies(self):
+        return [c.read_bytes() for c in self.root.glob('Library/Application Support/com.clementrog.plain.dev/Agents/*')]
+
+
+def entry(agent, flag, program=PLAIN):
+    inner = {'hooks': [{'type': 'command', 'command': f'{program} {flag} {agent}', 'timeout': 5}]}
+    return {'matcher': MATCHER[agent]} | inner if flag == '--record-write' else inner
+
+
+def ready(agent):
+    return ALMOST if agent == 'codex' else 'Ready' if os.path.exists(REX) else 'Needs Rex'
+
+
+OTHER = {'hooks': [{'type': 'command', 'command': 'echo "é / \\ <&>"', 'timeout': 30}]}
+
+
+def texts(agent):
+    """Files as people and agents leave them: each has to come back byte for byte."""
+    hooks = {'hooks': {'SessionStart': [OTHER], 'PostToolUse': [{'matcher': 'Read'} | OTHER], 'Stop': [OTHER, OTHER]}}
+    more = hooks if agent == 'codex' else {'env': {'A': 'b'}} | hooks | {'model': 'opus'}
+    two = json.dumps(more, indent=2, ensure_ascii=False)
+    yield 'two spaces', two + '\n'
+    yield 'no line break at its end', two
+    yield 'four spaces', json.dumps(more, indent=4) + '\n'
+    yield 'tabs', json.dumps(more, indent='\t') + '\n'
+    yield 'Windows line breaks', two.replace('\n', '\r\n')
+    yield 'on one line', json.dumps(more)
+    yield 'on one line, no spaces', json.dumps(more, separators=(',', ':')) + '\n'
+    yield 'an empty object', '{}'
+    yield 'no hooks of these kinds', json.dumps({'hooks': {'SessionStart': [OTHER]}}, indent=2)
+    yield 'odd spacing', '\n{ "hooks" :\n\n{ "Stop":[ {"hooks":[ ]} ,\n {"hooks" : [{"command":"a \\"}] ,{ b" , "type":"command"}] }\n ]\n\t} }\n\n'
+    if agent == 'claude':
+        yield 'numbers, slashes and order', '{\n  "z": 1.0,\n  "a": 1e3,\n  "url": "https:\\/\\/x.y\\/\\u00e9",\n  "big": 12345678901234567890,\n  "hooks": {},\n  "b": [ ]\n}\n'.replace('  "hooks": {},\n', '')
+
+
+@group
+def shapes(folder):
+    for agent in FILE:
+        for name, text in texts(agent):
+            name, home = f'{agent}, {name}', Home(folder, f'{agent} {name}', agent, text)
+            before = home.bytes
+            home.file.chmod(0o640)
+            check(f'{name}: not set up at first', home.state() == 'Not set up', home.state())
+            answer = home.add()
+            after, old, new = home.bytes, json.loads(before), json.loads(home.bytes)
+            check(f'{name}: added, and the state says so', answer.returncode == 0 and home.state() == ready(agent), (answer.stdout, home.state()))
+            expected = json.loads(before)
+            for event, flag in ('PostToolUse', '--record-write'), ('Stop', '--record-stop'):
+                expected.setdefault('hooks', {}).setdefault(event, []).append(entry(agent, flag))
+            check(f'{name}: both entries are last, all else is the same and in the same order', json.dumps(new) == json.dumps(expected), after.decode())
+            check(f'{name}: its mode stays, no draft is left', stat.S_IMODE(home.file.stat().st_mode) == 0o640 and len(list(home.account.iterdir())) == 2)
+            check(f'{name}: a copy from before is kept', home.copies() == [before], home.copies())
+            again = home.add()
+            check(f'{name}: added twice changes nothing', again.returncode == 0 and 'already' in again.stdout and home.bytes == after, again.stdout)
+            gone = home.remove()
+            check(f'{name}: taken out, every byte is as it was', gone.returncode == 0 and home.bytes == before, home.bytes.decode())
+    for agent in FILE:
+        for name, text in ('no file', None), ('an empty file', ''), ('a blank file', ' \n\n'):
+            home = Home(folder, f'{agent} {name}', agent, text)
+            state, answer = home.state(), home.add()
+            wanted = {'hooks': {'PostToolUse': [entry(agent, '--record-write')], 'Stop': [entry(agent, '--record-stop')]}}
+            check(f'{agent}, {name}: made, laid out as the agent does', state == 'Not set up' and answer.returncode == 0
+                  and home.bytes.decode() == json.dumps(wanted, indent=2) + '\n', (answer.stdout, home.file.exists() and home.bytes.decode()))
+            home.remove()
+            check(f'{agent}, {name}: taken out, nothing is left in it', home.bytes == b'{}\n' and home.state() == 'Not set up', home.bytes)
+        home = Home(folder, f'{agent} empty lists', agent, '{\n  "hooks": {\n    "PostToolUse": [],\n    "Stop": [ ]\n  }\n}\n')
+        home.add()
+        check(f'{agent}, lists with nothing in them: filled, laid out as the agent does', home.bytes.decode() == json.dumps(wanted, indent=2) + '\n', home.bytes.decode())
+    home = Home(folder, 'never', 'claude', '{"a": 1}')
+    gone = home.remove()
+    check('not there: says so and writes nothing', gone.returncode == 0 and 'Plain is not in ~/.claude.' in gone.stdout and home.bytes == b'{"a": 1}'
+          and not home.copies(), gone.stdout)
+
+
+def manual(agent, program):
+    """The file a person gets by pasting docs/manual.md."""
+    blocks = [b for b in re.findall(r'```json\n(.*?)```', (REPO / 'docs/manual.md').read_text(), re.S) if '--record-' in b]
+    write = next(b for b in blocks if f'--record-write {agent}' in b)
+    stop = next(b for b in blocks if '--record-stop' in b).replace('--record-stop claude', f'--record-stop {agent}')
+    return ('{\n"hooks": {\n' + write.rstrip() + ',\n' + stop + '}\n}\n').replace('/Applications/Plain.app/Contents/MacOS/Plain', str(program))
+
+
+@group
+def by_hand(folder):
+    other = folder / "another copy's/Plain.app/Contents/MacOS/Plain"
+    other.parent.mkdir(parents=True)
+    other.write_text('#!/bin/sh\n')
+    other.chmod(0o755)
+    simple = folder / 'copy/Plain'
+    simple.parent.mkdir()
+    shutil.copy(other, simple)
+    for agent in FILE:
+        text = manual(agent, simple)
+        home = Home(folder, f'{agent} manual', agent, text)
+        answer = home.add()
+        check(f'{agent}, pasted from the manual, with another copy of Plain: set up, and left alone', home.state() == ready(agent)
+              and 'already' in answer.stdout and home.bytes == text.encode(), (home.state(), answer.stdout))
+        home.remove()
+        check(f'{agent}, pasted from the manual: taken out', home.bytes == b'{\n}\n' or json.loads(home.bytes) == {}, home.bytes)
+        for name, command in {'quotes': f'"{other}"', 'backslashes': re.sub(r"([ '])", r'\\\1', str(other)), 'a guard around it': f'[ -x {simple} ] && {simple}',
+                              'the home': '~/Plain', 'a shell': f'PATH=/bin {simple}'}.items():
+            home = Home(folder, f'{agent} {name}', agent, json.dumps({'hooks': {e: [{'hooks': [{'type': 'command', 'command': f'{command} {f} {agent} || true'}]}]
+                                                                                for e, f in (('PostToolUse', '--record-write'), ('Stop', '--record-stop'))}}))
+            shutil.copy(simple, home.root / 'Plain')
+            check(f'{agent}, a command with {name}: runs a Plain that is there', home.state() == ready(agent), home.state())
+
+        # Plain moved: its entry is put right where it is.
+        gone = json.dumps({'hooks': {'PostToolUse': [entry(agent, '--record-write', '/gone/Plain.app/Contents/MacOS/Plain'), OTHER],
+                                     'Stop': [OTHER, entry(agent, '--record-stop', '/gone/Plain.app/Contents/MacOS/Plain')]}}, indent=2)
+        home = Home(folder, f'{agent} gone', agent, gone)
+        state = home.state()
+        home.add()
+        check(f'{agent}, its Plain is gone: not set up, then put right in its place, nothing else', state == 'Not set up' and home.state() == ready(agent)
+              and home.bytes.decode() == gone.replace('/gone/Plain.app/Contents/MacOS/Plain', str(PLAIN)), home.bytes.decode())
+        one = Home(folder, f'{agent} half', agent, json.dumps({'hooks': {'PostToolUse': [entry(agent, '--record-write')]}}))
+        state = one.state()
+        one.add()
+        check(f'{agent}, one of the two: not set up, then both', state == 'Not set up' and one.state() == ready(agent)
+              and [len(one.hooks(e)) for e in ('PostToolUse', 'Stop')] == [1, 1], one.bytes)
+        write, old = entry(agent, '--record-write', simple), entry(agent, '--record-write', '/gone/Plain')
+        both = Home(folder, f'{agent} twice', agent, json.dumps({'hooks': {'PostToolUse': [old, write, OTHER, write]}}))
+        state = both.state()
+        both.add()
+        left = [h['command'] for g in both.hooks('PostToolUse') for h in g['hooks']]
+        # What runs on some writes only, or for the other agent, records some of them or none.
+        wrong, part = 'codex' if agent == 'claude' else 'claude', ('Edit', 'Write') if agent == 'claude' else ('Read', 'Bash')
+        for what, groups in {'one matcher a tool': [entry(agent, '--record-write', simple) | {'matcher': m} for m in part],
+                             'a matcher for reading': [entry(agent, '--record-write', simple) | {'matcher': 'Read'}],
+                             'the other agent named': [json.loads(json.dumps(write).replace(f'write {agent}', f'write {wrong}'))]}.items():
+            some = Home(folder, f'{agent} {what}', agent, json.dumps({'hooks': {'PostToolUse': groups, 'Stop': [entry(agent, '--record-stop', simple)]}}))
+            state = some.state()
+            some.add()
+            check(f'{agent}, {what}: not set up, then one entry for every write', state == 'Not set up' and some.state() == ready(agent)
+                  and some.hooks('PostToolUse') == [entry(agent, '--record-write')], (state, some.bytes))
+        for matcher in (None, '', '*', 'Edit|Write|Bash', '.*') if agent == 'claude' else (None, '*', 'apply_patch', 'Edit|Write'):
+            wide = entry(agent, '--record-write', simple) | {'matcher': matcher}
+            if matcher is None:
+                del wide['matcher']
+            home = Home(folder, f'{agent} matcher {"all" if matcher == "*" else matcher}', agent, json.dumps({'hooks': {'PostToolUse': [wide], 'Stop': [entry(agent, '--record-stop', simple)]}}))
+            check(f'{agent}, the matcher {matcher}: runs on every write, left alone', home.state() == ready(agent) and 'already' in home.add().stdout, home.state())
+        check(f'{agent}, there three times: not set up, then the one that runs, once', state == 'Not set up' and both.state() == ready(agent)
+              and left == [f'{simple} --record-write {agent}', OTHER['hooks'][0]['command']], left)
+
+
+@group
+def left_alone(folder):
+    for agent in FILE:
+        name = FILE[agent]
+        for what, text, why in [('broken', '{ "hooks": { "Stop": [ }', f'{name} is not valid JSON'), ('a comment in it', '{\n// mine\n}', f'{name} is not valid JSON'),
+                                ('a list', '[]', f'The hooks in {name} are not as expected'), ('hooks that are a list', '{"hooks": []}', f'The hooks in {name} are not as expected'),
+                                ('an event that is an object', '{"hooks": {"Stop": {}}}', f'The hooks in {name} are not as expected'),
+                                ('the same key twice', '{"hooks": {}, "hooks": {}}', f'The hooks in {name} are not as expected'),
+                                ('another encoding', '{"a": 1}'.encode('utf-16'), None), ('bytes that are no text', b'{"a": "\xff"}', f'{name} is not valid JSON')]:
+            home = Home(folder, f'{agent} {what}', agent, text)
+            before, state, add, out = home.bytes, home.state(), home.add(), home.remove()
+            check(f'{agent}, {what}: left alone, with the reason', state.startswith('Cannot be set up. ') and (why or '') in state
+                  and all(a.returncode == 1 and a.stdout.startswith(f'Nothing was changed in ~/.{agent}. ') and (why or '') in a.stdout and a.stdout.count('\n') == 1
+                          for a in (add, out)) and home.bytes == before and not home.copies(), (state, add.stdout, out.stdout))
+        home = Home(folder, f'{agent} locked', agent, '{}')
+        home.file.chmod(0)
+        state, add = home.state(), home.add()
+        home.file.chmod(0o600)
+        check(f'{agent}, no right to read it: left alone', state == f'Cannot be set up. Plain cannot read {name}' and add.returncode == 1 and home.bytes == b'{}', (state, add.stdout))
+        home = Home(folder, f'{agent} link', agent)
+        real = home.root / 'dotfiles' / name
+        real.parent.mkdir()
+        real.write_text('{"a": 1}')
+        home.file.symlink_to('../dotfiles/' + name)
+        home.add()
+        check(f'{agent}, a link: stays one, the file it leads to has the entries', home.file.is_symlink() and '--record-stop' in real.read_text()
+              and home.state() == ready(agent), home.state())
+        home.remove()
+        check(f'{agent}, a link: taken out, as it was', home.file.is_symlink() and real.read_text() == '{"a": 1}', real.read_text())
+    off = Home(folder, 'off', 'claude', '{"disableAllHooks": true}')
+    off.add()
+    check('claude, hooks turned off: never shown as ready', off.state() == "Almost ready. Claude Code's hooks are turned off", off.state())
+    if os.path.exists(REX):
+        home = Home(folder, 'no rex')
+        home.add()
+        without = ('/usr/bin/sandbox-exec', '-p', f'(version 1)(allow default)(deny process-exec* (subpath "{REX}"))')
+        check('claude, without Rex: needs Rex', home.state() == 'Ready' and home.state(before=without) == 'Needs Rex', home.state(before=without))
+
+
+@group
+def meanwhile(folder):
+    """An agent writes the file while Plain is at it. A big file leaves time for that."""
+    big = {'pad': ['x' * 50] * 120_000}
+    told, lost = 0, []
+    for step in range(14):
+        home = Home(folder, str(step), 'claude', json.dumps(big | {'n': 0}))
+        new = json.dumps(big | {'n': 1}).encode()
+
+        def agent():
+            time.sleep(.03 + step * .03)
+            draft = home.account / 'draft'
+            draft.write_bytes(new)
+            os.rename(draft, home.file)
+        writer = threading.Thread(target=agent)
+        writer.start()
+        answer = home.add()
+        writer.join()
+        if json.loads(home.bytes)['n'] != 1:
+            lost.append(step)
+        if 'changed meanwhile' in answer.stdout:
+            told += 1
+            if home.bytes != new or answer.returncode != 1:
+                lost.append(step)
+    check('a file an agent writes meanwhile: Plain gives up, and what the agent wrote stays', told and not lost, (told, lost))
+
+
+@group
+def which(folder):
+    home = Home(folder, 'many')
+    for name, inside in {'.claude-work': '.claude.json', '.codex': 'auth.json', '.codex-work': 'sessions', '.claude-mem': 'settings.json', '.codex-old': 'hooks.json',
+                         '.codexbar': 'sessions', '.claude.bak': 'projects', 'claude': 'projects'}.items():
+        (home.root / name).mkdir()
+        (home.root / name / inside).write_text('{}')
+    (home.root / '.claude-file').write_text('')
+    lines = [line.split('  ')[:2] for line in home.plain('--agents').stdout.splitlines()]
+    check('every account, and no other folder with such a name', lines == [['~/.claude', 'Claude Code'], ['~/.claude-work', 'Claude Code'], ['~/.codex', 'Codex'],
+                                                                           ['~/.codex-work', 'Codex']], lines)
+    for words in ('.claude-mem', '.nothing', ''):
+        answer = home.plain('--add-to-agent', home.root / words)
+        check(f'not an account ({words or "the home"}): refused, nothing made', answer.returncode == 1 and 'is not a Claude Code or Codex account' in answer.stdout, answer.stdout)
+    check('no folder named: how to use it', home.plain('--add-to-agent').returncode == 2)
+    done = home.plain('--add-to-agent', f'{home.root}/.claude-work/')
+    check('one account only is written', done.returncode == 0 and (home.root / '.claude-work/settings.json').exists() and not home.file.exists()
+          and not (home.root / '.codex/hooks.json').exists(), done.stdout)
+    empty = Home(folder, 'none')
+    shutil.rmtree(empty.account)
+    check('no agent at all: says so', empty.plain('--agents').stdout == 'No Claude Code or Codex account in your home folder.\n')
+    # A home inside the real one stands for the real one: the same guard, with nothing of the person's at stake.
+    (REPO / 'logs').mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=REPO / 'logs') as inside:
+        home = Home(Path(inside).resolve(), 'home')
+        answer = home.add()
+        check('Plain Dev refuses to write in the real home', answer.returncode == 1 and 'leaves your own accounts alone' in answer.stdout and not home.file.exists(), answer.stdout)
+
+
+@group
+def recorded(folder):
+    """The entries do what the manual's do: each runs as the agent runs it, through a shell."""
+    for agent in FILE:
+        home = Home(folder, agent, agent)
+        home.add()
+        doc = home.root / 'doc.md'
+        doc.write_text('# A\n')
+        tool = {'tool_name': 'Write', 'tool_input': {'file_path': str(doc)}} if agent == 'claude' else {
+            'tool_name': 'apply_patch', 'tool_input': {'command': '*** Begin Patch\n*** Update File: doc.md\n*** End Patch'}}
+        for event in 'PostToolUse', 'Stop':
+            payload = {'session_id': 's1', 'cwd': str(home.root), 'transcript_path': str(doc), 'hook_event_name': event} | tool
+            subprocess.run(home.hooks(event)[0]['hooks'][0]['command'], shell=True, input=json.dumps(payload), text=True, env=home.env, timeout=10)
+        records = home.root / 'Library/Application Support/com.clementrog.plain.dev/Handoff'
+        write, stop = (json.loads((records / f).read_text()) if (records / f).exists() else {} for f in ('writers.jsonl', 'stops.jsonl'))
+        check(f'{agent}: its write and the end of its turn are recorded', (write.get('path'), write.get('agent'), write.get('session')) == (str(doc), agent, 's1')
+              and (stop.get('agent'), stop.get('session')) == (agent, 's1'), (write, stop))
+
+
+class Codex:
+    """The installed Codex on a made-up CODEX_HOME. `trust` is what its /hooks screen does."""
+
+    def __init__(self, home):
+        self.home, self.last = home, 0
+        self.server = subprocess.Popen([CODEX, 'app-server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                       env=home.env | {'CODEX_HOME': str(home.account)}, cwd=home.root)
+        self.ask('initialize', clientInfo={'name': 'check', 'version': '0'}, capabilities={'experimentalApi': True})
+
+    def ask(self, method, **params):
+        self.last += 1
+        self.server.stdin.write(json.dumps({'id': self.last, 'method': method, 'params': params}) + '\n')
+        self.server.stdin.flush()
+        for line in self.server.stdout:
+            answer = json.loads(line)
+            if answer.get('id') == self.last:
+                return answer['result']
+
+    def hooks(self):
+        """What it found, and what it complains of."""
+        found = self.ask('hooks/list', cwds=[str(self.home.root)])['data'][0]
+        return found['hooks'], found['warnings'] + found['errors']
+
+    def set(self, **values):
+        self.ask('config/batchWrite', reloadUserConfig=True, edits=[{'keyPath': 'hooks.state', 'mergeStrategy': 'upsert', 'value': {
+            h['key']: {'trusted_hash': h['currentHash']} | values for h in self.hooks()[0]}}])
+
+    def statuses(self):
+        return [h['trustStatus'] for h in self.hooks()[0]]
+
+
+@group
+def codex(folder):
+    if not CODEX:
+        return print('SKIPPED codex: Codex is not installed')
+    home = Home(folder, 'codex', 'codex', json.dumps({'hooks': {'Stop': [OTHER]}}, indent=2), label='-work')
+    real = Codex(home)
+    real.set()
+    home.add()
+    hooks, complaints = real.hooks()
+    check('codex reads the file without complaint, and the hook it trusted before stays trusted', not complaints
+          and [h['trustStatus'] for h in hooks] == ['untrusted', 'trusted', 'untrusted'], (hooks, complaints))
+    check('codex: almost ready until trusted', home.state() == ALMOST, home.state())
+    real.set()
+    check('codex: ready once trusted', real.statuses() == ['trusted'] * 3 and home.state() == 'Ready', (real.statuses(), home.state()))
+    answer, whole = home.add(), home.bytes
+    check('codex: added again, its trust stays', 'already' in answer.stdout and home.state() == 'Ready', answer.stdout)
+    home.file.write_bytes(whole.replace(b'"timeout": 5', b'"timeout": 6'))
+    check('codex: changed since, not ready', 'modified' in real.statuses() and home.state() == ALMOST, (real.statuses(), home.state()))
+    home.file.write_bytes(whole)
+    real.set(enabled=False)
+    check('codex: turned off in /hooks, not ready', home.state() == ALMOST, home.state())
+    config = home.account / 'config.toml'
+    told = config.read_text()
+    config.write_text(told.replace('enabled = false', 'enabled=false  # not now'))
+    check('codex: turned off by hand, not ready', [h['enabled'] for h in real.hooks()[0]] == [False] * 3 and home.state() == ALMOST, home.state())
+    config.write_text(told)
+    real.set(enabled=True)
+    check('codex: turned on again, ready', home.state() == 'Ready', home.state())
+    # A hook added after Plain's: taking Plain out must not move it, or Codex stops running it.
+    later = json.loads(whole)
+    later['hooks']['Stop'].append(OTHER)
+    later['hooks']['PostToolUse'].append(OTHER)
+    home.file.write_text(json.dumps(later, indent=2))
+    real.set()
+    home.remove()
+    hooks, complaints = real.hooks()
+    check('codex: Plain taken out, the hooks after it stay trusted', not complaints and [h['trustStatus'] for h in hooks] == ['trusted'] * 3
+          and b'--record-' not in home.bytes, (hooks, complaints, home.bytes.decode()))
+    # In one group with another, before it: that one cannot keep its place.
+    mine = entry('codex', '--record-stop')['hooks']
+    text = json.dumps({'hooks': {'PostToolUse': [entry('codex', '--record-write')], 'Stop': [{'hooks': mine + OTHER['hooks']}]}}).encode()
+    home.file.write_bytes(text)
+    answer = home.remove()
+    check('codex: another hook after Plain in the same group: left alone, with the reason', answer.returncode == 1 and 'another hook comes after' in answer.stdout
+          and home.bytes == text, answer.stdout)
+    home.file.write_text(json.dumps({'hooks': {'PostToolUse': [entry('codex', '--record-write')], 'Stop': [{'hooks': OTHER['hooks'] + mine}]}}))
+    real.set()
+    home.remove()
+    hooks, complaints = real.hooks()
+    check('codex: last in a group it shares: taken out, the other stays trusted', [h['trustStatus'] for h in hooks] == ['trusted'] and not complaints, hooks)
+    real.server.terminate()
+
+
+def main():
+    names = sys.argv[1:] or list(CHECKS)
+    unknown = [n for n in names if n not in CHECKS]
+    if unknown or not PLAIN.exists():
+        sys.exit(f'unknown: {unknown}. Known: {list(CHECKS)}' if unknown else 'run ./build.sh --dev first')
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder).resolve()
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            jobs = {n: pool.submit(CHECKS[n], (folder / n)) for n in names if not (folder / n).mkdir()}
+        for name, job in jobs.items():
+            if job.exception():
+                check(f'{name} ran to its end', False, repr(job.exception()))
+    failed = [n for n, ok in results if not ok]
+    print(f'AGENTS: {len(results) - len(failed)}/{len(results)} passed' + (', FAILED' if failed else ''))
+    sys.exit(1 if failed else 0)
+
+
+main()

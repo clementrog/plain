@@ -155,8 +155,9 @@ enum Wait {
         let me = ProcessInfo.processInfo.processIdentifier
         // The Plain of this bundle id that runs, wherever it is; else this one, which LaunchServices
         // starts. LaunchServices never starts a second copy of an app that runs or is starting.
+        // Not a pane in a terminal: see PaneSession.run.
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
-            .first { $0.processIdentifier != me && !$0.isTerminated }
+            .first { $0.processIdentifier != me && !$0.isTerminated && $0.bundleURL?.pathExtension == "app" }
         let app = running?.bundleURL ?? Bundle.main.bundleURL
 
         let waiter = Waiter(files: urls, app: app, front: front, untilClosed: untilClosed)

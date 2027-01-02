@@ -1,0 +1,18 @@
+{
+  "name": "plain",
+  "displayName": "Plain",
+  "description": "Open a Markdown file in Plain's own editor, in a tab beside your code.",
+  "publisher": "clementrog",
+  "version": "0.0.0",
+  "engines": { "vscode": "^1.100.0" },
+  "main": "./extension.js",
+  "extensionKind": ["ui"],
+  "capabilities": { "untrustedWorkspaces": { "supported": true } },
+  "contributes": {
+    "commands": [{ "command": "plain.open", "title": "Open in Plain" }],
+    "menus": {
+      "explorer/context": [{ "command": "plain.open", "when": "resourceLangId == markdown && resourceScheme == file", "group": "navigation@9" }]
+    },
+    "configurationDefaults": { "terminal.integrated.enableImages": true }
+  }
+}

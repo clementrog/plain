@@ -88,7 +88,9 @@ final class Document: ObservableObject {
         if let path=ProcessInfo.processInfo.environment["PLAIN_TEST_BRIDGE_PATH"] {
             // Each run starts with nothing kept, so what a screen shows does not hang on an earlier run.
             try? FileManager.default.removeItem(at:KeptFiles.standard.root)
-            macs=[PairedMac(id:"fixture",name:"Test Mac",address:"http://127.0.0.1:7494",token:"plain-fixture-token")]
+            // "name|port|token" for each Mac of the run, or the fixture's bridge.
+            macs=ProcessInfo.processInfo.environment["PLAIN_TEST_MACS"].map { $0.split(separator:",").map { let parts=$0.components(separatedBy:"|");return PairedMac(id:parts[0],name:parts[0],address:"http://127.0.0.1:"+parts[1],token:parts[2]) } }
+                ?? [PairedMac(id:"fixture",name:"Test Mac",address:"http://127.0.0.1:7494",token:"plain-fixture-token")]
             await refresh()
             let screen=ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] ?? ""
             if screen.hasPrefix("embeds-files") || screen.hasPrefix("embeds-copy") {
@@ -106,7 +108,7 @@ final class Document: ObservableObject {
             } else if screen.hasPrefix("embeds") {
                 let note=URL(fileURLWithPath:path).deletingLastPathComponent().appending(path:"embeds.md").path
                 await open(Recent(source:.mac(id:"fixture",path:note),name:"embeds.md",place:"Test Mac › projects",modified:Date().timeIntervalSince1970))
-            } else if ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] != "recents" {
+            } else if ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"]?.hasPrefix("recents") != true {
                 if ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] == "files" {
                     // Exercise the same incoming in-place path as Files, using synthetic bytes.
                     do {
@@ -117,6 +119,10 @@ final class Document: ObservableObject {
                     } catch { self.error=error.localizedDescription }
                 } else {
                 await open(Recent(source:.mac(id:"fixture",path:path),name:"plan.md",place:"Test Mac › projects",modified:Date().timeIntervalSince1970))
+                }
+                if ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"]?.hasPrefix("conflict") == true {
+                    let line=(text as NSString).range(of:"- Ask for notes")
+                    conflicts=[SavedConflict(location:line.location,length:line.length,yours:"- Ask for notes",theirs:"- Ask for notes by Monday")]
                 }
                 if ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] == "offline" { offline=true;verified=false;macReachable=false;stopPolling() }
             }
@@ -142,21 +148,66 @@ final class Document: ObservableObject {
     }
     func refresh() async {
         recentsError=nil
-        for mac in macs {
-            do {
-                let incoming=try await client.recents(mac).map { Recent(source:.mac(id:mac.id,path:$0.path),name:$0.name,place:mac.name+" › "+$0.place,modified:$0.modified) }
-                recents.removeAll { if case .mac(let id,_)=$0.source { return id == mac.id };return false }
-                recents += incoming
-            } catch { recentsError=error.localizedDescription }
-        }
+        for mac in macs { await refresh(mac) }
+    }
+    private func refresh(_ mac:PairedMac) async {
+        do {
+            let incoming=try await client.recents(mac).map { Recent(source:.mac(id:mac.id,path:$0.path),name:$0.name,place:mac.name+" › "+$0.place,modified:$0.modified) }
+            // Removed while it was asked: its files stay gone.
+            guard macs.contains(where:{ $0.id == mac.id }) else { return }
+            recents.removeAll { if case .mac(let id,_)=$0.source { return id == mac.id };return false }
+            recents += incoming
+        } catch { recentsError=error.localizedDescription }
         recents.sort { $0.modified > $1.modified }
         try? await store.recents(recents)
     }
-    func addMac(_ mac:PairedMac) async throws {
-        _=try await client.recents(mac)
-        var updated=macs;updated.append(mac)
-        try Keychain.save(updated);macs=updated
-        await refresh()
+
+    // MARK: The Macs in Settings
+
+    /// What each Mac last answered since Settings opened. None while it is asked.
+    @Published private(set) var macStates:[String:MacState]=[:]
+    private var questions=0
+    private var answered:[String:Int]=[:]
+    func checkMacs() {
+        macStates=[:]
+        for mac in macs { Task { await check(mac) } }
+    }
+    func check(_ mac:PairedMac) async {
+        questions += 1
+        let question=questions,state=await client.state(mac)
+        // A question he gave up by leaving the screen has no answer. One to an earlier question, or about a
+        // code since replaced, says nothing of now.
+        guard !Task.isCancelled,macs.contains(mac),question > answered[mac.id] ?? 0 else { return }
+        answered[mac.id]=question;macStates[mac.id]=state
+    }
+    func checkAgain(_ mac:PairedMac) { macStates[mac.id]=nil;Task { await check(mac) } }
+
+    /// Adds the Mac a code is from, once it answers to it, and lists its files. `known`: the Mac whose new
+    /// code this is. A Mac that is already here keeps its place, its name and its files, and gets the code.
+    /// Says why not, with nothing kept, or nil when it is done or no longer wanted.
+    func pair(_ code:PairingCode,for known:PairedMac?=nil) async -> PairingFailure? {
+        var mac=PairedMac(name:code.name,address:code.address,token:code.token)
+        if let known,known.host != mac.host { return .otherMac(wanted:known.name) }
+        questions += 1
+        let question=questions,state=await client.state(mac)
+        guard !Task.isCancelled else { return nil }
+        switch state {
+        case .needsNewCode: return .oldCode(name:known?.name ?? code.name)
+        case .unreachable: return .noAnswer(name:known?.name ?? code.name)
+        case .connected: break
+        }
+        var updated=macs
+        if let index=updated.firstIndex(where:{ $0.host == mac.host }) {
+            mac.id=updated[index].id;mac.name=updated[index].name;updated[index]=mac
+        } else { updated.append(mac) }
+        do { try Keychain.save(updated) } catch { return .notKept }
+        macs=updated;answered[mac.id]=question;macStates[mac.id]=state
+        // The note that is open may have been turned away with the old code.
+        if case .mac(let id,_)=current?.source,id == mac.id { embeds?.macPaired(mac);await verifyCurrent() }
+        recentsError=nil
+        // Its files are listed even if he closes the screen now.
+        await Task { await refresh(mac) }.value
+        return nil
     }
     /// He removes a Mac in Settings: it is no longer paired, its notes leave the list, and every
     /// picture kept from it is deleted. An open note from it stays, read only, its embeds saying so.
@@ -164,7 +215,10 @@ final class Document: ObservableObject {
         let updated=macs.filter { $0.id != mac.id }
         do { try Keychain.save(updated) } catch { self.error=error.localizedDescription;return }
         macs=updated
-        if case .mac(let id,_)=current?.source,id == mac.id { embeds?.macRemoved() }
+        if case .mac(let id,_)=current?.source,id == mac.id {
+            embeds?.macRemoved()
+            verified=false;offline=true;error="Add this Mac again in Settings."
+        }
         let id=mac.id
         await Task.detached(priority:.utility) { KeptFiles.standard.drop(mac:id) }.value
         recents.removeAll { if case .mac(let other,_)=$0.source { return other == id };return false }

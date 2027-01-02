@@ -16,6 +16,12 @@ targets:
     sources:
       # Holds PlainPhone.icon too: the ¶ in black and white, an Icon Composer file. The Mac has its own.
       - Plain
+      # The Mac's themes, and the licenses of those that are not Clément's.
+      - path: ../themes
+        type: folder
+        buildPhase: resources
+      - path: ../Resources/Licenses/themes.txt
+        buildPhase: resources
     dependencies:
       - package: Plain
         product: PlainKit
@@ -24,6 +30,18 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.clementrog.plain.ios
         ASSETCATALOG_COMPILER_APPICON_NAME: PlainPhone
         TARGETED_DEVICE_FAMILY: "1"
+    postBuildScripts:
+      # One version for Plain, the Mac's, and the commit it is built from: for Settings and Send Feedback.
+      - name: Version
+        basedOnDependencyAnalysis: false
+        inputFiles: [$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)]
+        script: |
+          set -eu
+          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$SRCROOT/../Resources/Info.plist")
+          commit=$(git -C "$SRCROOT" rev-parse --verify HEAD)
+          /usr/bin/plutil -replace CFBundleShortVersionString -string "$version" "$plist"
+          /usr/bin/plutil -replace PlainBuildCommit -string "$commit" "$plist"
     info:
       path: Plain/Info.plist
       properties:
@@ -32,6 +50,7 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         LSSupportsOpeningDocumentsInPlace: true
+        NSCameraUsageDescription: Plain uses the camera to scan the code your Mac shows.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -44,6 +63,21 @@ targets:
             CFBundleTypeRole: Editor
             LSHandlerRank: Default
             LSItemContentTypes: [public.yaml]
+          - CFBundleTypeName: Plain Theme
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [com.clementrog.plain.theme]
+        # As on the Mac.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.clementrog.plain.theme
+            UTTypeDescription: Plain Theme
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [plaintheme]
+        CFBundleURLTypes:
+          - CFBundleURLName: com.clementrog.plain.theme
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes: [plainmac]
   PlainPhoneTests:
     type: bundle.unit-test
     platform: iOS

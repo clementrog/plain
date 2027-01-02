@@ -212,6 +212,13 @@ package final class EditorTextView: NSTextView {
     @objc func undo(_ sender: Any?) { ownUndo?.undo() }
     @objc func redo(_ sender: Any?) { ownUndo?.redo() }
 
+    /// The page and the caret. The text finds its own colours as it is drawn.
+    func setColors() {
+        backgroundColor = Theme.page
+        insertionPointColor = Theme.own(.textColor, Theme.text)
+        needsDisplay = true
+    }
+
     func configure() {
         isRichText = false
         importsGraphics = false
@@ -234,8 +241,7 @@ package final class EditorTextView: NSTextView {
         isGrammarCheckingEnabled = false
         smartInsertDeleteEnabled = false
         drawsBackground = true
-        backgroundColor = .textBackgroundColor
-        insertionPointColor = .textColor
+        setColors()
         textContainerInset = Theme.textInset
         typingAttributes = Theme.base
         // The pointer over a copy button: an arrow, and the button lit.
@@ -465,6 +471,16 @@ package final class EditorTextView: NSTextView {
                                      tables: context.tables, body: context.body)
     }
 
+    /// Show Contents and Show Notes in Margin say what shows now. True when `item` is one of them: always on.
+    package static func showsState(in item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(toggleNotesMargin(_:)): item.state = Notes.marginShown ? .on : .off
+        case #selector(toggleContents(_:)): item.title = Contents.cardShown ? "Hide Contents" : "Show Contents"
+        default: return false
+        }
+        return true
+    }
+
     package override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(copyWithoutNotes(_:)) { return !string.isEmpty }
         if let ownUndo, item.action == #selector(undo(_:)) {
@@ -486,14 +502,7 @@ package final class EditorTextView: NSTextView {
         if item.action == #selector(insertContents(_:)) { return isEditable && content?.isYAML != true }
         if item.action == #selector(insertMedia(_:)) { return takesMedia }
         if item.action == #selector(paste(_:)), let enabled = validatePaste() { return enabled }
-        if item.action == #selector(toggleNotesMargin(_:)) {
-            item.state = Notes.marginShown ? .on : .off
-            return true
-        }
-        if item.action == #selector(toggleContents(_:)) {
-            item.title = Contents.cardShown ? "Hide Contents" : "Show Contents"
-            return true
-        }
+        if Self.showsState(in: item) { return true }
         if item.action == #selector(PlainEditorView.nextChange(_:)) || item.action == #selector(PlainEditorView.previousChange(_:)) {
             return (enclosingScrollView as? PlainEditorView)?.validateMenuItem(item) ?? false
         }
@@ -640,7 +649,7 @@ package final class EditorTextView: NSTextView {
                 contentsPending = false
             }
         }
-        guard isArmed, let storage = textStorage else { return }
+        guard isArmed, !isTicking, let storage = textStorage else { return }
         let text = storage.string as NSString
         let location = min(editedRange.location, text.length)
         let length = min(editedRange.length, text.length - location)
@@ -1032,6 +1041,7 @@ package final class EditorTextView: NSTextView {
             trackCopyButton(pressed)
             return
         }
+        if clickTaskBox(event) { return }
         if changeMarks?.click(at: convert(event.locationInWindow, from: nil)) == true { return }
         // A review bar the click closed goes once the click is done, wherever it lands (a note, a
         // link, the text): the text then moves, but not under the pointer.
@@ -1079,9 +1089,10 @@ package final class EditorTextView: NSTextView {
         select(with: event)
     }
 
-    /// A click in a terminal pane: a row of a list, a choice of a conflict, a copy button, a note, or the
-    /// text. What else a click opens in the app (a movie, the card of a change, a link) stays shut there.
-    package func paneMouseDown(with event: NSEvent) {
+    /// A click in a terminal pane: a row of a list, a choice of a conflict, a copy button, a task's box, a
+    /// note, or the text. What else a click opens in the app (a movie, the card of a change, a link) stays shut there.
+    /// `onBox`: it is on a task's box, and ticks it. The event does not say every key held there.
+    package func paneMouseDown(with event: NSEvent, onBox: Bool) {
         let point = convert(event.locationInWindow, from: nil)
         if let table = [slash?.list.table, mention?.list.table].compactMap({ $0 }).first(where: { $0.visibleRect.contains($0.convert(event.locationInWindow, from: nil)) }) {
             return table.mouseDown(with: event)
@@ -1089,6 +1100,7 @@ package final class EditorTextView: NSTextView {
         if event.clickCount == 1 { revealAtPress = (typesetting.revealed, revealedInlines) }
         if conflictBoxes?.click(at: point) == true { return }
         if let pressed = copyButton(at: point).flatMap({ copyButtonRect(for: $0) }) { return trackCopyButton(pressed) }
+        if onBox, clickTaskBox(event) { return }
         if event.clickCount == 1, !event.modifierFlags.contains(.shift) {
             if noteMarks.click(at: point) { return }
             if let hit = revealedNote(at: point) { return editNote(hit.note, at: hit.rect) }
@@ -1219,37 +1231,117 @@ package final class EditorTextView: NSTextView {
     /// Like a button: the code is copied when the mouse button is released over the button it was
     /// pressed on, not over another one.
     private func trackCopyButton(_ pressed: NSRect) {
-        guard let window else { return }
-        while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+        guard let point = release(over: pressed) else { return }
+        // The code as it is now: in a large text, styling may not have caught up with the last key.
+        content?.restyleNow()
+        guard let block = copyButton(at: point) else { return }
+        copyBoard.clearContents()
+        copyBoard.setString(block.copied, forType: .string)
+        copiedReset?.cancel()
+        let old = copiedCopy
+        copiedCopy = block.range.location
+        redrawCopyButton(at: old)
+        redrawCopyButton(at: copiedCopy)
+        let reset = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let old = self.copiedCopy
+            self.copiedCopy = nil
+            self.redrawCopyButton(at: old)
+        }
+        copiedReset = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + CopyButton.tickSeconds, execute: reset)
+    }
+
+    /// Waits for the mouse button to be released. Where, when it is over what was pressed.
+    private func release(over pressed: NSRect) -> NSPoint? {
+        while let next = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
             guard next.type == .leftMouseUp else { continue }
             let point = convert(next.locationInWindow, from: nil)
-            guard pressed.contains(point) else { return }
-            // The code as it is now: in a large text, styling may not have caught up with the last key.
-            content?.restyleNow()
-            guard let block = copyButton(at: point) else { return }
-            copyBoard.clearContents()
-            copyBoard.setString(block.copied, forType: .string)
-            copiedReset?.cancel()
-            let old = copiedCopy
-            copiedCopy = block.range.location
-            redrawCopyButton(at: old)
-            redrawCopyButton(at: copiedCopy)
-            let reset = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                let old = self.copiedCopy
-                self.copiedCopy = nil
-                self.redrawCopyButton(at: old)
-            }
-            copiedReset = reset
-            DispatchQueue.main.asyncAfter(deadline: .now() + CopyButton.tickSeconds, execute: reset)
-            return
+            return pressed.contains(point) ? point : nil
         }
+        return nil
     }
 
     private func redrawCopyButton(at start: Int?) {
         guard let start, let block = content?.codeBlock(at: start), let rect = copyButtonRect(for: block) else { return }
         setNeedsDisplay(rect)
     }
+
+    // MARK: Task boxes
+
+    /// The task whose drawn box is under a point of the view, if any: where the character between its
+    /// `[` and its `]` is, and where a click ticks it, a little around the box but inside its line. A box
+    /// shown as typed is text, and so is every box where the text cannot be edited.
+    package func taskBox(at point: NSPoint) -> (mark: Int, rect: NSRect)? {
+        guard isEditable, !hasMarkedText(), let layoutManager, let textContainer, let storage = textStorage else { return nil }
+        let origin = textContainerOrigin
+        let glyph = layoutManager.glyphIndex(for: NSPoint(x: point.x - origin.x, y: point.y - origin.y), in: textContainer)
+        guard glyph < layoutManager.numberOfGlyphs else { return nil }
+        // A line has one box at most, on the first of the rows it wraps on.
+        var row = NSRange()
+        let top = layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: &row).minY + origin.y
+        guard let box = Typesetting.taskBox(in: layoutManager.characterRange(forGlyphRange: row, actualGlyphRange: nil), of: storage),
+              box != typesetting.typedBox else { return nil }
+        let glyphs = layoutManager.glyphRange(forCharacterRange: box, actualCharacterRange: nil)
+        let drawn = Shapes.boxRect(over: layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer).offsetBy(dx: origin.x, dy: origin.y),
+                                   lineTop: top)
+        let room = Theme.scaled(4)
+        let rect = drawn.insetBy(dx: -room, dy: -room)
+            .intersection(NSRect(x: drawn.minX - room, y: top, width: drawn.width + 2 * room, height: Theme.lineHeight))
+        return rect.contains(point) ? (NSMaxRange(box) - 2, rect) : nil
+    }
+
+    /// A click on a task's box ticks the task, or unticks it, when the mouse button is released over the
+    /// box it was pressed on. True when it was pressed on one. With a key held, the click is the text's.
+    private func clickTaskBox(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+              let pressed = taskBox(at: convert(event.locationInWindow, from: nil)) else { return false }
+        guard let point = release(over: pressed.rect) else { return true }
+        // The boxes as they are now, as for a copy button.
+        content?.restyleNow()
+        guard let mark = taskBox(at: point)?.mark, mark == pressed.mark, let text = textStorage?.string else { return true }
+        // A review bar goes, as with any click in the text, and not from under the pointer.
+        changeMarks?.clickedText(at: point)
+        tick(mark, FormatEdit.tick((text as NSString).character(at: mark) == 32))
+        changeMarks?.clickDone(on: mark)
+        return true
+    }
+
+    /// True while a box is ticked: what is revealed stays as it is.
+    private var isTicking = false
+
+    /// Writes what a task's box holds. The caret, the selection, what is revealed and the scroll stay. An
+    /// undo or a redo comes here too, or the text system would put the caret on the box.
+    private func tick(_ mark: Int, _ text: String) {
+        let range = NSRange(location: mark, length: 1)
+        guard let storage = textStorage, mark < storage.length else { return }
+        let previous = (storage.string as NSString).substring(with: range), selection = selectedRanges, undo = undoManager
+        let top = changeMarks?.topOfWindow()
+        breakUndoCoalescing()
+        undo?.disableUndoRegistration()
+        isTicking = true
+        let allowed = shouldChangeText(in: range, replacementString: text)
+        if allowed {
+            storage.replaceCharacters(in: range, with: text)
+            didChangeText()
+            // In a large text, styles come later, and the next click must find the whole box.
+            content?.restyleNow()
+        }
+        isTicking = false
+        undo?.enableUndoRegistration()
+        guard allowed else { return }
+        if selectedRanges != selection { selectedRanges = selection }
+        // Far down a large text, the text system works out again how high what is above is.
+        if let top { changeMarks?.scroll(top: top) }
+        undo?.registerUndo(withTarget: self) {
+            $0.tick(mark, previous)
+            $0.scrollRangeToVisible(range)
+        }
+        undo?.setActionName("Tick Task")
+    }
+
+    /// The pointer is over a task's box: an arrow there, as over a copy button.
+    private var pointerOnBox = false
 
     package override func mouseMoved(with event: NSEvent) {
         let block = copyButton(at: convert(event.locationInWindow, from: nil))
@@ -1260,7 +1352,8 @@ package final class EditorTextView: NSTextView {
             redrawCopyButton(at: old)
             redrawCopyButton(at: hoveredCopy)
         }
-        let wasOnMark = changeMarks?.isHovering == true || noteMarks.hovered != nil || pointerOnCard
+        let wasOnMark = changeMarks?.isHovering == true || noteMarks.hovered != nil || pointerOnCard || pointerOnBox
+        pointerOnBox = taskBox(at: convert(event.locationInWindow, from: nil)) != nil
         // The review bar is a view in the text: the text's own pointer would win over it.
         let card = changeMarks?.cardCursor(at: convert(event.locationInWindow, from: nil))
         pointerOnCard = card != nil
@@ -1269,7 +1362,7 @@ package final class EditorTextView: NSTextView {
             _ = noteMarks.hover(at: nil)
             diagrams.hover(at: nil)
             card.set()
-        } else if block != nil || conflictBoxes?.contains(convert(event.locationInWindow, from: nil)) == true {
+        } else if block != nil || pointerOnBox || conflictBoxes?.contains(convert(event.locationInWindow, from: nil)) == true {
             _ = noteMarks.hover(at: nil)
             diagrams.hover(at: nil)
             NSCursor.arrow.set()
@@ -1431,9 +1524,32 @@ extension EditorTextView {
 /// attributes, never characters.
 public final class PlainEditorView: NSScrollView {
     /// The font of the text, for every PlainKit view of the app at once, as View > Font in Plain.
-    /// Code, front matter, HTML blocks, list and quote markers and table pipes stay in the mono font.
-    public enum Font: Sendable {
-        case systemMono, systemSans
+    /// Code, front matter, HTML blocks, list and quote markers and table pipes stay in System Mono, but
+    /// with a monospaced family, which they are in too.
+    public enum Font: Hashable, Sendable {
+        case systemMono, systemSans, systemSerif, systemRounded
+        /// A font family of this Mac, by its name: "Georgia". System Mono where it is not installed.
+        case family(String)
+
+        package init(_ face: Theme.Face) {
+            self = switch face {
+            case .mono: .systemMono
+            case .sans: .systemSans
+            case .serif: .systemSerif
+            case .rounded: .systemRounded
+            case .family(let name): .family(name)
+            }
+        }
+
+        package var face: Theme.Face {
+            switch self {
+            case .systemMono: .mono
+            case .systemSans: .sans
+            case .systemSerif: .serif
+            case .systemRounded: .rounded
+            case .family(let name): .family(name)
+            }
+        }
     }
 
     /// How the text is read. YAML is shown as typed, in the mono font, and Tab types two spaces;
@@ -1512,7 +1628,7 @@ public final class PlainEditorView: NSScrollView {
         hasHorizontalScroller = false
         borderType = .noBorder
         drawsBackground = true
-        backgroundColor = .textBackgroundColor
+        backgroundColor = Theme.page
         documentView = textView
         // A document is read before its view is made: laid out whole or in pieces by its length,
         // once the text view is where it scrolls.
@@ -1591,12 +1707,27 @@ public final class PlainEditorView: NSScrollView {
     /// System Mono at first. It applies to every PlainKit view of the app, open now or made later.
     /// Only attributes change: no text, no undo step.
     public static var font: Font {
-        get { Theme.face == .mono ? .systemMono : .systemSans }
+        get { Font(Theme.face) }
         set {
-            let face: Theme.Face = newValue == .systemMono ? .mono : .sans
-            guard face != Theme.face else { return }
-            Theme.use(face)
+            let before = Theme.face
+            Theme.use(newValue.face)
+            guard Theme.face != before else { return }
             TextContent.forEachLive { $0.faceChanged() }
+        }
+    }
+
+    /// The colours of every PlainKit view of the app at once. Nil is Plain's own look. Only what is drawn
+    /// changes: nothing is styled or laid out again, so the text, the selection and the place stay as they are.
+    package static var theme: ThemeFile? {
+        get { Theme.theme }
+        set {
+            guard newValue != Theme.theme else { return }
+            Theme.use(newValue)
+            TextContent.forEachLive { content in
+                guard let view = content.view else { return }
+                view.setColors()
+                view.enclosingScrollView?.backgroundColor = Theme.page
+            }
         }
     }
 

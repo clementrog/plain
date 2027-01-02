@@ -450,7 +450,7 @@ extension StyleChecks {
 
         // 3. A table that just fits: typing until it no longer does. The other columns stay, the cell wraps.
         let edge = "Intro.\n\n| Name | Notes |\n|---|---|\n| Alice | " + String(repeating: "word ", count: 17) + "|\n| Bob | b |\n\nAfter.\n"
-        let edgeWidth: CGFloat = face.isEmpty ? 760 : 640
+        let edgeWidth: CGFloat = Theme.isMono ? 760 : 640
         if let (document, view, window) = editor(edge, width: edgeWidth) {
             defer { window.close() }
             let at = NSMaxRange((edge as NSString).range(of: "word word word word word word word word word word word word word word word word word"))

@@ -1,0 +1,26 @@
+{
+  "name": "Gruvbox",
+  "author": "Pavel Pertsev",
+  "link": "https://github.com/morhetz/gruvbox",
+  "about": "Warm, worn and [a bit retro].",
+  "light": {
+    "page": "#FBF1C7",
+    "panel": "#F9F5D7",
+    "text": "#3C3836",
+    "muted": "#665C54",
+    "accent": "#076678",
+    "note": "#B57614",
+    "added": "#79740E",
+    "removed": "#9D0006"
+  },
+  "dark": {
+    "page": "#282828",
+    "panel": "#3C3836",
+    "text": "#EBDBB2",
+    "muted": "#BDAE93",
+    "accent": "#83A598",
+    "note": "#FABD2F",
+    "added": "#B8BB26",
+    "removed": "#FB4934"
+  }
+}

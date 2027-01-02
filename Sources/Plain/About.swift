@@ -33,12 +33,12 @@ enum About {
         return String(cString: bytes)
     }
 
-    /// The licenses of what Plain is built with, from Contents/Resources/Licenses.
+    /// The licenses of what Plain is built with and of the themes' colours, from Contents/Resources/Licenses.
     static var credits: NSAttributedString {
         let files = [("swift-markdown", ["swift-markdown-LICENSE.txt", "swift-markdown-NOTICE.txt"]),
-                     ("cmark", ["cmark-COPYING.txt"])]
+                     ("cmark", ["cmark-COPYING.txt"]), ("Themes", ["themes.txt"])]
         let folder = Bundle.main.resourceURL?.appendingPathComponent("Licenses")
-        var text = "Plain is built with swift-markdown and cmark. Their licenses follow."
+        var text = "Plain is built with swift-markdown and cmark, and has the colors of four themes made by others. Their licenses follow."
         for (name, names) in files {
             text += "\n\n\(name)\n\n"
             text += names.compactMap { file in

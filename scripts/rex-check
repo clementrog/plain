@@ -12,6 +12,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'dev/Plain.app'
 PLAIN = APP / 'Contents/MacOS/Plain'
+# The path a pane runs by: see PaneSession.run.
+PANE = APP / 'Contents/Resources/Pane/Contents/MacOS/Plain'
 REX = '/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex'
 LINE = 'pcall(function() require("plugins.plain").setup() end)'
 MINE = 'rex.bind("cmd+d", "pane.split", { direction = "right" })\n'
@@ -346,7 +348,7 @@ def journey(folder, name, extra=''):
         _, answer = tab.press(tab.agent, plan)
         places, front = tab.layout()
         words, cwd = tab.shows(front)
-        check(f'{name}: the pick opens in Plain, beside the agent, in front', len(places) == 2 and front != tab.agent and words == f'{PLAIN} --pane {plan}'
+        check(f'{name}: the pick opens in Plain, beside the agent, in front', len(places) == 2 and front != tab.agent and words == f'{PANE} --pane {plan}'
               and places[tab.agent][2] == .5 and places[front][0] == .5 and os.path.samefile(cwd, tab.repo / 'docs'), (answer.stderr, places, words, cwd))
         pane = front
 

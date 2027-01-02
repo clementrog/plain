@@ -44,7 +44,7 @@ final class ChangesTitle: NSView {
     private let nameLabel: NSTextField = {
         let label = NSTextField(labelWithString: "")
         label.font = .systemFont(ofSize: 13, weight: .semibold)
-        label.textColor = .labelColor
+        label.textColor = Theme.own(.labelColor, Theme.label)
         label.lineBreakMode = .byTruncatingMiddle
         return label
     }()
@@ -116,6 +116,7 @@ final class ChangesTitle: NSView {
 
     override var isHidden: Bool { didSet { placeOverlay() } }
     override func viewDidChangeEffectiveAppearance() {
+        nameLabel.textColor = Theme.own(.labelColor, Theme.label)
         needsDisplay = true
         placeOverlay()
     }
@@ -147,7 +148,8 @@ final class ChangesTitle: NSView {
     private var dark: Bool { effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
     /// The green of "+4", the red of "−2", the amber of the conflicts. The tabs use them too.
     static func colors(dark: Bool) -> (green: NSColor, red: NSColor, amber: NSColor) {
-        dark ? (NSColor(srgbRed: 0.247, green: 0.725, blue: 0.314, alpha: 1), NSColor(srgbRed: 0.937, green: 0.357, blue: 0.357, alpha: 1),
+        if let side = Theme.side(dark: dark) { return (NSColor(side.addedSign), NSColor(side.removed), NSColor(side.noteSign)) }
+        return dark ? (NSColor(srgbRed: 0.247, green: 0.725, blue: 0.314, alpha: 1), NSColor(srgbRed: 0.937, green: 0.357, blue: 0.357, alpha: 1),
                 NSColor(srgbRed: 0.824, green: 0.600, blue: 0.133, alpha: 1))
             : (NSColor(srgbRed: 0.102, green: 0.498, blue: 0.216, alpha: 1), NSColor(srgbRed: 0.812, green: 0.133, blue: 0.180, alpha: 1),
                NSColor(srgbRed: 0.604, green: 0.404, blue: 0.0, alpha: 1))
@@ -158,7 +160,7 @@ final class ChangesTitle: NSView {
     static let digits = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
 
     private var nameString: NSAttributedString {
-        NSAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        NSAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: Theme.label])
     }
 
     private func small(_ text: String, _ color: NSColor) -> NSAttributedString {
@@ -192,7 +194,7 @@ final class ChangesTitle: NSView {
             x += 5 + 12 + 6 + 4
         }
         if !showsCounts, notMerged {
-            let width = ceil(small("Changed on disk, not merged", .secondaryLabelColor).size().width) + 11
+            let width = ceil(small("Changed on disk, not merged", Theme.secondary).size().width) + 11
             notMergedRect = NSRect(x: x, y: y, width: width, height: 16)
             x += width + 4
         }
@@ -212,7 +214,7 @@ final class ChangesTitle: NSView {
         }
         if let counts = line.counts {
             if pressed {
-                (dark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.07)).setFill()
+                Theme.pick(dark: dark, NSColor(white: 0, alpha: 0.07), NSColor(white: 1, alpha: 0.10)) { $0.code }.setFill()
                 NSBezierPath(roundedRect: counts, xRadius: 5, yRadius: 5).fill()
             }
         }
@@ -233,7 +235,7 @@ final class ChangesTitle: NSView {
             draw(small("\u{2212}\(removed)", red), at: x + plus.size().width + 5, in: counts)
             NSGraphicsContext.restoreGraphicsState()
         }
-        if let rect = line.notMerged { draw(small("Changed on disk, not merged", .secondaryLabelColor), at: rect.minX + 5, in: rect) }
+        if let rect = line.notMerged { draw(small("Changed on disk, not merged", Theme.secondary), at: rect.minX + 5, in: rect) }
         if let rect = line.conflicts {
             draw(small(conflicts == 1 ? "1 conflict" : "\(conflicts) conflicts", amber), at: rect.minX + 5, in: rect)
         }
@@ -251,7 +253,7 @@ final class ChangesTitle: NSView {
         path.lineJoinStyle = .round
         let square = NSBezierPath(roundedRect: rect.insetBy(dx: 0.6, dy: 0.6), xRadius: 3, yRadius: 3)
         square.lineWidth = 1.2
-        NSColor.secondaryLabelColor.setStroke()
+        Theme.secondary.setStroke()
         square.stroke()
         path.move(to: point(3.6, 4.6)); path.line(to: point(6.2, 7)); path.line(to: point(3.6, 9.4))
         path.move(to: point(7.6, 9.6)); path.line(to: point(10.6, 9.6))

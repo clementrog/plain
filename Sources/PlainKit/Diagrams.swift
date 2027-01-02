@@ -623,7 +623,7 @@ package final class Diagrams {
     // MARK: Caption
 
     private static func captionAttributes() -> [NSAttributedString.Key: Any] {
-        [.font: NSFont.systemFont(ofSize: Theme.scaled(captionSize)), .foregroundColor: NSColor.tertiaryLabelColor]
+        [.font: NSFont.systemFont(ofSize: Theme.scaled(captionSize)), .foregroundColor: Theme.dim]
     }
 
     private static func height(of text: String, width: CGFloat, _ attributes: [NSAttributedString.Key: Any]) -> CGFloat {
@@ -656,7 +656,7 @@ package final class Diagrams {
     private static var actionFont: NSFont { .systemFont(ofSize: Theme.scaled(15), weight: .semibold) }
 #endif
     private static var reasonAttributes: [NSAttributedString.Key: Any] {
-        [.font: NSFont.systemFont(ofSize: Theme.scaled(reasonSize)), .foregroundColor: NSColor.secondaryLabelColor]
+        [.font: NSFont.systemFont(ofSize: Theme.scaled(reasonSize)), .foregroundColor: Theme.secondary]
     }
 
     /// What opening this file is called, asked once of the host. Without the host's word, "Open" when links open.
@@ -914,21 +914,21 @@ package final class Diagrams {
     private func draw(_ block: Block, _ failure: Failure, _ place: Place) {
         let rect = place.rect
         let edge = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        NSColor.labelColor.withAlphaComponent(0.03).setFill()
+        Theme.label.withAlphaComponent(0.03).setFill()
         edge.fill()
-        NSColor.separatorColor.setStroke()
+        Shapes.separatorColor.setStroke()
         edge.lineWidth = 1
         if failure.why == .missing { edge.setLineDash([4, 3], count: 2, phase: 0) }
         edge.stroke()
         let kind = Self.kind(of: place.shape.destination) ?? .picture
-        Self.draw(Self.symbol(kind.symbol, size: 16, color: .secondaryLabelColor), centeredIn: block.glyph.offsetBy(dx: rect.minX, dy: rect.minY))
+        Self.draw(Self.symbol(kind.symbol, size: 16, color: Theme.secondary), centeredIn: block.glyph.offsetBy(dx: rect.minX, dy: rect.minY))
         let cut = NSMutableParagraphStyle()
         cut.lineBreakMode = .byTruncatingMiddle
         let name = Self.name(place.shape.destination) as NSString
         let nameSize = name.size(withAttributes: [.font: Theme.font])
         let nameRect = block.name.offsetBy(dx: rect.minX, dy: rect.minY)
         name.draw(in: NSRect(x: nameRect.minX, y: nameRect.minY + ((nameRect.height - nameSize.height) / 2).rounded(), width: nameRect.width, height: nameSize.height),
-                  withAttributes: [.font: Theme.font, .foregroundColor: NSColor.labelColor, .paragraphStyle: cut])
+                  withAttributes: [.font: Theme.font, .foregroundColor: Theme.label, .paragraphStyle: cut])
         (failure.reason as NSString).draw(with: block.reason.offsetBy(dx: rect.minX, dy: rect.minY),
                                           options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: Self.reasonAttributes, context: nil)
         if let button = place.button, let open = block.open {
@@ -955,24 +955,24 @@ package final class Diagrams {
 #if os(macOS)
     private static var cardFill: NSColor { Theme.conflictBoxFill }
     private static var cardEdge: NSColor { Theme.conflictBoxEdge }
-    private static var actionColor: NSColor { .labelColor }
+    private static var actionColor: NSColor { Theme.label }
 
     private static func drawPill(_ title: String, in rect: NSRect) {
         drawCard(rect, shadow: true)
-        draw(symbol("arrow.up.forward.square", size: 12, color: .labelColor),
+        draw(symbol("arrow.up.forward.square", size: 12, color: Theme.label),
              centeredIn: NSRect(x: rect.minX + 9, y: rect.minY, width: pillIcon, height: rect.height))
         let words = (title as NSString).size(withAttributes: [.font: actionFont])
         let wordsAt = NSPoint(x: rect.minX + 9 + pillIcon + 5, y: (rect.midY - words.height / 2).rounded())
-        (title as NSString).draw(at: wordsAt, withAttributes: [.font: actionFont, .foregroundColor: NSColor.labelColor])
+        (title as NSString).draw(at: wordsAt, withAttributes: [.font: actionFont, .foregroundColor: Theme.label])
         let keys = (pillShortcut as NSString).size(withAttributes: [.font: shortcutFont])
         (pillShortcut as NSString).draw(at: NSPoint(x: rect.maxX - 9 - ceil(keys.width), y: (rect.midY - keys.height / 2).rounded()),
-                                        withAttributes: [.font: shortcutFont, .foregroundColor: NSColor.tertiaryLabelColor])
+                                        withAttributes: [.font: shortcutFont, .foregroundColor: Theme.dim])
     }
 #else
     /// The page itself, a hairline, and the tint a control has on the phone.
-    private static var cardFill: UIColor { .textBackgroundColor }
-    private static var cardEdge: UIColor { .separator }
-    private static var actionColor: UIColor { .tintColor }
+    private static var cardFill: UIColor { Theme.page }
+    private static var cardEdge: UIColor { Theme.line }
+    private static var actionColor: UIColor { Theme.tint ?? .tintColor }
 #endif
 }
 

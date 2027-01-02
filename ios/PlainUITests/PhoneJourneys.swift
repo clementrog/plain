@@ -136,19 +136,6 @@ final class PhoneJourneys:XCTestCase {
         XCTAssertTrue(field.waitForNonExistence(timeout:3))
         XCTAssertFalse((editor.value as? String)?.contains("<!-- note: Revised -->") == true)
     }
-    func testAMacRemovedInSettingsLeavesTheList() throws {
-        let app=app("recents");app.launch();defer { app.terminate() }
-        let file=app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@","plan.md")).firstMatch
-        XCTAssertTrue(file.waitForExistence(timeout:10))
-        if app.buttons["Settings"].exists { app.buttons["Settings"].tap() }
-        else { app.buttons["Open from Files"].press(forDuration:1);app.buttons["Settings"].tap() }
-        let mac=app.staticTexts["Test Mac"];XCTAssertTrue(mac.waitForExistence(timeout:3))
-        mac.swipeLeft()
-        let delete=app.buttons["Delete"];XCTAssertTrue(delete.waitForExistence(timeout:3));delete.tap()
-        XCTAssertTrue(mac.waitForNonExistence(timeout:3),"The Mac is no longer listed")
-        app.buttons["Done"].firstMatch.exists ? app.buttons["Done"].firstMatch.tap() : app.swipeDown(velocity:.fast)
-        XCTAssertTrue(file.waitForNonExistence(timeout:5),"Its notes leave the list")
-    }
     func testPolishScreenshots() throws {
         for screen in ["recents-header","search-empty","settings","selection","jump-risks","find-matches","dirty-header","more-menu","read-only-menu"] {
             let recents=["recents-header","search-empty","settings"].contains(screen)

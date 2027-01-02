@@ -129,6 +129,7 @@ package enum Notes {
 
         /// The opaque popover uses the editor's label ink, including in a vibrant host.
         private static let popoverInk = NSColor(name: nil) { appearance in
+            if let side = Theme.side(for: appearance) { return NSColor(side.text) }
             let name = appearance.bestMatch(from: [.accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
                                                    .aqua, .darkAqua]) ?? .aqua
             var ink = NSColor.labelColor
@@ -154,7 +155,7 @@ package enum Notes {
             if let lines {
                 let label = NSTextField(labelWithString: lines)
                 label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-                label.textColor = .secondaryLabelColor
+                label.textColor = Theme.own(.secondaryLabelColor, Theme.secondary)
                 label.sizeToFit()
                 label.frame.origin = NSPoint(x: left, y: y)
                 body.addSubview(label)
@@ -164,7 +165,7 @@ package enum Notes {
                 let image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Delete Note") ?? NSImage()
                 let button = NSButton(image: image, target: self, action: #selector(trash))
                 button.isBordered = false
-                button.contentTintColor = .secondaryLabelColor
+                button.contentTintColor = Theme.own(.secondaryLabelColor, Theme.secondary)
                 button.toolTip = "Delete Note"
                 button.frame = NSRect(x: width - right - slot, y: y, width: slot, height: slot)
                 body.addSubview(button)
@@ -184,15 +185,16 @@ package enum Notes {
             input.textContainer?.widthTracksTextView = true
             input.textContainer?.heightTracksTextView = false
             input.defaultParagraphStyle = paragraph
-            let ink = inMargin ? NSColor.labelColor : Self.popoverInk
+            let ink = inMargin ? Theme.label : Self.popoverInk
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink, .paragraphStyle: paragraph]
             input.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attributes))
             input.typingAttributes = attributes
+            input.insertionPointColor = Theme.caret
             input.setAccessibilityLabel(placeholder.stringValue)
             input.delegate = self
 
             placeholder.font = font
-            placeholder.textColor = .placeholderTextColor
+            placeholder.textColor = Theme.own(.placeholderTextColor, Theme.secondary)
             placeholder.setAccessibilityElement(false)
             placeholder.sizeToFit()
             placeholder.frame.origin = NSPoint(x: 0, y: (lineHeight - placeholder.frame.height) / 2)
@@ -651,7 +653,7 @@ package final class NoteMarks {
         if let lines = note.lines {
             let label = NSTextField(labelWithString: lines.count == 1 ? "Line \(lines.lowerBound)" : "Lines \(lines.lowerBound)–\(lines.upperBound)")
             label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-            label.textColor = .secondaryLabelColor
+            label.textColor = Theme.secondary
             label.sizeToFit()
             label.frame.origin = NSPoint(x: 12, y: top)
             box.addSubview(label)
@@ -708,9 +710,11 @@ final class NoteCard: NSView {
     private func paint() {
         guard let layer else { return }
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        layer.backgroundColor = (dark ? NSColor(srgbRed: 44/255, green: 44/255, blue: 46/255, alpha: 1) : .white).cgColor
+        let side = Theme.side(for: effectiveAppearance)
+        layer.backgroundColor = (side.map { NSColor($0.panel) }
+            ?? (dark ? NSColor(srgbRed: 44/255, green: 44/255, blue: 46/255, alpha: 1) : .white)).cgColor
         guard radius > 0 else { return }
-        layer.borderColor = (dark ? NSColor.white : .black).withAlphaComponent(0.14).cgColor
+        layer.borderColor = (side.map { NSColor($0.line) } ?? (dark ? NSColor.white : .black).withAlphaComponent(0.14)).cgColor
         layer.shadowOffset = CGSize(width: 0, height: dark ? 12 : 8)
         layer.shadowRadius = dark ? 16 : 11
         layer.shadowOpacity = dark ? 0.45 : 0.10
@@ -772,33 +776,18 @@ package final class NoteDim: NSView {
 
 extension Theme {
     /// Quiet until pointed at: a soft amber, as a sticky note.
-    static let noteMark = NSColor(name: "plainNoteMark") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.98, green: 0.76, blue: 0.28, alpha: 0.55)
-            : NSColor(srgbRed: 0.96, green: 0.68, blue: 0.10, alpha: 0.50)
-    }
-    static let noteMarkLit = NSColor(name: "plainNoteMarkLit") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 1.00, green: 0.78, blue: 0.30, alpha: 0.95)
-            : NSColor(srgbRed: 0.96, green: 0.64, blue: 0.05, alpha: 0.90)
-    }
+    package static let noteMark = role(light: NSColor(srgbRed: 0.96, green: 0.68, blue: 0.10, alpha: 0.50),
+                               dark: NSColor(srgbRed: 0.98, green: 0.76, blue: 0.28, alpha: 0.55)) { $0.note.at(0.8) }
+    package static let noteMarkLit = role(light: NSColor(srgbRed: 0.96, green: 0.64, blue: 0.05, alpha: 0.90),
+                                  dark: NSColor(srgbRed: 1.00, green: 0.78, blue: 0.30, alpha: 0.95)) { $0.note }
     /// Behind the words a note is about.
-    static let noteTint = NSColor(name: "plainNoteTint") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.98, green: 0.76, blue: 0.28, alpha: 0.17)
-            : NSColor(srgbRed: 0.98, green: 0.74, blue: 0.16, alpha: 0.20)
-    }
+    package static let noteTint = role(light: NSColor(srgbRed: 0.98, green: 0.74, blue: 0.16, alpha: 0.20),
+                               dark: NSColor(srgbRed: 0.98, green: 0.76, blue: 0.28, alpha: 0.17)) { $0.noteTint }
     /// The thin line under the text a note on a block marks.
-    static let noteLine = NSColor(name: "plainNoteLine") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.94, green: 0.71, blue: 0.33, alpha: 0.85)
-            : NSColor(srgbRed: 0.89, green: 0.64, blue: 0.23, alpha: 0.90)
-    }
-    static let noteMarkLines = NSColor(name: "plainNoteMarkLines") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(white: 0.10, alpha: 0.55)
-            : NSColor(white: 1.0, alpha: 0.85)
-    }
+    package static let noteLine = role(light: NSColor(srgbRed: 0.89, green: 0.64, blue: 0.23, alpha: 0.90),
+                               dark: NSColor(srgbRed: 0.94, green: 0.71, blue: 0.33, alpha: 0.85)) { $0.note.at(0.9) }
+    package static let noteMarkLines = role(light: NSColor(white: 1.0, alpha: 0.85),
+                                    dark: NSColor(white: 0.10, alpha: 0.55)) { $0.page.at(0.85) }
 }
 
 // MARK: The commands

@@ -288,6 +288,16 @@ final class EmbedStore {
         if !shown.isEmpty { changed(shown) }
     }
 
+    /// The Mac this note is from was paired again, with its new code: what it refused is asked for again.
+    func macPaired(_ mac:PairedMac) {
+        guard !closed,case .mac(let id,_)=source,id == mac.id else { return }
+        self.mac=mac
+        loading.values.forEach { $0.cancel() };loading=[:]
+        // A movie is played with the code it was found with: all are looked for again.
+        let shown=Array(entries.keys);entries=[:]
+        changed(shown)
+    }
+
     /// The folder he chose is kept: the files beside the note are looked for in it.
     func folderChosen() { findFolder() }
 

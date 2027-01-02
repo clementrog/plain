@@ -1,7 +1,8 @@
 import Foundation
 
-/// Send from a terminal pane (PaneSession.swift): to the agent in the same Rex tab, else to the session
-/// Plain knows for the file, by the app's rule. A pane has no sheet: what is not sent is said in words.
+/// Send from a terminal pane (PaneSession.swift): to the agent in the same Rex tab, else, and in any other
+/// terminal, to the session Plain knows for the file, by the app's rule. A pane has no sheet: what is not
+/// sent is said in words.
 /// Everything here runs off the main thread: it starts `rex` and `codex`.
 enum PaneSend {
     /// A Claude or a Codex that is the program in front in a pane of this tab.
@@ -98,6 +99,7 @@ enum PaneSend {
             guard let writer, writer.mac == nil else {
                 return words(.needsSession("Plain does not know which session wrote this file."), "", sent)
             }
+            if writer.agent == "claude", Rex.executable() == nil { return "Nothing sent: Plain reaches a Claude through Rex, which is not on this Mac." }
             return words(Delivery.deliver(line, to: writer), writer.agentName, sent)
         }
     }
@@ -125,7 +127,10 @@ enum PaneSend {
         case .sent(Delivery.reopened): return "\(Delivery.reopened): \(sent)"
         case .sent: return "Sent to \(name): \(sent)"
         case .held(let why): return why.hasPrefix("The line is typed") ? "Not sent, look there: \(why)" : why
-        case .needsSession(let why): return "Nothing sent: \(beside ? "" : "no agent in this tab. ")\(why)"
+        case .needsSession(let why):
+            // Only Rex has tabs Plain can look in.
+            let looked = !beside && ProcessInfo.processInfo.environment["REX_BLOCK"] != nil
+            return "Nothing sent: \(looked ? "no agent in this tab. " : "")\(why)"
         }
     }
 }

@@ -29,7 +29,7 @@ import QuartzCore
 
     /// The agent's colour, for the band: Claude's orange, Codex's grey.
     static func color(of agent: String) -> NSColor {
-        agent == "codex" ? NSColor.secondaryLabelColor : Clawd.orange
+        agent == "codex" ? Theme.secondary : Clawd.orange
     }
 
     /// Plays it over the editor's visible page. Nothing under Reduce Motion.

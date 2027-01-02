@@ -58,13 +58,11 @@ enum PaneTerminal {
         }
     }
 
-    /// The pane's size in cells, and one cell's in pixels. Nil when the terminal does not say.
-    static func size() -> (columns: Int, rows: Int, cell: (width: Int, height: Int))? {
+    /// The pane's size in cells and in pixels: 0 pixels when the terminal does not say. Nil when it says nothing.
+    static func size() -> (columns: Int, rows: Int, width: Int, height: Int)? {
         var size = winsize()
-        guard ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0, size.ws_col > 0, size.ws_row > 0,
-              size.ws_xpixel >= size.ws_col, size.ws_ypixel >= size.ws_row else { return nil }
-        return (Int(size.ws_col), Int(size.ws_row),
-                (Int(size.ws_xpixel) / Int(size.ws_col), Int(size.ws_ypixel) / Int(size.ws_row)))
+        guard ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0, size.ws_col > 0, size.ws_row > 0 else { return nil }
+        return (Int(size.ws_col), Int(size.ws_row), Int(size.ws_xpixel), Int(size.ws_ypixel))
     }
 }
 
@@ -75,8 +73,8 @@ enum PaneInput: Equatable {
     case key(String)
     case paste(String)
     enum Mouse { case down, drag, up }
-    /// In pixels from the pane's top left corner.
-    case mouse(Mouse, x: Int, y: Int, shift: Bool)
+    /// In pixels from the pane's top left corner, or in cells: see `cells`. `held`: with ⌥ or ⌃.
+    case mouse(Mouse, x: Int, y: Int, shift: Bool, held: Bool)
     /// Rows down, or up when negative.
     case wheel(Int)
     case focus(Bool)
@@ -87,6 +85,14 @@ enum PaneInput: Equatable {
     case ready
     /// What it says of a picture: "OK", or what is wrong.
     case picture(String)
+    /// It tells where the mouse is by cells, not by pixels.
+    case cells
+    /// It has the Kitty keyboard: Esc comes as a code there, never as one byte.
+    case keyboard
+    /// One cell of it, in pixels.
+    case cell(width: Int, height: Int)
+    /// Its name and version.
+    case version(String)
     /// The terminal is gone.
     case closed
 }
@@ -94,13 +100,16 @@ enum PaneInput: Equatable {
 /// Reads what a terminal sends. A sequence cut between two reads waits for its end.
 struct PaneReader {
     private var bytes: [UInt8] = []
+    private var keyboard = false
 
     mutating func read(_ new: some Sequence<UInt8>) -> [PaneInput] {
         bytes += new
         var found: [PaneInput] = []
         var at = 0
         while at < bytes.count, let (end, input) = next(at) {
-            if case .text(let more)? = input, case .text(let text)? = found.last {
+            if case .keyboard? = input {
+                keyboard = true
+            } else if case .text(let more)? = input, case .text(let text)? = found.last {
                 found[found.count - 1] = .text(text + more)
             } else if let input {
                 found.append(input)
@@ -111,11 +120,20 @@ struct PaneReader {
         return found
     }
 
+    /// Esc came, and nothing after it yet. Without the Kitty keyboard, that may be the key.
+    var endsInEscape: Bool { bytes == [0x1B] && !keyboard }
+    mutating func escape() -> PaneInput {
+        bytes = []
+        return .key("escape")
+    }
+
+    private static let keys: [UInt8: String] = [0x0D: "enter", 0x0A: "enter", 0x09: "tab", 0x7F: "backspace", 0x08: "backspace"]
+
     /// The input that starts here and where it ends, or nil when it is not all there yet.
     private func next(_ start: Int) -> (Int, PaneInput?)? {
         let first = bytes[start]
         if first == 0x1B { return sequence(start) }
-        if let name = [0x0D: "enter", 0x0A: "enter", 0x09: "tab", 0x7F: "backspace", 0x08: "backspace"][first] { return (start + 1, .key(name)) }
+        if let name = Self.keys[first] { return (start + 1, .key(name)) }
         // A terminal without the Kitty keyboard sends ctrl and a letter as one byte.
         if first < 0x20 { return (start + 1, first > 0 && first < 27 ? .key("ctrl+" + String(UnicodeScalar(first + 96))) : nil) }
         let length = first < 0x80 ? 1 : first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4
@@ -135,10 +153,14 @@ struct PaneReader {
             let body = String(decoding: bytes[start + 2..<end], as: UTF8.self)
             let after = bytes[end] == 0x07 ? end + 1 : end + 2
             if bytes[start + 1] == UInt8(ascii: "]") { return (after, Self.background(body).map { .background($0) }) }
+            if bytes[start + 1] == UInt8(ascii: "P") { return (after, body.hasPrefix(">|") ? .version(String(body.dropFirst(2))) : nil) }
             guard bytes[start + 1] == UInt8(ascii: "_"), body.hasPrefix("G"), let semicolon = body.firstIndex(of: ";") else { return (after, nil) }
             return (after, .picture(String(body[body.index(after: semicolon)...])))
         case UInt8(ascii: "O"): return start + 2 < bytes.count ? (start + 3, nil) : nil
-        default: return (start + 2, nil)
+        // Esc, and what the terminal says right after it.
+        case 0x1B: return (start + 1, .key("escape"))
+        // ⌥ and a key, without the Kitty keyboard.
+        default: return (start + 2, Self.keys[bytes[start + 1]].map { .key("alt+" + $0) })
         }
         guard let last = bytes[(start + 2)...].firstIndex(where: { $0 >= 0x40 && $0 <= 0x7E }) else { return nil }
         let body = String(decoding: bytes[start + 2..<last], as: UTF8.self)
@@ -170,11 +192,18 @@ struct PaneReader {
         case ("n", "0"): return .ready
         case ("n", "?997;1"): return .dark(true)
         case ("n", "?997;2"): return .dark(false)
+        // Asked for the mouse in pixels, it knows no such thing, or never does it.
+        case ("y", "?1016;0$"), ("y", "?1016;4$"): return .cells
+        case ("u", "?1"): return .keyboard
         default: break
         }
         guard !body.hasPrefix("?") else { return nil }
         let parts = body.split(separator: ";", omittingEmptySubsequences: false).map { $0.split(separator: ":").first.flatMap { Int($0) } }
         let code = parts.first.flatMap { $0 } ?? 1
+        if last == "t" {
+            guard code == 6, parts.count == 3, let height = parts[1], let width = parts[2], height > 0, width > 0 else { return nil }
+            return .cell(width: width, height: height)
+        }
         // One more than the sum of what is held. Caps Lock and Num Lock change nothing here.
         let held = (parts.count > 1 ? parts[1] ?? 1 : 1) - 1
         var name: String?
@@ -192,6 +221,8 @@ struct PaneReader {
         default: break
         }
         guard let name else { return nil }
+        // VS Code 1.110 sends the space this way, and others do with ⇧.
+        if name == " ", held & ~1 == 0 { return .text(name) }
         let modifiers = [(4, "ctrl+"), (2, "alt+"), (1, "shift+"), (8, "cmd+")].filter { held & $0.0 != 0 }.map(\.1).joined()
         return .key(modifiers + name)
     }
@@ -201,6 +232,6 @@ struct PaneReader {
         let button = numbers[0], x = numbers[1] - 1, y = numbers[2] - 1
         if button & 64 != 0 { return button & 3 == 0 ? .wheel(-1) : button & 3 == 1 ? .wheel(1) : nil }
         guard button & 3 == 0 else { return nil }
-        return .mouse(!pressed ? .up : button & 32 != 0 ? .drag : .down, x: x, y: y, shift: button & 4 != 0)
+        return .mouse(!pressed ? .up : button & 32 != 0 ? .drag : .down, x: x, y: y, shift: button & 4 != 0, held: button & 24 != 0)
     }
 }

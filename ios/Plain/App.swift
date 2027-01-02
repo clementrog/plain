@@ -7,18 +7,21 @@ import PlainKit
 struct PlainApp: App {
     @UIApplicationDelegateAdaptor(PlainAppDelegate.self) private var delegate
     @StateObject private var document=Document()
-    var body: some Scene { WindowGroup { PlainScreen(document:document).preferredColorScheme(fixtureScheme) } }
-    private var fixtureScheme:ColorScheme? {
+    init() {
         #if DEBUG || PLAIN_TESTING
-        if let screen=ProcessInfo.processInfo.environment["PLAIN_TEST_SCREEN"] { return screen == "dark" || screen.hasSuffix("-dark") ? .dark : .light }
+        TextChoice.forget()
         #endif
-        return nil
+        TextChoice.kept.apply()
+        // The theme, light or dark and the font, before the first window.
+        _=Colors.shared
     }
+    var body: some Scene { WindowGroup { PlainScreen(document:document) } }
 }
 
 private struct PlainScreen: View {
     @ObservedObject var document:Document
     @ObservedObject private var incoming=IncomingFiles.shared
+    @ObservedObject private var colors=Colors.shared
     @State private var started=false
     @State private var processOpened=false
     @Environment(\.scenePhase) private var phase
@@ -39,23 +42,25 @@ private struct PlainScreen: View {
     @State private var selected=false
     @State private var compact=false
     @State private var scrollAnchor:CGFloat=0
+    private var theme:PhoneTheme { colors.theme }
     var body: some View {
         NavigationStack {
             Group {
                 if let recent=document.current { reader(recent) }
                 else { recentList }
             }
+            .tint(theme.buttons)
             .toolbar {
                 if let current=document.current {
-                    ToolbarItem(placement:.topBarLeading) { Button("Recents",systemImage:"chevron.left") { leaving { Task { await document.close();editor=nil } } }.labelStyle(.iconOnly) }
+                    ToolbarItem(placement:.topBarLeading) { Button("Recents",systemImage:"chevron.left") { leaving { Task { await document.close();editor=nil } } }.labelStyle(.iconOnly).tint(theme.bar) }
                     ToolbarItem(placement:.principal) {
                         VStack(spacing:2) {
-                            Text((document.dirty ? "• " : "")+current.name).font(.headline).lineLimit(1)
-                            Text(current.place).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text((document.dirty ? "• " : "")+current.name).font(.headline).foregroundStyle(theme.words).lineLimit(1)
+                            Text(current.place).font(.caption).foregroundStyle(theme.quiet).lineLimit(1)
                         }
                     }
                     ToolbarItem(placement:.topBarTrailing) {
-                        if document.dirty && document.editable { Button("Save") { save() }.disabled(document.busy).fontWeight(.semibold) }
+                        if document.dirty && document.editable { Button("Save") { save() }.disabled(document.busy).fontWeight(.semibold).tint(theme.bar) }
                     }
                     ToolbarItem(placement:.topBarTrailing) {
                         Menu {
@@ -66,17 +71,18 @@ private struct PlainScreen: View {
                                     shareChoices=(ShareFile(bytes:clean,name:current.name),original)
                                 } else { share=original }
                             }.disabled(!document.loaded)
-                        } label: { Image(systemName:"ellipsis") }.accessibilityLabel("More")
+                            Button("Settings",systemImage:"gearshape") { editor?.resignFirstResponder();settings=true }
+                        } label: { Image(systemName:"ellipsis") }.accessibilityLabel("More").tint(theme.bar)
                     }
                 }
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(document.current == nil ? .hidden : .visible,for:.navigationBar)
-            .toolbarBackground(Color.phoneBackground,for:.navigationBar)
+            .toolbarBackground(theme[.page],for:.navigationBar)
             .toolbarBackground(.visible,for:.navigationBar)
         }
-        .background(Color.phoneBackground.ignoresSafeArea())
+        .background(theme[.page].ignoresSafeArea())
         .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible=true }
         .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible=false }
         .task {
@@ -94,7 +100,7 @@ private struct PlainScreen: View {
             if value == .active { document.startPolling();document.embeds?.recheck();Task { await document.verifyCurrent();await document.refresh() } }
             else { document.stopPolling();Task { await document.flush() } }
         }
-        .sheet(isPresented:$settings) { MacSettings(document:document) }
+        .sheet(isPresented:$settings) { SettingsScreen(document:document) }
         .sheet(isPresented:$files) { FilePicker { url in files=false;receive(IncomingFile(url:url,inPlace:true)) } }
         .sheet(isPresented:$folders) {
             FilePicker(folder:document.current.map { URL(fileURLWithPath:$0.source.path).deletingLastPathComponent() }) { url in folders=false;Task { await document.grantFolder(url) } }
@@ -102,13 +108,16 @@ private struct PlainScreen: View {
         .sheet(isPresented:$contents) {
             NavigationStack {
                 List(Array((editor?.headings ?? []).enumerated()),id:\.offset) { _,heading in
-                    Button { editor?.jump(to:heading.position);contents=false } label: { Text(heading.title).font(heading.level == 1 ? .body.weight(.semibold) : .body).padding(.leading,CGFloat(max(0,heading.level-1))*16).foregroundStyle(Color.primary) }
-                    .buttonStyle(.plain).listRowSeparator(.hidden)
+                    Button { editor?.jump(to:heading.position);contents=false } label: { Text(heading.title).font(heading.level == 1 ? .body.weight(.semibold) : .body).padding(.leading,CGFloat(max(0,heading.level-1))*16).foregroundStyle(theme.isPlain ? Color.primary : theme[.text]) }
+                    .buttonStyle(.plain).listRowSeparator(.hidden).listRowBackground(theme.isPlain ? nil : theme[.page])
                 }
-                .listStyle(.plain).scrollContentBackground(.hidden).background(Color.phoneBackground)
+                .listStyle(.plain).scrollContentBackground(.hidden).background(theme[.page])
                 .navigationTitle("Contents").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement:.topBarTrailing) { Button("Close",systemImage:"xmark") { contents=false }.labelStyle(.iconOnly).tint(.primary) } }
-            }.presentationDetents([.medium,.large]).presentationDragIndicator(.visible).presentationBackground(Color.phoneBackground)
+                .toolbar {
+                    if !theme.isPlain { ThemedTitle(title:"Contents") }
+                    ToolbarItem(placement:.topBarTrailing) { Button("Close",systemImage:"xmark") { contents=false }.labelStyle(.iconOnly).tint(theme.bar ?? .primary) }
+                }
+            }.environment(\.theme,theme).presentationDetents([.medium,.large]).presentationDragIndicator(.visible).presentationBackground(theme[.page])
         }
         .sheet(item:$share) { $0 }
         .confirmationDialog("Share a copy",isPresented:Binding(get:{ shareChoices != nil },set:{ if !$0 { shareChoices=nil } }),presenting:shareChoices) { copies in
@@ -138,8 +147,8 @@ private struct PlainScreen: View {
             }.foregroundStyle(.primary).frame(height:52).padding(.horizontal,20).padding(.top,5)
             HStack(spacing:8) {
                 Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search files and folders",text:$search).accessibilityIdentifier("Search")
-            }.font(.system(size:17)).padding(.horizontal,12).frame(height:44).background(Color(.systemGray6),in:.capsule).padding(.horizontal,20).padding(.top,13)
+                TextField("Search files and folders",text:$search,prompt:theme.isPlain ? nil : Text("Search files and folders").foregroundStyle(theme[.muted])).accessibilityIdentifier("Search")
+            }.font(.system(size:17)).padding(.horizontal,12).frame(height:44).background(theme[.fill],in:.capsule).padding(.horizontal,20).padding(.top,13)
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {
                     Text("Recents").font(.system(size:20,weight:.bold)).padding(.horizontal,20).padding(.bottom,11)
@@ -161,7 +170,7 @@ private struct PlainScreen: View {
                                     Spacer(minLength:0)
                                     Text(recentTime(recent.modified)).font(.subheadline).foregroundStyle(.secondary).fixedSize()
                                     Image(systemName:"chevron.right").font(.system(size:11)).foregroundStyle(.tertiary)
-                                }.padding(.vertical,8).frame(minHeight:63).overlay(alignment:.bottom) { Color(.separator).frame(height:0.5) }
+                                }.padding(.vertical,8).frame(minHeight:63).overlay(alignment:.bottom) { theme[.line].frame(height:0.5) }
                             }.padding(.horizontal,20).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
@@ -172,6 +181,8 @@ private struct PlainScreen: View {
                 }.padding(.top,20)
             }.refreshable { await document.refresh() }
         }
+        .foregroundStyle(theme.words,theme.quiet,theme.style(.muted,or:.tertiary))
+        .background { if !theme.isPlain { theme[.page].ignoresSafeArea() } }
         .overlay(alignment:.topLeading) {
             #if targetEnvironment(simulator) && (DEBUG || PLAIN_TESTING)
             ProcessFrameProbe(ready:true) { openForProcessMeasurement() }.frame(width:1,height:1).allowsHitTesting(false)
@@ -196,10 +207,10 @@ private struct PlainScreen: View {
                 }.foregroundStyle(.secondary).padding(.horizontal,20).padding(.vertical,10)
             }
             if let message=document.error,!document.offline,document.loaded {
-                HStack { Text(message).font(.caption);Spacer();Button("Dismiss",systemImage:"xmark") { document.error=nil }.labelStyle(.iconOnly) }.padding(.horizontal,20).padding(.vertical,8).background(.quaternary)
+                HStack { Text(message).font(.caption);Spacer();Button("Dismiss",systemImage:"xmark") { document.error=nil }.labelStyle(.iconOnly) }.padding(.horizontal,20).padding(.vertical,8).background(theme.style(.fill,or:.quaternary))
             }
             if let notice=document.notice,document.loaded {
-                HStack { Text(notice).font(.caption);Spacer();Button("Dismiss",systemImage:"xmark") { document.notice=nil }.labelStyle(.iconOnly).disabled(document.sending) }.padding(.horizontal,20).padding(.vertical,8).background(.quaternary)
+                HStack { Text(notice).font(.caption);Spacer();Button("Dismiss",systemImage:"xmark") { document.notice=nil }.labelStyle(.iconOnly).disabled(document.sending) }.padding(.horizontal,20).padding(.vertical,8).background(theme.style(.fill,or:.quaternary))
                     .accessibilityElement(children:.combine).accessibilityIdentifier("SendNotice")
             }
             if document.loaded {
@@ -223,7 +234,8 @@ private struct PlainScreen: View {
                 } actions: { Button("Retry") { Task { await document.verifyCurrent() } } }
             } else { ProgressView().frame(maxWidth:.infinity,maxHeight:.infinity) }
         }
-        .background(Color.phoneBackground.ignoresSafeArea(edges:.bottom))
+        .foregroundStyle(theme.words,theme.quiet,theme.style(.muted,or:.tertiary))
+        .background(theme[.page].ignoresSafeArea(edges:.bottom))
         .overlay(alignment:.bottom) {
             if !selected && !keyboardVisible && editor?.findInteraction?.isFindNavigatorVisible != true {
             Group {
@@ -243,7 +255,7 @@ private struct PlainScreen: View {
                     if Document.canSendToAgent(recent.source) { sendButton }
                 }
             }.transition(.opacity).padding(.horizontal,20).padding(.bottom,8).frame(maxWidth:.infinity,alignment:.leading).frame(height:64,alignment:.bottom)
-                .background(alignment:.bottom) { LinearGradient(colors:[Color.phoneBackground.opacity(0),Color.phoneBackground],startPoint:.top,endPoint:.bottom).frame(height:110).allowsHitTesting(false) }
+                .background(alignment:.bottom) { LinearGradient(colors:[theme[.page].opacity(0),theme[.page]],startPoint:.top,endPoint:.bottom).frame(height:110).allowsHitTesting(false) }
             }
         }
     }
@@ -383,31 +395,6 @@ private struct ShareFile: UIViewControllerRepresentable, Identifiable {
     }
     func updateUIViewController(_ controller:UIActivityViewController,context:Context) {}
 }
-private struct MacSettings: View {
-    @ObservedObject var document:Document
-    @Environment(\.dismiss) private var dismiss
-    @State private var name=""
-    @State private var address=""
-    @State private var token=""
-    @State private var adding=false
-    @State private var error:String?
-    var body:some View {
-        NavigationStack {
-            Form {
-                if !document.macs.isEmpty { Section("Macs") { ForEach(document.macs) { mac in VStack(alignment:.leading) { Text(mac.name);Text(mac.address).font(.caption).foregroundStyle(.secondary) } }
-                    .onDelete { rows in for mac in rows.map({ document.macs[$0] }) { Task { await document.removeMac(mac) } } } } }
-                Section("Add a Mac") {
-                    TextField("Name",text:$name)
-                    TextField("HTTPS tailnet address",text:$address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("Pairing token",text:$token).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button(adding ? "Connecting…" : "Add Mac") { adding=true;Task { do { try await document.addMac(PairedMac(name:name.trimmingCharacters(in:.whitespacesAndNewlines),address:address.trimmingCharacters(in:.whitespacesAndNewlines),token:token.trimmingCharacters(in:.whitespacesAndNewlines)));dismiss() } catch { self.error=error.localizedDescription };adding=false } }.buttonStyle(.borderedProminent).frame(maxWidth:.infinity).disabled(adding || [name,address,token].contains { $0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty })
-                }
-                if let error { Text(error).foregroundStyle(.red) }
-            }.navigationTitle("Settings").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
-        }
-    }
-}
-
 /// Claude Code's mascot on the grid the Mac draws it on (PlainKit's Clawd.swift): 14 wide, 12 high.
 private struct ClawdMark: View {
     var body: some View {
@@ -423,8 +410,4 @@ private struct ClawdMark: View {
             context.fill(cell(9,3,1,2),with:.color(eyes))
         }.accessibilityHidden(true)
     }
-}
-
-private extension Color {
-    static var phoneBackground:Color { Color(uiColor:UIColor { $0.userInterfaceStyle == .dark ? UIColor(red:21/255,green:29/255,blue:45/255,alpha:1) : .white }) }
 }

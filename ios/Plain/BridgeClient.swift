@@ -28,7 +28,7 @@ struct BridgeClient: Sendable {
         guard var url=URLComponents(string:mac.address),url.user == nil,url.password == nil,url.query == nil,url.fragment == nil else { throw BridgeFailure.message("Use the Mac's HTTPS tailnet address.") }
         var fixture=false
         #if DEBUG || PLAIN_TESTING
-        fixture=ProcessInfo.processInfo.environment["PLAIN_LOOPBACK_TEST_LOGIN"] != nil && url.host == "127.0.0.1" && url.port == 7494
+        fixture=ProcessInfo.processInfo.environment["PLAIN_LOOPBACK_TEST_LOGIN"] != nil && url.host == "127.0.0.1"
         #endif
         guard url.scheme == "https" || (fixture && url.scheme == "http") else { throw BridgeFailure.message("Use HTTPS for this Mac.") }
         url.path=endpoint;url.queryItems=items
@@ -75,6 +75,28 @@ struct BridgeClient: Sendable {
         let hash=Self.hash(data)
         guard response.value(forHTTPHeaderField:"ETag") == "\"\(hash)\"" else { throw BridgeFailure.message("The Mac returned an invalid file version.") }
         return RemoteFile(bytes:data,hash:hash,modified:Double(response.value(forHTTPHeaderField:"X-Plain-Modified") ?? "") ?? 0,path:response.value(forHTTPHeaderField:"X-Plain-Path")?.removingPercentEncoding)
+    }
+    /// Whether a Mac opens its files to this iPhone now, asked of the Mac. Only its own "Wrong token." means
+    /// that the code stopped counting: anything else that is not a yes is a Mac that can't be reached.
+    func state(_ mac:PairedMac) async -> MacState {
+        struct Folders:Decodable { let folders:[String] }
+        func ask(_ endpoint:String) async throws -> (Int,Data) {
+            var request=try prepared(mac,endpoint:endpoint,items:nil)
+            request.timeoutInterval=10
+            let (data,response)=try await (session ?? Self.live).data(for:request)
+            return ((response as? HTTPURLResponse)?.statusCode ?? 0,data)
+        }
+        do {
+            var (status,data)=try await ask("/v1/folders")
+            if status == 200 { return .connected(folders:try JSONDecoder().decode(Folders.self,from:data).folders) }
+            // An older Plain on the Mac turns this route away before it looks at the token. It does look
+            // at it for a version asked of no file, and only then says that the request is malformed.
+            if status == 404 {
+                (status,data)=try await ask("/v1/version")
+                if status == 400 { return .connected(folders:nil) }
+            }
+            return status == 401 && data == Data("Wrong token.".utf8) ? .needsNewCode : .unreachable
+        } catch { return .unreachable }
     }
     func recents(_ mac:PairedMac) async throws -> [RemoteRecent] { try JSONDecoder().decode([RemoteRecent].self,from:await request(mac,endpoint:"/v1/recents").0) }
     func read(_ mac:PairedMac,path:String) async throws -> RemoteFile { let (data,response)=try await request(mac,endpoint:"/v1/file",path:path);return try remote(data,response) }

@@ -27,6 +27,8 @@ if arguments.first == "--owner" { exit(Remote.runOwner(Array(arguments.dropFirst
 if arguments.first == "--open-session" { exit(Remote.runOpenSession(Array(arguments.dropFirst()))) }
 // `Plain --send`, which the phone bridge runs for Send to Agent from the iPhone (see HandoffPhone.swift): no app.
 if arguments.first == "--send" { exit(PhoneSend.run(Array(arguments.dropFirst()))) }
+// What an agent runs after Settings > iPhone was turned off while Tailscale was off: no app. See PhoneBridge.swift.
+if arguments.first == "--close-port" { PhoneBridge.finishOff(); exit(0) }
 
 // Agents also run these from sandboxes or SSH sessions, where AppKit cannot register an app.
 if arguments.first == "--changes" { exit(Changes.run(Array(arguments.dropFirst()))) }
@@ -40,6 +42,15 @@ if arguments.first == "--pane" { exit(MainActor.assumeIsolated { PaneSession.run
 if arguments.first == "--add-to-rex" { exit(RexPlugin.run(adding: true)) }
 if arguments.first == "--remove-from-rex" { exit(RexPlugin.run(adding: false)) }
 if arguments.first == "--rex-files" { exit(RexFiles.run(Array(arguments.dropFirst()))) }
+// Plain's extension for VS Code and Cursor (CodeApp.swift), and the list it shows: no app.
+if let first = arguments.first, let status = CodeApp.run(first) { exit(status) }
+if arguments.first == "--list-files" { exit(CodeApp.listFiles(Array(arguments.dropFirst()))) }
+// The `plain` command (TerminalCommand.swift), and what it runs: the pane, or the window where there can be none.
+if arguments.first == "--add-command" { exit(TerminalCommand.run(adding: true)) }
+if arguments.first == "--remove-command" { exit(TerminalCommand.run(adding: false)) }
+if arguments.first == "--here" { exit(MainActor.assumeIsolated { TerminalCommand.here(Array(arguments.dropFirst())) }) }
+// Plain's hooks in each Claude Code and Codex account (AgentHooks.swift): no app.
+if let first = arguments.first, ["--agents", "--add-to-agent", "--remove-from-agent"].contains(first) { exit(AgentHooks.run(arguments)) }
 
 if arguments.first == "--selftest" {
     let unknown = MainActor.assumeIsolated { SelfTest.unknownGroups(in: Array(arguments.dropFirst())) }
@@ -63,7 +74,7 @@ if let status = Checks.runHeadless(arguments) {
 
 // A check command that is not known must not open the app in its place.
 if let first = arguments.first, first.hasPrefix("--"), !["--selftest", "--bench", "--tour", "--film"].contains(first) {
-    print("Plain: unknown command \(first). Known: --roundtrip --render --render-shortcuts --dump --check-files --check-styles --check-changes --check-seen --check-merge --check-handoff --changes --notes --diagram --pane --add-to-rex --remove-from-rex --rex-files --wait --open --owner --deliver --open-session --send --record-write --record-stop --wait-turn --bench --selftest --tour --film --feedback")
+    print("Plain: unknown command \(first). Known: --roundtrip --render --render-shortcuts --dump --check-files --check-styles --check-changes --check-seen --check-merge --check-handoff --check-phone --check-themes --changes --notes --diagram --pane --add-to-rex --remove-from-rex --rex-files --add-to-vscode --remove-from-vscode --add-to-cursor --remove-from-cursor --list-files --add-command --remove-command --here --agents --add-to-agent --remove-from-agent --wait --open --owner --deliver --open-session --send --close-port --record-write --record-stop --wait-turn --bench --selftest --tour --film --feedback")
     exit(2)
 }
 

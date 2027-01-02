@@ -640,10 +640,10 @@ package final class ConflictBoxes {
                 let white = view.isEditable && lit
                 let name = NSAttributedString(string: takeTheirs ? shown.theirsName : "Keep yours", attributes: [
                     .font: NSFont.systemFont(ofSize: 13, weight: white ? .medium : .regular),
-                    .foregroundColor: !view.isEditable ? NSColor.tertiaryLabelColor : white ? NSColor.white : Theme.conflictChoiceText])
+                    .foregroundColor: !view.isEditable ? Theme.dim : white ? Theme.onChoice : Theme.conflictChoiceText])
                 let keys = NSAttributedString(string: takeTheirs ? "⌥↩" : "↩", attributes: [
                     .font: NSFont.systemFont(ofSize: 12),
-                    .foregroundColor: white ? NSColor.white.withAlphaComponent(0.75) : Theme.conflictDim])
+                    .foregroundColor: white ? Theme.onChoice.withAlphaComponent(0.75) : Theme.conflictDim])
                 let nameSize = name.size(), keysSize = keys.size()
                 name.draw(at: NSPoint(x: rect.minX + 10, y: rect.midY - nameSize.height / 2))
                 keys.draw(at: NSPoint(x: rect.maxX - 10 - keysSize.width, y: rect.midY - keysSize.height / 2))
@@ -839,51 +839,41 @@ private extension EditorTextView {
 /// The conflict box colours in light and dark.
 extension Theme {
     /// The bar to the left of the user's lines, and the dot by the box's title.
-    static let conflictBar = NSColor(name: "plainConflictBar") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.898, green: 0.643, blue: 0.271, alpha: 1.0) : NSColor(srgbRed: 0.839, green: 0.541, blue: 0.118, alpha: 1.0)
-    }
+    package static let conflictBar = role(light: NSColor(srgbRed: 0.839, green: 0.541, blue: 0.118, alpha: 1.0),
+                                  dark: NSColor(srgbRed: 0.898, green: 0.643, blue: 0.271, alpha: 1.0)) { $0.note }
     /// The underline under the user's words that differ from the disk version.
-    static let conflictUnderline = NSColor(name: "plainConflictUnderline") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.898, green: 0.643, blue: 0.271, alpha: 0.8) : NSColor(srgbRed: 0.839, green: 0.541, blue: 0.118, alpha: 0.9)
-    }
-    static let conflictBoxFill = NSColor(name: "plainConflictBoxFill") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.149, green: 0.153, blue: 0.169, alpha: 1.0) : NSColor(srgbRed: 1.000, green: 1.000, blue: 1.000, alpha: 1.0)
-    }
-    static let conflictBoxEdge = NSColor(name: "plainConflictBoxEdge") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 1.000, green: 1.000, blue: 1.000, alpha: 0.1) : NSColor(srgbRed: 0.000, green: 0.000, blue: 0.000, alpha: 0.1)
-    }
+    package static let conflictUnderline = role(light: NSColor(srgbRed: 0.839, green: 0.541, blue: 0.118, alpha: 0.9),
+                                        dark: NSColor(srgbRed: 0.898, green: 0.643, blue: 0.271, alpha: 0.8)) { $0.note }
+    package static let conflictBoxFill = role(light: NSColor(srgbRed: 1.000, green: 1.000, blue: 1.000, alpha: 1.0),
+                                      dark: NSColor(srgbRed: 0.149, green: 0.153, blue: 0.169, alpha: 1.0)) { $0.panel }
+    package static let conflictBoxEdge = role(light: NSColor(srgbRed: 0.000, green: 0.000, blue: 0.000, alpha: 0.1),
+                                      dark: NSColor(srgbRed: 1.000, green: 1.000, blue: 1.000, alpha: 0.1)) { $0.line }
     static let conflictShadow = NSColor(name: "plainConflictShadow") { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor.clear : NSColor(srgbRed: 0.000, green: 0.000, blue: 0.000, alpha: 0.08)
     }
     /// The title, the labels and the words both versions have.
-    static let conflictDim = NSColor(name: "plainConflictDim") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.553, green: 0.557, blue: 0.576, alpha: 1.0) : NSColor(srgbRed: 0.525, green: 0.525, blue: 0.545, alpha: 1.0)
-    }
+    package static let conflictDim = role(light: NSColor(srgbRed: 0.525, green: 0.525, blue: 0.545, alpha: 1.0),
+                                  dark: NSColor(srgbRed: 0.553, green: 0.557, blue: 0.576, alpha: 1.0)) { $0.muted }
     /// The words that differ.
-    static let conflictStrong = NSColor(name: "plainConflictStrong") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.949, green: 0.949, blue: 0.957, alpha: 1.0) : NSColor(srgbRed: 0.114, green: 0.114, blue: 0.122, alpha: 1.0)
-    }
+    package static let conflictStrong = role(light: NSColor(srgbRed: 0.114, green: 0.114, blue: 0.122, alpha: 1.0),
+                                     dark: NSColor(srgbRed: 0.949, green: 0.949, blue: 0.957, alpha: 1.0)) { $0.text }
     /// Fill behind differing words: amber for the user's text, blue for the disk version.
-    static let conflictMineFill = NSColor(name: "plainConflictMineFill") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.898, green: 0.643, blue: 0.271, alpha: 0.22) : NSColor(srgbRed: 0.839, green: 0.541, blue: 0.118, alpha: 0.18)
-    }
-    static let conflictTheirsFill = NSColor(name: "plainConflictTheirsFill") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.435, green: 0.659, blue: 0.969, alpha: 0.22) : NSColor(srgbRed: 0.184, green: 0.420, blue: 0.871, alpha: 0.14)
-    }
-    static let conflictDivider = NSColor(name: "plainConflictDivider") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 1.000, green: 1.000, blue: 1.000, alpha: 0.08) : NSColor(srgbRed: 0.000, green: 0.000, blue: 0.000, alpha: 0.08)
-    }
+    package static let conflictMineFill = role(light: NSColor(srgbRed: 0.839, green: 0.541, blue: 0.118, alpha: 0.18),
+                                       dark: NSColor(srgbRed: 0.898, green: 0.643, blue: 0.271, alpha: 0.22)) { $0.noteTint }
+    package static let conflictTheirsFill = role(light: NSColor(srgbRed: 0.184, green: 0.420, blue: 0.871, alpha: 0.14),
+                                         dark: NSColor(srgbRed: 0.435, green: 0.659, blue: 0.969, alpha: 0.22)) { $0.accentTint }
+    package static let conflictDivider = role(light: NSColor(srgbRed: 0.000, green: 0.000, blue: 0.000, alpha: 0.08),
+                                      dark: NSColor(srgbRed: 1.000, green: 1.000, blue: 1.000, alpha: 0.08)) { $0.line }
     /// The selected choice of the box that takes ↩.
-    static let conflictChoice = NSColor(name: "plainConflictChoice") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.192, green: 0.400, blue: 0.788, alpha: 1.0) : NSColor(srgbRed: 0.184, green: 0.420, blue: 0.871, alpha: 1.0)
-    }
+    package static let conflictChoice = role(light: NSColor(srgbRed: 0.184, green: 0.420, blue: 0.871, alpha: 1.0),
+                                     dark: NSColor(srgbRed: 0.192, green: 0.400, blue: 0.788, alpha: 1.0)) { $0.accent }
+    /// The words on it, and on the selected row of a list.
+    static let onChoice = role(.white) { $0.page }
     /// A quiet grey for the selected choice while the text has keyboard focus.
-    static let conflictIdleChoice = NSColor(name: "plainConflictIdleChoice") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 1.000, green: 1.000, blue: 1.000, alpha: 0.06) : NSColor(srgbRed: 0.000, green: 0.000, blue: 0.000, alpha: 0.05)
-    }
-    static let conflictChoiceText = NSColor(name: "plainConflictChoiceText") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.910, green: 0.910, blue: 0.918, alpha: 1.0) : NSColor(srgbRed: 0.114, green: 0.114, blue: 0.122, alpha: 1.0)
-    }
+    package static let conflictIdleChoice = role(light: NSColor(srgbRed: 0.000, green: 0.000, blue: 0.000, alpha: 0.05),
+                                         dark: NSColor(srgbRed: 1.000, green: 1.000, blue: 1.000, alpha: 0.06)) { $0.code }
+    package static let conflictChoiceText = role(light: NSColor(srgbRed: 0.114, green: 0.114, blue: 0.122, alpha: 1.0),
+                                         dark: NSColor(srgbRed: 0.910, green: 0.910, blue: 0.918, alpha: 1.0)) { $0.text }
 }
 
 // MARK: What a host app sets and reads

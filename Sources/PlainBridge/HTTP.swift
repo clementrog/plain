@@ -98,7 +98,7 @@ final class HTTPConnection: @unchecked Sendable {
         let received=Date().timeIntervalSince1970
         let endpoint=URLComponents(string:head.path)?.path
         let asset=endpoint == "/v1/asset"
-        let workQueue=endpoint == "/v1/recents" ? DispatchQueue.global(qos:.userInitiated) : endpoint == "/v1/send" ? bridge.send.queue : asset ? bridge.assetQueue : bridge.queue
+        let workQueue=["/v1/recents","/v1/folders"].contains(endpoint) ? DispatchQueue.global(qos:.userInitiated) : endpoint == "/v1/send" ? bridge.send.queue : asset ? bridge.assetQueue : bridge.queue
         workQueue.async {
             // One asset answer in memory at a time: its slot is held from before the read until the
             // answer is sent, or its connection is gone.

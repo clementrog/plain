@@ -43,7 +43,7 @@ For posts, scripts and emails. Your agent writes the first version. Rewrite one 
 - Saves when you leave the file, never while you type. <kbd>⌘S</kbd> saves at once
 - Makes no network requests of its own
 
-No settings, no themes. On purpose.
+Light, dark or as your Mac is, in Plain's own colors or a theme: Graphite, Mineral, Catppuccin, Tokyo Night, Gruvbox or Rosé Pine. Or [make your own](docs/themes.md), share it, and add those of others. [Plain on the iPhone](docs/iphone.md) has the seven too. The few settings there are fit in one small window (<kbd>⌘,</kbd>).
 
 ## Working with agents
 
@@ -150,6 +150,14 @@ For a tab on another Mac, Plain must be in Applications there too.
 
 To remove it, choose Plain > Remove Plain from Rex, or run the same line with `--remove-from-rex`. Your other Rex settings stay as they were.
 
+## In VS Code, Cursor and your terminal
+
+In Plain, open Settings (<kbd>⌘,</kbd>) > Apps and click Add beside VS Code or Cursor. Then, on a Markdown file, press <kbd>⇧⌘P</kbd> and choose "Open in Plain". It opens in a tab beside your code, where you edit, leave notes and save.
+
+Add beside Terminal command gives you `plain notes.md`. In a terminal that shows pictures, such as Ghostty or iTerm2, the file opens right there. In the others, it opens in Plain's window.
+
+Remove takes each one out again. The [manual](docs/manual.md#in-vs-code-cursor-and-other-terminals) has the details.
+
 ## Rex and a second Mac
 
 Both are optional. Rex is a terminal app. With it, Send to Agent can type into a Claude session, and open or resume one in a new tab. Without it, an open Codex session still takes messages through `codex queue`.
@@ -192,11 +200,15 @@ Contributions are welcome. For anything bigger than a small fix, open an [issue]
 
 ## iPhone development
 
+To put the app on your own iPhone, follow [Plain on your iPhone](docs/iphone.md). This part is for changing it.
+
 In Recents, search by folder and file name together. For example, `plain plan` finds `plain/PLAN.md`. Tap More > Share to send the current copy with or without notes. If a file changes or becomes read-only while you're writing a note, the sheet keeps your text so you can copy it.
 
-The iOS 26 app uses the local PlainKit package. Run `ios/bin/build` with Xcodegen installed. It generates the Xcode project and runs hosted tests headlessly on a simulator named `Plain iphone-core`. Set `PLAIN_SIMULATOR='platform=iOS Simulator,id=UDID'` to use your isolated device. Do not open Simulator.app for these checks. Run the iPhone and bridge tests separately as both use port 7494.
+The iOS 26 app uses the local PlainKit package. Run `ios/bin/build` with Xcodegen installed. It generates the Xcode project and runs hosted tests headlessly on a simulator named `Plain iphone-core`. Set `PLAIN_SIMULATOR='platform=iOS Simulator,id=UDID'` to use your isolated device. Do not open Simulator.app for these checks. Run the iPhone and bridge tests separately as both use port 7494. The iPhone tests also take 7495 to 7497, for made-up Macs: one that answers as below, one that never answers, and an older one.
 
-Build the Mac file bridge with `swift build --product plain-bridge`. It listens only on `127.0.0.1:7493` and accepts files under `~/projects`, `~/clients` and `~/.claude/plans`. Every request checks the Tailscale host, owner login and pairing token. Recents includes up to 5,000 files changed in 14 days. Source files are written only after an explicit Save with a matching content hash. Send to Agent on the phone (a file from a Mac only) saves first, then asks the bridge, which checks the file is still the saved version and runs the installed Plain's `--send`: the same session and message as ⇧⌘D, with the Mac's reason when it cannot send. Each tap carries an id, so a retry never sends twice.
+To pair a Mac, tap the gear, then Add a Mac, and scan its code or paste it. The code is one line, `plain://pair?v=1&name=<the Mac's name>&host=<its tailnet name>&port=7492&token=<its token>`, each value percent-encoded. The phone asks the Mac first and keeps the code only if it answers. Settings then shows each Mac as Connected, Not reachable or Needs the new code, asked each time it opens: `GET /v1/folders` gives the folders the Mac opens (a Mac with an older bridge has none to list), and only a 401 "Wrong token." means a new code. The font and size of notes are in Settings too.
+
+Build the Mac file bridge with `swift build --product plain-bridge`. It listens only on `127.0.0.1:7493` and accepts Markdown and YAML files in the folders added in Settings > iPhone, none at first. Every request checks the Tailscale host, owner login and pairing token. Recents includes up to 5,000 files changed in 14 days. Source files are written only after an explicit Save with a matching content hash. Send to Agent on the phone (a file from a Mac only) saves first, then asks the bridge, which checks the file is still the saved version and runs the installed Plain's `--send`: the same session and message as ⇧⌘D, with the Mac's reason when it cannot send. Each tap carries an id, so a retry never sends twice.
 
 The phone shows the pictures, Excalidraw drawings and local movies beside a note from a Mac through one more route, `GET /v1/asset?doc=<the note>&path=<the file, from the note's folder>`. It keeps every check above and adds its own:
 
@@ -209,6 +221,15 @@ The phone shows the pictures, Excalidraw drawings and local movies beside a note
 
 The phone keeps each picture or drawing it fetched whole in its Caches folder, for that Mac, note and path, 200 MB in all, and checks it with `If-None-Match` on the next open. It plays a movie from the Mac piece by piece without storing it.
 
-At landing, explicitly run `scripts/install-bridge.sh` to install the per-user LaunchAgent. Run the installed `~/Library/Application Support/PlainBridge/plain-bridge --token` locally to see its pairing token, or `--new-token` to rotate it. The next request needs the new token, even while the bridge is running. Configure Tailscale Serve with `tailscale serve --bg --https=7492 http://127.0.0.1:7493`, keep Funnel off, then add that Mac's HTTPS tailnet address and token in the phone's Settings. Serve supplies the owner login header.
+Settings > iPhone on the Mac turns it on and off. The app carries the bridge in `Contents/Helpers/plain-bridge`, and `Sources/Plain/PhoneBridge.swift` is what stands behind the tab:
+
+- On: a copy of the bridge goes to `~/Library/Application Support/PlainBridge/` and runs as the LaunchAgent `com.clementrog.plain-bridge`, so it goes on with Plain closed and after a restart. `tailscale serve --bg --https=7492 http://127.0.0.1:7493` passes the iPhone on to it, with the owner's login in a header. Keep Funnel off.
+- Off: the agent, its file and the copy go, and so does that one line of Tailscale Serve. The pairing token and the list of folders stay, for the next time.
+- After an update, Plain puts its own bridge in place of the older one the next time it starts.
+- The folders are in `folders.json` beside the token. The bridge reads them, and the token, for each request. A list that is gone or cannot be read opens nothing.
+- `GET /v1/folders` answers `{"folders":["~/projects","~/clients"]}`, in the Mac's order.
+- The code the iPhone scans is `plain://pair?v=1&name=<the Mac's name>&host=<its tailnet name>&port=7492&token=<token>`, each value percent-encoded.
+
+`plain-bridge --token` prints the pairing token, and `--new-token` makes another, which counts from the next request on. Plain Dev never touches the bridge of the Mac it runs on.
 
 For the simulator harness only, `plain-bridge --loopback-test owner@example.test` uses the identity `127.0.0.1:7493`. Token and login checks remain enabled. The LaunchAgent never passes this flag. Bridge tests create temporary files and use this loopback identity without reading or writing personal documents.

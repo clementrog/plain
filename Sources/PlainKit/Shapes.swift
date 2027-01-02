@@ -104,13 +104,9 @@ package enum Shapes {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-#if canImport(UIKit)
-    static var lineColor: NSColor { .separatorColor }
-    static var headerColor: NSColor { Theme.codeBlockBackground }
-#else
     static var lineColor: NSColor { Theme.line }
+    static var separatorColor: NSColor { Theme.separator }
     static var headerColor: NSColor { Theme.tableHeaderBackground }
-#endif
 
     /// A bullet in the middle of the glyph it stands for, at the height of the middle of a lowercase letter.
     static func drawBullet(level: Int, in glyph: NSRect, lineTop: CGFloat) {
@@ -124,7 +120,7 @@ package enum Shapes {
         let center = NSPoint(x: glyph.midX, y: lineTop + Theme.baseline - Theme.mono.xHeight / 2)
 #endif
         let rect = NSRect(x: center.x - diameter / 2, y: center.y - diameter / 2, width: diameter, height: diameter)
-        NSColor.secondaryLabelColor.set()
+        Theme.secondary.set()
         switch level {
         case 0:
             NSBezierPath(ovalIn: rect).fill()
@@ -141,7 +137,7 @@ package enum Shapes {
     /// a third of the room the box takes: two cells when the box takes the place of the bullet,
     /// so nothing on the line moves.
     static func drawTypedBox(_ typed: String, font: NSFont, over glyphs: NSRect, baseline: CGFloat) {
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.tertiaryLabelColor]
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Theme.dim]
         let pieces = typed.map(String.init)
         let slot = glyphs.width / CGFloat(max(pieces.count, 1))
         for (index, piece) in pieces.enumerated() {
@@ -152,17 +148,21 @@ package enum Shapes {
         }
     }
 
-    /// A checkbox in the middle of the three glyphs of `[ ]`, at the height of a capital letter.
-    static func drawBox(done: Bool, over glyphs: NSRect, lineTop: CGFloat) {
+    /// Where a checkbox is drawn: in the middle of the three glyphs of `[ ]`, at the height of a capital letter.
+    static func boxRect(over glyphs: NSRect, lineTop: CGFloat) -> NSRect {
 #if canImport(UIKit)
         let side:CGFloat = 15
 #else
         let side = Theme.scaled(12)
 #endif
         let center = NSPoint(x: glyphs.midX, y: lineTop + Theme.baseline - Theme.mono.capHeight / 2)
-        let rect = NSRect(x: (center.x - side / 2).rounded(), y: (center.y - side / 2).rounded(), width: side, height: side)
+        return NSRect(x: (center.x - side / 2).rounded(), y: (center.y - side / 2).rounded(), width: side, height: side)
+    }
+
+    static func drawBox(done: Bool, over glyphs: NSRect, lineTop: CGFloat) {
+        let rect = boxRect(over: glyphs, lineTop: lineTop), side = rect.width
         if done {
-            NSColor.controlAccentColor.setFill()
+            Theme.boxFill.setFill()
             NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
             // A tick, in the flipped coordinates of the text view: y grows downwards.
             let tick = NSBezierPath()
@@ -172,12 +172,12 @@ package enum Shapes {
             tick.lineWidth = 1.6
             tick.lineCapStyle = .round
             tick.lineJoinStyle = .round
-            NSColor.white.setStroke()
+            Theme.tick.setStroke()
             tick.stroke()
         } else {
             let outline = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
             outline.lineWidth = 1
-            NSColor.secondaryLabelColor.setStroke()
+            Theme.secondary.setStroke()
             outline.stroke()
         }
     }

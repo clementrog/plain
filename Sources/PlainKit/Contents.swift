@@ -441,10 +441,7 @@ extension EditorTextView {
     }
 
     /// View > Show Contents (⌃⌘S): the card on or off, for every tab.
-    @objc package func toggleContents(_ sender: Any?) {
-        Contents.cardShown.toggle()
-        PlainEditorView.onContentsShownChange?(Contents.cardShown)
-    }
+    @objc package func toggleContents(_ sender: Any?) { PlainEditorView.toggleContents() }
 
     /// Refresh the card when the headings may have changed. The tables of contents follow a
     /// level or title change made by the user.
@@ -471,6 +468,11 @@ extension PlainEditorView {
 
     /// Told when Show Contents turns the card on or off, so the host can remember it.
     public static var onContentsShownChange: ((Bool) -> Void)?
+
+    package static func toggleContents() {
+        Contents.cardShown.toggle()
+        onContentsShownChange?(Contents.cardShown)
+    }
 }
 
 // MARK: The card
@@ -492,10 +494,10 @@ package final class ContentsCard: NSView {
     package static let width: CGFloat = 200
     package static let rowHeight: CGFloat = 24
     package static let headerHeight: CGFloat = 28
-    static let back = Commands.Paint.color(0xFFFFFFF0, 0x26272BF0)
-    static let markFill = Commands.Paint.color(0x0000000F, 0xFFFFFF14)
-    static let hoverFill = Commands.Paint.color(0x0000000A, 0xFFFFFF0D)
-    static let dim = Commands.Paint.color(0x6E6E73FF, 0xA1A1A6FF)
+    static let back = Commands.Paint.color(0xFFFFFFF0, 0x26272BF0) { $0.panel.at(0.94) }
+    static let markFill = Commands.Paint.color(0x0000000F, 0xFFFFFF14) { $0.code }
+    static let hoverFill = Commands.Paint.color(0x0000000A, 0xFFFFFF0D) { $0.hover }
+    static let dim = Commands.Paint.color(0x6E6E73FF, 0xA1A1A6FF) { $0.muted }
 
     package var titles: [String] { rows.map(\.title) }
     package var currentTitle: String? { current.map { rows[$0].title } }
@@ -596,7 +598,7 @@ package final class ContentsCard: NSView {
         editor.textView.goToLine(at: rows[row].lineStart, animated: true)
     }
 
-    /// The rows, drawn: the text font of the tab, 12 pt in System Mono, 13 in System Sans.
+    /// The rows, drawn: the font of the text, 12 pt in a mono one, 13 in any other.
     final class Rows: NSView {
         weak var card: ContentsCard?
         var indents: [CGFloat] = []
@@ -642,8 +644,7 @@ package final class ContentsCard: NSView {
 
         override func draw(_ dirtyRect: NSRect) {
             guard let card else { return }
-            let sans = Theme.face == .sans
-            let font = sans ? NSFont.systemFont(ofSize: 13) : NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+            let font = Theme.font(size: 13, mono: 12)
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
             effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -658,7 +659,7 @@ package final class ContentsCard: NSView {
                     let color = marked || index == hovered ? Commands.Paint.text : ContentsCard.dim
                     let indent = card.list.indents.indices.contains(index) ? card.list.indents[index] : 0
                     let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: style]
-                    let height = font.ascender - font.descender
+                    let height = font.ascender - font.descender + font.leading
                     let textRect = NSRect(x: rect.minX + 8 + indent, y: rect.minY + (rect.height - height) / 2,
                                           width: rect.width - 16 - indent, height: height)
                     (heading.title as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],

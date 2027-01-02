@@ -17,7 +17,7 @@ done
 xcodegen generate --quiet
 destination=${PLAIN_SIMULATOR:-"platform=iOS Simulator,name=Plain iphone-core,OS=latest"}
 log=build/build.log
-if TEST_RUNNER_PLAIN_FIXTURE_PATH="$fixture/plan.md" TEST_RUNNER_PLAIN_BRIDGE_FIXTURE_PATH="$fixture/plan.md" TEST_RUNNER_PLAIN_LOOPBACK_TEST_LOGIN="owner@example.test" xcodebuild -project Plain.xcodeproj -scheme Plain -configuration Debug -destination "$destination" -derivedDataPath build/DerivedData -parallel-testing-enabled NO -skip-testing:PlainPhoneUITests/PhoneJourneys/testScreenshots test >"$log" 2>&1; then result=0; else result=$?; fi
+if TEST_RUNNER_PLAIN_FIXTURE_PATH="$fixture/plan.md" TEST_RUNNER_PLAIN_BRIDGE_FIXTURE_PATH="$fixture/plan.md" TEST_RUNNER_PLAIN_LOOPBACK_TEST_LOGIN="owner@example.test" xcodebuild -project Plain.xcodeproj -scheme Plain -configuration Debug -destination "$destination" -derivedDataPath build/DerivedData -parallel-testing-enabled NO -skip-testing:PlainPhoneUITests/PhoneJourneys/testScreenshots -skip-testing:PlainPhoneUITests/SettingsPictures -skip-testing:PlainPhoneUITests/ThemePictures -skip-testing:PlainPhoneUITests/OwnThemePictures test >"$log" 2>&1; then result=0; else result=$?; fi
 if [ "$result" -ne 0 ]; then
   rg 'error:|failed|FAILED' "$log" | head -50 || true
   echo "build or tests failed: $log"

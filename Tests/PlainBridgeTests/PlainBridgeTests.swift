@@ -102,7 +102,7 @@ final class PlainBridgeTests: XCTestCase {
     }
     func testEveryRouteRequiresHostLoginAndToken() throws {
         let door=PhoneDoor(login:"owner@example.test",host:"127.0.0.1:7494",token:{ "test-token" })
-        for path in ["/v1/recents","/v1/file?path=x","/v1/version?path=x"] {
+        for path in ["/v1/recents","/v1/folders","/v1/file?path=x","/v1/version?path=x"] {
             let good=try head(path:path)
             XCTAssertNoThrow(try door.authorize(method:good.method,path:good.path,headers:good.headers,bodySize:0))
             for key in ["host","tailscale-user-login","authorization"] {
@@ -190,6 +190,35 @@ final class PlainBridgeTests: XCTestCase {
         XCTAssertEqual(response.headers["X-Plain-Path"]?.removingPercentEncoding,target.path)
         let outside=try file("outside.md")
         XCTAssertThrowsError(try request(head(path:route(outside))))
+    }
+    func testAFolderAddedOrRemovedCountsFromTheNextRequestOn() throws {
+        let one=try file("one/a.md"),two=try file("two/b.md"),list=folder.appending(path:"folders.json")
+        func share(_ folders:[String]) throws { try JSONEncoder().encode(SharedFolders(folders:folders)).write(to:list,options:.atomic) }
+        func listed() throws -> [String] { try JSONDecoder().decode(SharedFolders.self,from:request(head(path:"/v1/folders")).bytes).folders }
+        func recents() throws -> [String] { try JSONDecoder().decode([RecentFile].self,from:request(head()).bytes).map(\.name).sorted() }
+        func opens(_ url:URL) throws -> Bool {
+            do { _=try request(head(path:route(url)));return true }
+            catch let error as DoorError { XCTAssertEqual(error.status,403);return false }
+        }
+        files=BridgeFiles(listed:{ SharedFolders.read(at:list) })
+        // No list yet, then one that cannot be read: nothing.
+        XCTAssertEqual(try listed(),[]);XCTAssertEqual(try recents(),[]);XCTAssertFalse(try opens(one))
+        try share([folder.path+"/one"])
+        XCTAssertEqual(try recents(),["a.md"]);XCTAssertTrue(try opens(one));XCTAssertFalse(try opens(two))
+        try share([folder.path+"/two",folder.path+"/one"])
+        XCTAssertEqual(try listed(),[folder.path+"/two",folder.path+"/one"],"In the Mac's order")
+        XCTAssertEqual(try recents(),["a.md","b.md"],"The list is not the one from before");XCTAssertTrue(try opens(two))
+        try share([folder.path+"/two"])
+        XCTAssertEqual(try recents(),["b.md"]);XCTAssertFalse(try opens(one))
+        // One that is gone, and words that are no folder, open nothing more.
+        try share([folder.path+"/two",folder.path+"/gone","one",""])
+        XCTAssertEqual(try recents(),["b.md"]);XCTAssertFalse(try opens(one))
+        try FileManager.default.moveItem(at:folder.appending(path:"two"),to:folder.appending(path:"moved"))
+        XCTAssertFalse(try opens(folder.appending(path:"moved/b.md")));XCTAssertEqual(try recents(),[])
+        try Data("{ not a list".utf8).write(to:list)
+        XCTAssertEqual(try listed(),[]);XCTAssertFalse(try opens(one))
+        XCTAssertEqual(SharedFolders.path(of:"~/projects"),FileManager.default.homeDirectoryForCurrentUser.path+"/projects")
+        XCTAssertNil(SharedFolders.path(of:"~other/projects"))
     }
     func testUTF8AndSizeCapOnReadAndWrite() throws {
         let invalid=try file("invalid.md",Data([0xFF]))

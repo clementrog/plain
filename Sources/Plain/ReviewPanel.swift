@@ -70,7 +70,7 @@ final class ReviewPanel: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.textBackgroundColor.setFill()
+        Theme.page.setFill()
         dirtyRect.fill()
         // The line at its left, fading as it closes.
         let paint = Paint(self)
@@ -278,36 +278,38 @@ struct Paint {
     let dark: Bool
     init(_ view: NSView) { dark = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
 
-    private func pick(_ light: NSColor, _ dark: NSColor) -> NSColor { self.dark ? dark : light }
+    private func pick(_ light: NSColor, _ dark: NSColor, _ themed: (ThemeFile.Side) -> ThemeFile.Color) -> NSColor {
+        Theme.pick(dark: self.dark, light, dark, themed)
+    }
     private static func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: a)
     }
 
-    var page: NSColor { NSColor.textBackgroundColor }
-    var ink: NSColor { pick(Self.rgb(29, 29, 31), Self.rgb(232, 232, 234)) }
-    var ink2: NSColor { pick(Self.rgb(58, 58, 60), Self.rgb(201, 201, 204)) }
-    var grey: NSColor { pick(Self.rgb(134, 134, 139), Self.rgb(141, 142, 147)) }
-    var faint: NSColor { pick(Self.rgb(184, 184, 189), Self.rgb(92, 93, 98)) }
-    var supporting: NSColor { pick(Self.rgb(94, 96, 102), Self.rgb(164, 166, 171)) }
-    var line: NSColor { pick(Self.rgb(0, 0, 0, 0.08), Self.rgb(255, 255, 255, 0.08)) }
-    var hover: NSColor { pick(Self.rgb(27, 28, 31, 0.04), Self.rgb(255, 255, 255, 0.05)) }
-    var pressed: NSColor { pick(Self.rgb(27, 28, 31, 0.08), Self.rgb(255, 255, 255, 0.10)) }
-    var border: NSColor { pick(Self.rgb(27, 28, 31, 0.16), Self.rgb(255, 255, 255, 0.16)) }
-    var keyBg: NSColor { pick(Self.rgb(27, 28, 31, 0.06), Self.rgb(255, 255, 255, 0.09)) }
-    var green: NSColor { pick(Self.rgb(26, 127, 55), Self.rgb(63, 185, 80)) }
-    var red: NSColor { pick(Self.rgb(194, 53, 63), Self.rgb(239, 138, 138)) }
-    var addBg: NSColor { pick(Self.rgb(45, 164, 78, 0.08), Self.rgb(63, 185, 80, 0.10)) }
-    var addBgDim: NSColor { pick(Self.rgb(45, 164, 78, 0.045), Self.rgb(63, 185, 80, 0.06)) }
-    var addWord: NSColor { pick(Self.rgb(45, 164, 78, 0.24), Self.rgb(63, 185, 80, 0.28)) }
-    var delBg: NSColor { pick(Self.rgb(209, 36, 47, 0.06), Self.rgb(239, 91, 91, 0.08)) }
-    var delBgDim: NSColor { pick(Self.rgb(209, 36, 47, 0.035), Self.rgb(239, 91, 91, 0.05)) }
-    var delWord: NSColor { pick(Self.rgb(209, 36, 47, 0.18), Self.rgb(239, 91, 91, 0.24)) }
+    var page: NSColor { Theme.page }
+    var ink: NSColor { pick(Self.rgb(29, 29, 31), Self.rgb(232, 232, 234)) { $0.text } }
+    var ink2: NSColor { pick(Self.rgb(58, 58, 60), Self.rgb(201, 201, 204)) { $0.muted } }
+    var grey: NSColor { pick(Self.rgb(134, 134, 139), Self.rgb(141, 142, 147)) { $0.muted } }
+    var faint: NSColor { pick(Self.rgb(184, 184, 189), Self.rgb(92, 93, 98)) { $0.muted.at(0.7) } }
+    var supporting: NSColor { pick(Self.rgb(94, 96, 102), Self.rgb(164, 166, 171)) { $0.muted } }
+    var line: NSColor { pick(Self.rgb(0, 0, 0, 0.08), Self.rgb(255, 255, 255, 0.08)) { $0.line } }
+    var hover: NSColor { pick(Self.rgb(27, 28, 31, 0.04), Self.rgb(255, 255, 255, 0.05)) { $0.hover } }
+    var pressed: NSColor { pick(Self.rgb(27, 28, 31, 0.08), Self.rgb(255, 255, 255, 0.10)) { $0.code } }
+    var border: NSColor { pick(Self.rgb(27, 28, 31, 0.16), Self.rgb(255, 255, 255, 0.16)) { $0.line } }
+    var keyBg: NSColor { pick(Self.rgb(27, 28, 31, 0.06), Self.rgb(255, 255, 255, 0.09)) { $0.code } }
+    var green: NSColor { pick(Self.rgb(26, 127, 55), Self.rgb(63, 185, 80)) { $0.addedSign } }
+    var red: NSColor { pick(Self.rgb(194, 53, 63), Self.rgb(239, 138, 138)) { $0.removed } }
+    var addBg: NSColor { pick(Self.rgb(45, 164, 78, 0.08), Self.rgb(63, 185, 80, 0.10)) { $0.addedRow } }
+    var addBgDim: NSColor { pick(Self.rgb(45, 164, 78, 0.045), Self.rgb(63, 185, 80, 0.06)) { $0.addedRow.at($0.addedRow.alpha / 2) } }
+    var addWord: NSColor { pick(Self.rgb(45, 164, 78, 0.24), Self.rgb(63, 185, 80, 0.28)) { $0.addedWords } }
+    var delBg: NSColor { pick(Self.rgb(209, 36, 47, 0.06), Self.rgb(239, 91, 91, 0.08)) { $0.removedRow } }
+    var delBgDim: NSColor { pick(Self.rgb(209, 36, 47, 0.035), Self.rgb(239, 91, 91, 0.05)) { $0.removedRow.at($0.removedRow.alpha / 2) } }
+    var delWord: NSColor { pick(Self.rgb(209, 36, 47, 0.18), Self.rgb(239, 91, 91, 0.24)) { $0.removedWords } }
     /// In the text: the change in focus's fill, the bar beside it, the dash of lines removed.
-    var focusFill: NSColor { pick(Self.rgb(45, 164, 78, 0.16), Self.rgb(63, 185, 80, 0.22)) }
-    var bar: NSColor { pick(NSColor(srgbRed: 0.176, green: 0.643, blue: 0.306, alpha: 1), NSColor(srgbRed: 0.247, green: 0.725, blue: 0.314, alpha: 1)) }
-    var dash: NSColor { pick(NSColor(srgbRed: 0.820, green: 0.141, blue: 0.184, alpha: 1), NSColor(srgbRed: 0.937, green: 0.357, blue: 0.357, alpha: 1)) }
-    var sweepKeep: NSColor { pick(Self.rgb(45, 164, 78, 0.22), Self.rgb(63, 185, 80, 0.26)) }
-    var sweepBack: NSColor { pick(Self.rgb(209, 36, 47, 0.16), Self.rgb(239, 91, 91, 0.22)) }
+    var focusFill: NSColor { pick(Self.rgb(45, 164, 78, 0.16), Self.rgb(63, 185, 80, 0.22)) { $0.addedTint } }
+    var bar: NSColor { pick(NSColor(srgbRed: 0.176, green: 0.643, blue: 0.306, alpha: 1), NSColor(srgbRed: 0.247, green: 0.725, blue: 0.314, alpha: 1)) { $0.added } }
+    var dash: NSColor { pick(NSColor(srgbRed: 0.820, green: 0.141, blue: 0.184, alpha: 1), NSColor(srgbRed: 0.937, green: 0.357, blue: 0.357, alpha: 1)) { $0.removed } }
+    var sweepKeep: NSColor { pick(Self.rgb(45, 164, 78, 0.22), Self.rgb(63, 185, 80, 0.26)) { $0.added.at(0.24) } }
+    var sweepBack: NSColor { pick(Self.rgb(209, 36, 47, 0.16), Self.rgb(239, 91, 91, 0.22)) { $0.removed.at(0.2) } }
 }
 
 // MARK: Motion
@@ -893,7 +895,7 @@ final class DiffBlockView: NSView {
     init(block: ChangeMarks.DiffBlock, width: CGFloat) {
         self.block = block
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 20))
-        let font = Theme.face == .mono ? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular) : NSFont.systemFont(ofSize: 12.5)
+        let font = Theme.font(size: 12.5, mono: 12)
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = Self.rowHeight
         style.maximumLineHeight = Self.rowHeight
@@ -1201,10 +1203,24 @@ final class EditorContent: NSView {
     private(set) var panelWidth: CGFloat = 0
     private let ticker = Ticker()
 
+    /// The thin line under the title row in a theme, over the text that scrolls under it.
+    let titleLine = NSBox()
+    var onAppearanceChange: (() -> Void)?
+
     init(editor: NSView) {
         self.editor = editor
         super.init(frame: editor.frame)
         addSubview(editor)
+        titleLine.boxType = .custom
+        titleLine.borderWidth = 0
+        titleLine.fillColor = Theme.line
+        titleLine.isHidden = true
+        addSubview(titleLine)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChange?()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -1223,13 +1239,14 @@ final class EditorContent: NSView {
         let editorFrame = NSRect(x: 0, y: 0, width: bounds.width - width, height: bounds.height)
         if editor.frame != editorFrame { editor.frame = editorFrame }
         panel?.frame = NSRect(x: bounds.width - width, y: 0, width: width, height: bounds.height)
+        titleLine.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 1)
     }
 
     /// Opens the panel: the text keeps the line at its top.
     func open(_ panel: ReviewPanel) {
         self.panel?.removeFromSuperview()
         self.panel = panel
-        addSubview(panel)
+        addSubview(panel, positioned: .below, relativeTo: titleLine)
         animate(to: ReviewPanel.width, duration: 0.3, fade: (0, 1, 0.15))
     }
 

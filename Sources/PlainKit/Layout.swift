@@ -27,8 +27,18 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
 
     /// The task box on the revealed line whose `[` and `]` the selection is between, if any.
     static func typedBox(on line: NSRange, selection: NSRange, in storage: NSTextStorage) -> NSRange? {
+        guard NSLocationInRange(selection.location, line) || selection.location == NSMaxRange(line),
+              let box = taskBox(in: line, of: storage) else { return nil }
+        // The last three characters of the box are its `[`, what is in it and its `]`.
+        let open = NSMaxRange(box) - 3, close = NSMaxRange(box) - 1
+        guard selection.location > open, NSMaxRange(selection) <= close else { return nil }
+        return box
+    }
+
+    /// The task box on a line, if any: from its list marker, or its `[`, to its `]`.
+    static func taskBox(in line: NSRange, of storage: NSTextStorage) -> NSRange? {
         let line = NSIntersectionRange(line, NSRange(location: 0, length: storage.length))
-        guard line.length > 0, NSLocationInRange(selection.location, line) || selection.location == NSMaxRange(line) else { return nil }
+        guard line.length > 0 else { return nil }
         var start: Int?, end = 0
         storage.enumerateAttribute(.plainStyle, in: line, options: []) { value, run, stop in
             if Style.of(value).contains(.box) {
@@ -38,10 +48,7 @@ package final class Typesetting: NSObject, NSLayoutManagerDelegate {
                 stop.pointee = true
             }
         }
-        // The last three characters of the box are its `[`, what is in it and its `]`.
         guard let start, end - start >= 3 else { return nil }
-        let open = end - 3, close = end - 1
-        guard selection.location > open, NSMaxRange(selection) <= close else { return nil }
         return NSRange(location: start, length: end - start)
     }
 
@@ -520,6 +527,37 @@ package final class EditorLayoutManager: NSLayoutManager {
         return (nearest?.character ?? cell.range.location, 0)
     }
 
+#if canImport(UIKit)
+    /// On a wrapped line that starts with a hidden marker, as a link's `[`, UIKit's box of what comes after
+    /// is further right by the width of the line above. A link's underline was a point at the right edge.
+    private func boxAfterHiddenStart(_ glyphs: NSRange) -> CGRect? {
+        guard glyphs.length > 0, glyphs.location != NSNotFound, NSMaxRange(glyphs) <= numberOfGlyphs else { return nil }
+        var line = NSRange(location: 0, length: 0)
+        let fragment = lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: &line), end = NSMaxRange(glyphs)
+        guard end <= NSMaxRange(line), propertyForGlyph(at: line.location).contains(.null) else { return nil }
+        let left = fragment.minX + location(forGlyphAt: glyphs.location).x
+        let right = end < NSMaxRange(line) ? fragment.minX + location(forGlyphAt: end).x : lineFragmentUsedRect(forGlyphAt: glyphs.location, effectiveRange: nil).maxX
+        return right >= left ? CGRect(x: left, y: fragment.minY, width: right - left, height: fragment.height) : nil
+    }
+
+    package override func drawUnderline(forGlyphRange glyphs: NSRange, underlineType: NSUnderlineStyle, baselineOffset: CGFloat, lineFragmentRect: CGRect,
+                                        lineFragmentGlyphRange: NSRange, containerOrigin: CGPoint) {
+        guard let box = boxAfterHiddenStart(glyphs), let storage = textStorage else {
+            return super.drawUnderline(forGlyphRange: glyphs, underlineType: underlineType, baselineOffset: baselineOffset, lineFragmentRect: lineFragmentRect,
+                                       lineFragmentGlyphRange: lineFragmentGlyphRange, containerOrigin: containerOrigin)
+        }
+        let looks = storage.attributes(at: characterIndexForGlyph(at: glyphs.location), effectiveRange: nil)
+        let font = (looks[.font] as? UIFont ?? Theme.font) as CTFont
+        let baseline = box.minY + location(forGlyphAt: glyphs.location).y + containerOrigin.y
+        // Where UIKit puts it: half as far under the text as the font says, on whole pixels.
+        let pixel = 1 / max(UIGraphicsGetCurrentContext()?.ctm.a.magnitude ?? 1, 1)
+        func whole(_ length: CGFloat) -> CGFloat { (length / pixel).rounded() * pixel }
+        ((looks[.underlineColor] ?? looks[.foregroundColor]) as? UIColor ?? .label).setFill()
+        UIRectFill(CGRect(x: box.minX + containerOrigin.x, y: whole(baseline - CTFontGetUnderlinePosition(font) / 2),
+                          width: max(box.width - 1, 0), height: max(whole(CTFontGetUnderlineThickness(font)), pixel)))
+    }
+#endif
+
     /// How far a glyph advances, from its font. AppKit's bounds of a run can take in a hidden marker
     /// of a neighbouring line when a cell starts again at the row's top.
     private func glyphAdvance(at glyph: Int) -> CGFloat {
@@ -531,6 +569,9 @@ package final class EditorLayoutManager: NSLayoutManager {
     }
 
     package override func boundingRect(forGlyphRange glyphRange: NSRange, in container: NSTextContainer) -> NSRect {
+#if canImport(UIKit)
+        if let box = boxAfterHiddenStart(glyphRange) { return box }
+#endif
         guard glyphRange.length == 1, glyphRange.location != NSNotFound, let storage = textStorage,
               let content = storage.delegate as? TextContent, content.hasWrappedRows
         else { return super.boundingRect(forGlyphRange: glyphRange, in: container) }
@@ -680,7 +721,7 @@ package final class EditorLayoutManager: NSLayoutManager {
             let isFold = typesetting.isFoldStart(character)
             let room = (typesetting.opening[character] ?? 0) * (typesetting.opening[character] == nil ? 1 : progress)
             let piece = isFold ? "…" : (storage.string as NSString).substring(with: NSRange(location: character, length: 1))
-            let color = (attributes[.foregroundColor] as? NSColor) ?? .tertiaryLabelColor
+            let color = (attributes[.foregroundColor] as? NSColor) ?? Theme.dim
             let alpha = typesetting.opening[character] == nil ? 1 : progress
             attributes[.foregroundColor] = color.withAlphaComponent(color.alphaComponent * alpha)
             let x = fragment.minX + location.x + origin.x
@@ -864,14 +905,25 @@ package final class EditorLayoutManager: NSLayoutManager {
         let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         // The height of the text: a drawn line with room above or below it (a heading, a row
         // of a grid) has that room outside its used part.
-        enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, fragmentGlyphs, _ in
+        enumerateLineFragments(forGlyphRange: glyphs) { fragment, used, _, fragmentGlyphs, _ in
             var part = NSIntersectionRange(glyphs, fragmentGlyphs)
             if toLastWord, NSMaxRange(part) == NSMaxRange(fragmentGlyphs) {
                 while part.length > 0, [32, 9, 10, 13].contains(text.character(at: self.characterIndexForGlyph(at: NSMaxRange(part) - 1))) { part.length -= 1 }
             }
             guard part.length > 0 else { return }
-            let bounds = self.boundingRect(forGlyphRange: part, in: container)
+            var bounds = self.boundingRect(forGlyphRange: part, in: container)
             guard bounds.width > 0 else { return }
+#if os(macOS)
+            // The bounds grow with a letter drawn thicker, or far past its own place: the band stays on the characters.
+            if Theme.reachesOut {
+                let drawn = (part.location..<NSMaxRange(part)).filter { !self.propertyForGlyph(at: $0).contains(.null) }
+                if let first = drawn.first, let last = drawn.last {
+                    let left = max(bounds.minX, fragment.minX + self.location(forGlyphAt: first).x)
+                    let right = min(bounds.maxX, fragment.minX + self.location(forGlyphAt: last).x + self.glyphAdvance(at: last))
+                    if right > left { (bounds.origin.x, bounds.size.width) = (left, right - left) }
+                }
+            }
+#endif
             let band = NSRect(x: bounds.minX + origin.x, y: used.minY + origin.y, width: bounds.width, height: used.height)
             NSBezierPath(roundedRect: band.insetBy(dx: 0, dy: 1), xRadius: 3, yRadius: 3).fill()
         }

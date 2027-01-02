@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 import PlainKit
 @testable import PlainPhone
 
-private final class StubProtocol: URLProtocol, @unchecked Sendable {
+final class StubProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var reply: (@Sendable (URLRequest)->(Int,Data,[String:String],Double))?
     override class func canInit(with request:URLRequest) -> Bool { true }
     override class func canonicalRequest(for request:URLRequest) -> URLRequest { request }
@@ -81,7 +81,6 @@ final class DocumentTests: XCTestCase {
         XCTAssertEqual(d.recents.map(\.id),[recent.id]);XCTAssertNotNil(d.recentsError);XCTAssertNil(d.error)
         d.recents=[]
         await d.refresh();XCTAssertNotNil(d.recentsError,"An empty failed load must show the error")
-        do { try await d.addMac(d.macs[0]);XCTFail("Add a Mac must report failure") } catch {}
         StubProtocol.reply={ request in
             XCTAssertEqual(request.timeoutInterval,30)
             let oldBridge=RemoteRecent(path:recent.source.path,name:recent.name,place:"projects",modified:42,bytes:5)

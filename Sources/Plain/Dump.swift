@@ -226,28 +226,27 @@ enum Dump {
             let traits = NSFontManager.shared.traits(of: font)
             if traits.contains(.boldFontMask) { parts.append("bold") }
             if traits.contains(.italicFontMask) { parts.append("italic") }
-            // The font of the text is not named. Code and the like in System Sans is "mono". A level
+            // A bold and an italic the family does not have, made up for.
+            if attributes[.strokeWidth] != nil { parts.append("bold") }
+            if attributes[.obliqueness] != nil { parts.append("italic") }
+            // The font of the text is not named. Code and the like in another font is "mono". A level
             // 1, 2 or 3 heading's larger size is named, "21pt", "17pt" or "15pt" at 13. Any other font,
             // as the system's fallback for an emoji, is "otherfont".
             let step = font.pointSize - Theme.fontSize
             let steps = (1...3).map { Theme.headingStep(level: $0) }
             if step != 0, !steps.contains(step) {
                 parts.append("otherfont")
-            } else if font.familyName == Theme.mono.familyName {
-                if Theme.face == .sans { parts.append("mono") }
-            } else if font.familyName == Theme.sans.familyName {
-                if Theme.face == .mono { parts.append("sans") }
-            } else {
-                parts.append("otherfont")
+            } else if font.familyName != Theme.font.familyName {
+                parts.append(font.familyName == Theme.mono.familyName ? "mono" : "otherfont")
             }
             if step != 0, steps.contains(step) { parts.append("\(Int(font.pointSize))pt") }
         }
         if let color = attributes[.foregroundColor] as? NSColor {
             switch color {
-            case NSColor.textColor: break
-            case NSColor.secondaryLabelColor: parts.append("secondary")
-            case NSColor.tertiaryLabelColor: parts.append("dim")
-            case NSColor.linkColor: parts.append("link")
+            case Theme.text: break
+            case Theme.secondary: parts.append("secondary")
+            case Theme.dim: parts.append("dim")
+            case Theme.link: parts.append("link")
             default: parts.append("othercolor")
             }
         }

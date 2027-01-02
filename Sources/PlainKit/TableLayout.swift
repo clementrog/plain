@@ -178,6 +178,9 @@ package enum TableLayout {
                      available: CGFloat?) -> Plan {
         var plan = Plan()
         let marker = Style.marker.rawValue
+#if os(macOS)
+        let inMono = Style([.mono, .code, .codeBlock]).rawValue
+#endif
         let foldStarts = Set(folded.map(\.location))
 
         /// Walks what is drawn of a stretch of text, from a place on the line.
@@ -229,18 +232,24 @@ package enum TableLayout {
                     continue
                 }
                 let unit = text.character(at: position)
-                // The font the character is drawn in: bold and italic are wider in the sans font.
-                // In the mono font every weight and slant is one cell wide.
-                let font = Theme.face == .mono ? Theme.mono : Style(rawValue: styles[position]).font
+                // The font the character is drawn in: bold and italic are wider in any but the mono font.
+                // In that one every weight and slant is one cell wide.
+#if os(macOS)
+                let font = Theme.isMono ? Theme.mono : Style(rawValue: styles[position]).font
+                let takesCell = Theme.isMono || styles[position] & inMono != 0
+#else
+                let font = Theme.isMono ? Theme.mono : Style(rawValue: styles[position]).font
+                let takesCell = Theme.isMono || font.isFixedPitch
+#endif
                 if unit == 9 {
                     flush()
                     x = stop(after: x)
                     tabs.append((position, x))
-                } else if font.isFixedPitch, character.length == 1, unit >= 0x20, unit <= 0x7E {
+                } else if takesCell, character.length == 1, unit >= 0x20, unit <= 0x7E {
                     if !other.isEmpty { flush() }
                     cells += 1
                 } else {
-                    // The sans font, accents, emoji, wide characters: ask the text system how wide
+                    // Any other font, accents, emoji, wide characters: ask the text system how wide
                     // they draw, a run of one font at a time.
                     if cells > 0 || (otherFont != nil && otherFont !== font) { flush() }
                     otherFont = font
@@ -681,6 +690,11 @@ package enum TableLayout {
                 if let open, let column = open.column, index != 1, !row.shown, column < row.cells.count {
                     let pipe = row.cells[column].pipe
                     plan.pads[pipe] = Pad(range: NSRange(location: pipe, length: 1), width: -Theme.advance)
+                    // Nor does the space before it, which may be the one that crosses the edge.
+                    if pipe > row.cells[column].content.lowerBound, text.character(at: pipe - 1) == 32 {
+                        let space = measure(" ", in: Style(rawValue: styles[pipe - 1]).font)
+                        plan.pads[pipe - 1] = Pad(range: NSRange(location: pipe - 1, length: 1), width: -space)
+                    }
                 }
                 if let open, index != 1 {
                     // The wrapped lines of the last cell start where its text does, and stop short of

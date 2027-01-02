@@ -1,7 +1,7 @@
 import AppKit
 import PlainKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     /// Set by `--selftest`: the groups to run, empty for all of them.
     var selfTestGroups: [String]?
     private var selfTest: SelfTest?
@@ -20,15 +20,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false, "NSFullScreenMenuItemEverywhere": false])
         // Before any tab opens. A check run starts in System Mono, whatever was chosen.
         if !Checks.running {
-            Theme.use(Fonts.stored(in: .standard))
             Theme.use(size: Fonts.storedSize(in: .standard))
+            MainActor.assumeIsolated { Looks.restore(from: .standard) }
+            Fonts.restore(from: .standard)
             // View > Show Contents, off until the user turns it on. A check run starts without it.
             PlainEditorView.showsContents = UserDefaults.standard.bool(forKey: Fonts.contentsKey)
         }
         Notes.restoreMargin(from: Checks.running ? nil : .standard)
         PlainEditorView.onContentsShownChange = { shown in
             if !Checks.running { UserDefaults.standard.set(shown, forKey: Fonts.contentsKey) }
+            SettingsWindow.lookChanged()
         }
+        Notes.onMarginChange = { SettingsWindow.lookChanged() }
         // Plain draws its own tabs: no Show Tab Bar, no Merge All Windows from the system.
         NSWindow.allowsAutomaticWindowTabbing = false
         // `@` lists the files of this window's tabs first, in their order.
@@ -58,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             tour?.start()
         }
         film?.start()
+        // After an update of Plain, the iPhone gets its bridge too.
+        if !Checks.running { PhoneBridge.queue.async(qos: .utility) { PhoneBridge.update() } }
     }
 
     /// Set by the checks only: told of a quit nothing holds back any more, which then does not happen.
@@ -87,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls { open(url) }
+        for url in urls where !MainActor.assumeIsolated({ ThemeAdding.takes(url) }) { open(url) }
         NSApp.activate()
     }
 
@@ -216,6 +221,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func changeRex(_ sender: Any?) { Self.changeRex() }
 
+    /// Plain > Settings… (⌘,). See SettingsWindow.swift.
+    @MainActor @objc func showSettings(_ sender: Any?) { SettingsWindow.show() }
+
     /// Help > Welcome to Plain.
     @objc func showWelcome(_ sender: Any?) { Welcome.show() }
 
@@ -225,9 +233,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // MARK: Font
 
     @objc func chooseFont(_ sender: NSMenuItem) {
-        guard let face = (sender.representedObject as? String).flatMap(Theme.Face.init(rawValue:)) else { return }
+        guard let face = (sender.representedObject as? String).map(Theme.Face.init(rawValue:)) else { return }
         Fonts.choose(face)
     }
+
+    @MainActor @objc func showFonts(_ sender: Any?) { SettingsWindow.showFonts() }
 
     /// View > Bigger, Smaller, Actual Size.
     @objc func biggerText(_ sender: Any?) { resizeText(Fonts.size(1)) }
@@ -239,9 +249,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Fonts.resize(to: size)
     }
 
+    // MARK: Appearance and theme
+
+    @MainActor @objc func chooseAppearance(_ sender: NSMenuItem) {
+        guard let appearance = (sender.representedObject as? String).flatMap(Looks.Appearance.init) else { return }
+        Looks.choose(appearance)
+    }
+
+    @MainActor @objc func chooseTheme(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        Looks.choose(theme: id)
+    }
+
+    /// View > Font lists the system's four, and the chosen one when it is another. View > Theme reads yours each
+    /// time it opens, and the others the first time: no theme file is read at launch but the one chosen.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu.title == "Font" {
+            let faces = Fonts.system + (Fonts.system.contains(Theme.face) ? [] : [Theme.face])
+            menu.items = faces.map { face in
+                let item = NSMenuItem(title: face.name, action: #selector(chooseFont(_:)), keyEquivalent: "")
+                item.representedObject = face.rawValue
+                return item
+            } + [.separator(), NSMenuItem(title: "More Fonts…", action: #selector(showFonts(_:)), keyEquivalent: "")]
+            for item in menu.items { item.target = self }
+            return
+        }
+        MainActor.assumeIsolated {
+            Looks.readOwn()
+            menu.items = Looks.themes.map { id, name, _ in
+                let item = NSMenuItem(title: name, action: #selector(chooseTheme(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = id
+                return item
+            }
+        }
+    }
+
+    /// Neither has a key. Without this answer, AppKit fills both at every key pressed with ⌘.
+    func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>,
+                              action: UnsafeMutablePointer<Selector?>) -> Bool { false }
+
+    /// View > Show Contents and Show Notes in Margin are for every tab: here when no text takes them, as with Settings in front.
+    @MainActor @objc func toggleContents(_ sender: Any?) { PlainEditorView.toggleContents() }
+    @MainActor @objc func toggleNotesMargin(_ sender: Any?) { Notes.toggleMargin() }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if MainActor.assumeIsolated({ EditorTextView.showsState(in: item) }) { return true }
         if item.action == #selector(chooseFont(_:)) {
             item.state = item.representedObject as? String == Theme.face.rawValue ? .on : .off
+        }
+        if item.action == #selector(chooseAppearance(_:)) {
+            item.state = item.representedObject as? String == MainActor.assumeIsolated({ Looks.appearance.rawValue }) ? .on : .off
+        }
+        if item.action == #selector(chooseTheme(_:)) {
+            item.state = item.representedObject as? String == MainActor.assumeIsolated({ Looks.theme }) ? .on : .off
         }
         if item.action == #selector(changeRex(_:)) {
             item.title = Self.rexTitle ?? item.title
@@ -274,6 +335,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         let app = menu("Plain")
         add(app, "About Plain", #selector(showAbout(_:))).target = self
+        app.addItem(.separator())
+        add(app, SettingsWindow.command, #selector(showSettings(_:)), ",").target = self
         // Its title and whether it shows: see `validateMenuItem`.
         add(app, "Add Plain to Rex", #selector(changeRex(_:))).target = self
         app.addItem(.separator())
@@ -338,16 +401,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         let view = menu("View")
         let fonts = NSMenu(title: "Font")
+        fonts.delegate = self
         add(view, "Font", nil).submenu = fonts
-        for (title, face) in [("System Mono", Theme.Face.mono), ("System Sans", Theme.Face.sans)] {
-            let item = add(fonts, title, #selector(chooseFont(_:)))
-            item.target = self
-            item.representedObject = face.rawValue
-        }
         // ⌘= works too, and ⌘0 on the key with 0 on it: see `handleSizeKey`.
         add(view, "Bigger", #selector(biggerText(_:)), "+").target = self
         add(view, "Smaller", #selector(smallerText(_:)), "-").target = self
         add(view, "Actual Size", #selector(actualSizeText(_:)), "0").target = self
+        view.addItem(.separator())
+        let appearances = NSMenu(title: "Appearance")
+        add(view, "Appearance", nil).submenu = appearances
+        for appearance in MainActor.assumeIsolated({ Looks.Appearance.allCases }) {
+            let item = add(appearances, MainActor.assumeIsolated { appearance.title }, #selector(chooseAppearance(_:)))
+            item.target = self
+            item.representedObject = appearance.rawValue
+        }
+        let themes = NSMenu(title: "Theme")
+        themes.delegate = self
+        add(view, "Theme", nil).submenu = themes
         view.addItem(.separator())
         // The contents card over the text, for every tab, remembered: see Contents.swift. Its title
         // says Hide Contents while it shows.

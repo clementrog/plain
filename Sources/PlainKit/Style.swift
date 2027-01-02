@@ -130,13 +130,10 @@ package struct Style: OptionSet, Hashable {
         // bold nor italic when its line is revealed.
         attributes[.font] = Theme.font(bold: !hidden && contains(.bold), italic: !hidden && contains(.italic),
                                        mono: !intersection([.mono, .code, .codeBlock]).isEmpty, step: sizeStep)
+        attributes.merge(Theme.added(bold: !hidden && contains(.bold), italic: !hidden && contains(.italic),
+                                     mono: !intersection([.mono, .code, .codeBlock]).isEmpty)) { $1 }
 #if canImport(UIKit)
-        if contains(.phoneTable) {
-            let font=UIFont.systemFont(ofSize:Theme.scaled(15),weight:!hidden && contains(.bold) ? .bold : .regular)
-            if !hidden,contains(.italic),let descriptor=font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic)) {
-                attributes[.font]=UIFont(descriptor:descriptor,size:Theme.scaled(15))
-            } else { attributes[.font]=font }
-        }
+        if contains(.phoneTable) { attributes[.font]=Theme.tableFont(bold:!hidden && contains(.bold),italic:!hidden && contains(.italic)) }
         if contains(.codeBlock) {
             let paragraph=(attributes[.paragraphStyle] as! NSParagraphStyle).mutableCopy() as! NSMutableParagraphStyle
             paragraph.minimumLineHeight=Theme.scaled(20);paragraph.maximumLineHeight=Theme.scaled(20)
@@ -145,11 +142,11 @@ package struct Style: OptionSet, Hashable {
         }
 #endif
         if hidden || contains(.dim) {
-            attributes[.foregroundColor] = NSColor.tertiaryLabelColor
+            attributes[.foregroundColor] = Theme.dim
         } else if contains(.link) || contains(.url) {
-            attributes[.foregroundColor] = NSColor.linkColor
+            attributes[.foregroundColor] = Theme.link
         } else if contains(.secondary) {
-            attributes[.foregroundColor] = NSColor.secondaryLabelColor
+            attributes[.foregroundColor] = Theme.secondary
         }
         if !hidden {
             if contains(.link) { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }

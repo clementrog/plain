@@ -6,6 +6,11 @@ struct PairedMac: Codable, Identifiable, Equatable, Sendable {
     var name:String
     var address:String
     var token:String
+    /// Its name on the tailnet: one Mac, whatever its port and its token.
+    var host:String {
+        guard let host=URLComponents(string:address)?.host?.lowercased() else { return address }
+        return host.hasSuffix(".") ? String(host.dropLast()) : host
+    }
 }
 enum Keychain {
     private static var query:[String:Any] { [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.clementrog.plain.macs",kSecAttrAccount as String:"paired-macs"] }

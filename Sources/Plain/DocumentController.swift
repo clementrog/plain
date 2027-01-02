@@ -24,6 +24,12 @@ final class DocumentController: NSDocumentController {
                                completionHandler: @escaping (NSDocument?, Bool, Error?) -> Void) {
         // Every open comes here, LaunchServices' too. A `Plain --wait` on the file learns what became of
         // it before any message about it, which waits for a click.
+        if ThemeAdding.takes(url) {
+            // A theme is asked about, never shown as text: as an open that was canceled, it has no message.
+            let canceled = CocoaError(.userCancelled)
+            Wait.noteOpened(url, document: nil, error: canceled)
+            return completionHandler(nil, false, canceled)
+        }
         super.openDocument(withContentsOf: FileCodec.resolve(url), display: displayDocument) { document, wasOpen, error in
             Wait.noteOpened(url, document: document, error: error)
             completionHandler(document, wasOpen, error)
